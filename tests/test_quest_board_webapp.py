@@ -61,6 +61,7 @@ def test_upload_failure_does_not_break_board_and_is_reported(tmp_path, monkeypat
     monkeypatch.setattr(cli, "Paths", type("P", (), {"load": staticmethod(
         lambda: Paths(tmp_path / "data", tmp_path / "output", tmp_path / "logs"))}))
     monkeypatch.setattr(schedule, "read_scheduler", lambda: None)
+    monkeypatch.setattr("quest_board.cleanup.daily", lambda *a, **k: None)   # 이 컴퓨터의 임시 폴더를 건드리지 않게
 
     def boom(*a, **k):
         raise drive.DriveError("구글 드라이브 권한이 없습니다")
