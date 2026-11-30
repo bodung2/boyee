@@ -37,6 +37,13 @@ def main(argv: list[str] | None = None) -> int:
             print("대화에서 온 요청을 실행했습니다: " + ", ".join(started))
     except Exception as e:  # noqa: BLE001 - 요청 처리 실패로 보드가 멈추지 않게
         print(f"⚠️ 대화 요청 처리 실패: {e}")
+    try:   # 하루 한 번 저장 공간 정리(2026-11-28 디스크가 꽉 차 글쓰기가 모두 실패했다)
+        from .cleanup import daily
+        msg = daily(paths.data, paths.output, paths.logs)
+        if msg:
+            print(msg)
+    except Exception as e:  # noqa: BLE001 - 정리 실패로 보드가 멈추지 않게
+        print(f"⚠️ 저장 공간 정리 실패: {e}")
     quests, has_live, missing = schedule.load(live=schedule.read_scheduler())
     if missing:
         from .register import auto_register
