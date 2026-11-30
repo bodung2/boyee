@@ -130,6 +130,35 @@ mark{background:var(--card)0a8;padding:0 1px;border-radius:3px}
 #items .row{display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line2);align-items:flex-start}
 #items .row:hover{background:var(--panel)}
 #items .row .n{flex:none;width:22px;height:22px;border-radius:50%;background:var(--acc-soft);color:var(--acc-ink);font-size:12px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+/* 단계 전환·키워드 */
+.seg{display:flex;background:var(--soft);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;border-radius:8px;padding:4px 12px;font-weight:700;color:var(--sub);font-size:13.5px}
+.seg button:hover{background:transparent;color:var(--ink)}
+.seg button.on{background:var(--card);color:var(--acc-ink);box-shadow:var(--shadow)}
+.guide{font-size:13px;color:var(--sub);line-height:1.6}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:12px 14px}
+.kt{position:relative;text-align:left;border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:var(--card);display:flex;flex-direction:column;gap:2px;min-height:62px}
+.kt:hover{border-color:var(--acc);background:var(--hover)}
+.kt b{font-size:14.5px;line-height:1.35;padding-right:24px}
+.kt small{font-size:12px;color:var(--faint);font-weight:500}
+.kt small.many{color:var(--warn-ink)}
+.kt.on{border-color:var(--acc);background:var(--acc-soft);box-shadow:0 0 0 1px var(--acc) inset}
+.kt .ord{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center}
+#cats button.kwc{border-color:var(--acc);color:var(--acc-ink)}
+#cats button.kwc i{font-style:normal;font-weight:800;margin-right:4px}
+#cats button.kwc.got{background:var(--ok-soft);border-color:var(--ok);color:var(--ok-ink)}
+#cats button.kwc.on{background:var(--acc);border-color:var(--acc);color:#fff}
+#cats .sep{width:1px;background:var(--line);margin:2px 2px}
+.cat-h .st{font-weight:600;margin-left:8px;color:var(--faint)}
+.cat-h .st.got{color:var(--ok)}
+.cat-h .num{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--acc);color:#fff;font-size:11px;margin-right:6px}
+.kwtag{display:inline-block;font-size:11.5px;font-weight:700;color:var(--acc-ink);background:var(--acc-soft);border-radius:6px;padding:0 7px;margin:0 0 3px 4px}
+.tw{flex:1;min-width:0}
+.kwrow{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.kwrow b{font-size:15px}
+.kwrow small{font-size:12.5px;color:var(--faint);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.kwrow small.got{color:var(--ok-ink)}
+.lock .kt{pointer-events:none}
 #items .row .t{flex:1;outline:none;border-radius:6px;padding:0 4px;line-height:1.65}
 #items .row .t:hover{background:var(--soft)}
 #items .row .t:focus{background:var(--card)bea;box-shadow:0 0 0 1.5px var(--edit-line)}
@@ -207,9 +236,9 @@ td.nm{font-weight:700;white-space:nowrap}
   </section>
   <section class="col">
     <div class="colhead">
-      <span class="ttl">문장 은행</span><span class="muted" id="bankCount"></span><span class="sp"></span>
+      <div class="seg" id="modeSeg" role="tablist"><button data-mode="kw" title="단축키 1">① 키워드</button><button data-mode="tx" title="단축키 2">② 문장</button></div><span class="ttl" id="bankTtl">문장 은행</span><span class="muted" id="bankCount"></span><span class="sp"></span>
       <div class="search" style="flex-basis:100%"><input id="q" placeholder="모든 묶음에서 검색 (단축키 /)" aria-label="문장 검색"></div>
-      <div class="filters"><label><input type="checkbox" id="hideUsed">다른 학생이 쓴 문장 숨기기</label><label><input type="checkbox" id="showHidden">숨긴 문장 보기</label></div>
+      <div class="filters" id="filters"><label><input type="checkbox" id="hideUsed">다른 학생이 쓴 문장 숨기기</label><label><input type="checkbox" id="showHidden">숨긴 문장 보기</label></div>
     </div>
     <div id="cats"></div>
     <div class="scroll" id="bank"></div>
@@ -282,14 +311,14 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const thisYear=String(new Date().getFullYear());
 
 let S=load();
-let area=BANK[0]?.id||'hb', cur=null, catSel='*', q='';
+let area=BANK[0]?.id||'hb', cur=null, catSel='*', q='', mode=(S.opt&&S.opt.mode)||'tx';
 let bankCache={}, useCache=null;
 
 function load(){
   try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.years){delete s._loaded;return s}}catch(e){}
   return {version:1,cur:thisYear,years:{[thisYear]:newYear()},custom:{},hidden:{},opt:{}};
 }
-function newYear(){return {students:[],recs:{},targets:{},locked:false}}
+function newYear(){return {students:[],recs:{},targets:{},kw:{},locked:false}}
 let saveT=null;
 function save(){S.dirty=true;scheduleSync();clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('브라우저 저장 공간이 가득 찼습니다. 백업 저장 후 오래된 학년도를 정리하세요.')}},250)}
 /* ---------- 구글 시트 저장 (Apps Script로 열었을 때만) ----------
@@ -303,7 +332,8 @@ const areaName=id=>(BANK.find(a=>a.id===id)||{}).name||id;
 function units(){
   const u={};
   for(const y in S.years){const o=S.years[y];
-    u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},locked:!!o.locked,lockedAt:o.lockedAt||''});
+    const kw={};for(const a in o.kw||{})for(const no in o.kw[a])if(o.kw[a][no].length)(kw[a]||(kw[a]={}))[no]=o.kw[a][no];
+    u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},kw,locked:!!o.locked,lockedAt:o.lockedAt||''});
     for(const a in o.recs||{})for(const no in o.recs[a]){const r=o.recs[a][no];if(r&&r.length)u[`R|${y}|${a}|${no}`]=JSON.stringify(r)}}
   for(const a in S.custom)(S.custom[a]||[]).forEach(c=>u[`C|${a}|${c.id}`]=JSON.stringify({cat:c.cat,t:c.t}));
   for(const k in S.hidden)u['H|'+k]='1';
@@ -321,7 +351,7 @@ function fromUnits(m){
   const yr=y=>years[y]||(years[y]=newYear());
   for(const k in m){const p=k.split('|'),v=m[k];
     try{
-      if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
+      if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},kw:o.kw||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
       else if(p[0]==='R'){const y=yr(p[1]);(y.recs[p[2]]||(y.recs[p[2]]={}))[p[3]]=JSON.parse(v)}
       else if(p[0]==='C'){const o=JSON.parse(v);(custom[p[1]]||(custom[p[1]]=[])).push({id:p[2],cat:o.cat,t:o.t})}
       else if(p[0]==='H')hidden[k.slice(2)]=1;
@@ -388,6 +418,14 @@ function pull(first){
 function Y(){return S.years[S.cur]||(S.years[S.cur]=newYear())}
 function A(){return BANK.find(a=>a.id===area)}
 function recs(no){const r=Y().recs[area]||(Y().recs[area]={});return r[no]||(r[no]=[])}
+/* 키워드 = 문장 은행의 묶음. 학생마다 겹치지 않게 순서대로 고른다(고른 순서 = 문장 순서). */
+function kwOf(no){return (((Y().kw||{})[area])||{})[no]||[]}
+function kws(no){const y=Y(),k=y.kw||(y.kw={}),a=k[area]||(k[area]={});return a[no]||(a[no]=[])}
+function catOf(t){return bankOf(area).catOf.get(t)}
+function kwRank(kw,t){const i=kw.indexOf(catOf(t));return i<0?1e9:i}
+function kwFull(no){const kw=kwOf(no),r=recs(no);return kw.length>0&&kw.every(c=>r.some(x=>catOf(x)===c))}
+function sortByKw(no){const kw=kwOf(no),r=recs(no),a=r.filter(x=>kwRank(kw,x)<1e9).sort((x,y)=>kwRank(kw,x)-kwRank(kw,y)),b=r.filter(x=>kwRank(kw,x)>=1e9);r.splice(0,r.length,...a,...b)}
+function nextStu(msg){const st=Y().students,i=st.findIndex(s=>s.no===cur);if(i<st.length-1){pick(st[i+1].no);toast(msg)}}
 function target(){return Y().targets[area]||A().target||6}
 function locked(){return !!Y().locked}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1600)}
@@ -400,11 +438,12 @@ function finalOf(no){return recs(no).join(' ')}
 function bankOf(id){
   if(bankCache[id])return bankCache[id];
   const a=BANK.find(x=>x.id===id), list=[], cats=[];
-  const add=(cat,t,custom,cid)=>{if(!cats.includes(cat))cats.push(cat);list.push({cat,t,custom,cid,hid:!!S.hidden[id+'|'+t]})};
+  const catOf=new Map();
+  const add=(cat,t,custom,cid)=>{if(!cats.includes(cat))cats.push(cat);if(!catOf.has(t))catOf.set(t,cat);list.push({cat,t,custom,cid,hid:!!S.hidden[id+'|'+t]})};
   a.cats.forEach(c=>c.items.forEach(t=>add(c.cat,t,false)));
   (S.custom[id]||[]).forEach(c=>add(c.cat,c.t,true,c.id));
   list.sort((x,y)=>cats.indexOf(x.cat)-cats.indexOf(y.cat));
-  return bankCache[id]={list,cats};
+  return bankCache[id]={list,cats,catOf};
 }
 function usage(){
   if(useCache)return useCache;
@@ -429,11 +468,15 @@ function renderTop(){
   $('#btnLock').disabled=locked();
   $('#target').value=target();
   $('#autoNext').checked=!!S.opt.autoNext;
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
+  $('#bankTtl').textContent=mode==='kw'?'키워드':'문장 은행';
+  $('#filters').style.display=mode==='kw'?'none':'';
+  $('#q').placeholder=mode==='kw'?'키워드나 그 안의 문장으로 검색 (단축키 /)':'모든 묶음에서 검색 (단축키 /)';
 }
 function renderStu(){
   const y=Y(),t=target(),only=$('#onlyTodo').checked;let done=0,part=0;
   $('#stu').innerHTML=y.students.map(s=>{
-    const n=recs(s.no).length,st=n>=t?'done':n?'part':'';
+    const n=mode==='kw'?kwOf(s.no).length:recs(s.no).length,st=n>=t?'done':n?'part':'';
     if(n>=t)done++;else if(n)part++;
     if(only&&n>=t&&s.no!==cur)return '';
     return `<div class="s ${st} ${s.no===cur?'on':''}" data-no="${s.no}"><span class="no">${s.no}</span><span class="nm">${esc(s.name)}</span><span class="mini"><span>${n}/${t}</span><span class="bar"><i style="width:${Math.min(100,n/t*100)}%"></i></span></span></div>`;
@@ -442,20 +485,39 @@ function renderStu(){
   $('#progTxt').innerHTML=tot?`<span class="chip ok">완료 ${done}</span><span class="chip part">작성 중 ${part}</span><span class="chip">시작 전 ${tot-done-part}</span>`:'';
   $('#progBar').style.width=tot?(done/tot*100)+'%':'0';
 }
+function renderKw(){
+  const {list,cats}=bankOf(area),showHid=$('#showHidden').checked,terms=q.trim().split(/\s+/).filter(Boolean);
+  const mine=cur!=null?kwOf(cur):[],use=new Map(),cnt={},hit={};
+  for(const no in ((Y().kw||{})[area]||{}))for(const c of Y().kw[area][no])use.set(c,(use.get(c)||0)+1);
+  list.forEach(x=>{if(x.hid&&!showHid)return;cnt[x.cat]=(cnt[x.cat]||0)+1;if(terms.length&&terms.every(w=>x.t.includes(w)))hit[x.cat]=1});
+  const shown=cats.filter(c=>cnt[c]&&(!terms.length||hit[c]||terms.every(w=>c.includes(w))));
+  $('#cats').innerHTML=`<div class="guide">${cur==null?'왼쪽에서 학생을 먼저 고르세요. ':''}학생마다 키워드를 <b>겹치지 않게</b> 하나씩 고르세요. 고른 순서가 문장 순서가 됩니다. 다 고르면 <b>② 문장</b>에서 키워드마다 문장을 고릅니다.</div>`;
+  $('#bank').innerHTML=shown.length?'<div class="kgrid">'+shown.map(c=>{const i=mine.indexOf(c),n=use.get(c)||0;
+    return `<button class="kt ${i>=0?'on':''}" data-kw="${esc(c)}">${i>=0?`<span class="ord">${i+1}</span>`:''}<b>${esc(c)}</b><small>${cnt[c]}문장</small><small class="${n>=Math.max(3,Y().students.length/3)?'many':''}">${n?`반에서 ${n}명`:'아직 아무도 안 고름'}</small></button>`}).join('')+'</div>'
+    :'<div class="empty"><b>맞는 키워드가 없어요</b>검색어를 줄여 보세요</div>';
+  $('#bankCount').textContent=shown.length+'개';
+}
 function renderBank(){
+  if(mode==='kw')return renderKw();
   const {list,cats}=bankOf(area),u=usage(),mine=new Set(cur!=null?recs(cur):[]);
+  const kw=cur!=null?kwOf(cur):[],r=cur!=null?recs(cur):[],got=c=>r.some(x=>catOf(x)===c);
+  if(catSel==='@kw'&&!kw.length)catSel='*';
   const showHid=$('#showHidden').checked, hideUsed=$('#hideUsed').checked;
   const counts={};list.forEach(x=>{if(!x.hid||showHid)counts[x.cat]=(counts[x.cat]||0)+1});
-  $('#cats').innerHTML=`<button data-c="*" class="${catSel==='*'?'on':''}">전체</button>`+cats.filter(c=>counts[c]).map(c=>`<button data-c="${esc(c)}" class="${catSel===c?'on':''}">${esc(c)}<span>${counts[c]}</span></button>`).join('');
+  $('#cats').innerHTML=(kw.length?`<button data-c="@kw" class="${catSel==='@kw'?'on':''}">내 키워드 순서대로</button>`+kw.map((c,i)=>`<button data-c="${esc(c)}" class="kwc ${got(c)?'got':''} ${catSel===c?'on':''}" title="${got(c)?'문장을 골랐어요':'아직 문장을 안 골랐어요'}"><i>${i+1}</i>${esc(c)}${got(c)?' ✓':''}</button>`).join('')+'<span class="sep"></span>':'')+
+    `<button data-c="*" class="${catSel==='*'?'on':''}">전체</button>`+cats.filter(c=>counts[c]&&!kw.includes(c)).map(c=>`<button data-c="${esc(c)}" class="${catSel===c?'on':''}">${esc(c)}<span>${counts[c]}</span></button>`).join('');
   const terms=q.trim().split(/\s+/).filter(Boolean);
   let html='',last=null,shown=0;
-  list.forEach((x,i)=>{
+  const head=c=>{const i=kw.indexOf(c);return i<0?`<div class="cat-h">${esc(c)}</div>`:`<div class="cat-h"><span class="num">${i+1}</span>${esc(c)}<span class="st ${got(c)?'got':''}">${got(c)?'✓ 골랐어요 · 다른 문장을 누르면 바뀝니다':'문장 하나를 고르세요'}</span></div>`};
+  // '내 키워드 순서대로'는 고른 키워드 순서로, 그 밖에는 은행 순서로
+  const order=(catSel==='@kw'&&!terms.length)?kw.flatMap(c=>list.map((x,i)=>[x,i]).filter(([x])=>x.cat===c)):list.map((x,i)=>[x,i]);
+  order.forEach(([x,i])=>{
     if(x.hid&&!showHid)return;
-    if(!terms.length&&catSel!=='*'&&x.cat!==catSel)return; // 검색할 때는 모든 묶음에서 찾는다
+    if(!terms.length&&catSel!=='*'&&catSel!=='@kw'&&x.cat!==catSel)return; // 검색할 때는 모든 묶음에서 찾는다
     if(terms.length&&!terms.every(w=>x.t.includes(w)))return;
     const used=u.get(x.t)||0, isMine=mine.has(x.t);
     if(hideUsed&&used&&!isMine)return;
-    if(x.cat!==last){html+=`<div class="cat-h">${esc(x.cat)}</div>`;last=x.cat}
+    if(x.cat!==last){html+=head(x.cat);last=x.cat}
     let tx=esc(x.t);terms.forEach(w=>{tx=tx.split(esc(w)).join(`<mark>${esc(w)}</mark>`)});
     html+=`<div class="it ${isMine?'mine':''} ${x.hid?'hid':''}" data-i="${i}"><span class="ck"></span><span class="tx">${tx}${x.custom?'<span class="tag">추가</span>':''}</span>`+
       `<span class="ops">${x.custom?`<button class="sm" data-op="edit">고치기</button><button class="sm" data-op="del">지우기</button>`:`<button class="sm" data-op="hide">${x.hid?'되살리기':'숨기기'}</button>`}</span>`+
@@ -470,10 +532,16 @@ function renderCur(){
   if(!s){$('#curAv').textContent='?';$('#curName').textContent='학생을 고르세요';$('#curSub').textContent=A().name;
     $('#items').innerHTML='<div class="empty"><b>왼쪽에서 학생을 고르세요</b>가운데 문장을 클릭하면 그 학생에게 들어가고, 다시 클릭하면 빠집니다.<br>키보드 ↑↓로 학생을 바꾸고 /로 검색합니다.</div>';
     $('#finalText').textContent='학생을 고르면 여기에 완성된 문장이 보입니다.';$('#finalText').classList.add('muted');$('#cnt').textContent='';$('#meterBar').style.width='0';return}
-  const r=recs(cur),t=target();
+  const r=recs(cur),t=target(),kw=kwOf(cur);
   $('#curAv').textContent=s.no;$('#curName').textContent=s.name;
+  if(mode==='kw'){
+    $('#curSub').textContent=`${A().name} · 키워드 ${kw.length}/${t}개${kw.length>=t?' ✓':''}`;
+    $('#items').innerHTML=kw.map((c,i)=>{const sent=r.find(x=>catOf(x)===c);return `<div class="row" data-kk="${i}"><span class="n">${i+1}</span><span class="kwrow"><b>${esc(c)}</b><small class="${sent?'got':''}">${sent?'✓ '+esc(sent):'아직 문장 없음'}</small></span><span class="b"><button class="icon" data-km="up" title="앞으로">↑</button><button class="icon" data-km="down" title="뒤로">↓</button><button class="icon" data-km="x" title="키워드 빼기">✕</button></span></div>`}).join('')
+      ||'<div class="empty"><b>키워드를 골라 주세요</b>가운데에서 이 학생에게 맞는 키워드를 순서대로 누르세요</div>';
+  }else{
   $('#curSub').textContent=`${A().name} · 문장 ${r.length}/${t}개${r.length>=t?' ✓':''}`;
-  $('#items').innerHTML=r.map((x,i)=>`<div class="row" data-k="${i}"><span class="n">${i+1}</span><span class="t" ${locked()?'':'contenteditable="plaintext-only"'} spellcheck="false" title="눌러서 고치기">${esc(x)}</span><span class="b"><button class="icon" data-m="up" title="위로">↑</button><button class="icon" data-m="down" title="아래로">↓</button><button class="icon" data-m="x" title="빼기">✕</button></span></div>`).join('')||'<div class="empty"><b>아직 넣은 문장이 없어요</b>가운데 문장 은행에서 클릭해 넣으세요</div>';
+  $('#items').innerHTML=r.map((x,i)=>{const c=catOf(x);return `<div class="row" data-k="${i}"><span class="n">${i+1}</span><div class="tw">${c&&kw.includes(c)?`<span class="kwtag">${kw.indexOf(c)+1}. ${esc(c)}</span>`:''}<div class="t" ${locked()?'':'contenteditable="plaintext-only"'} spellcheck="false" title="눌러서 고치기">${esc(x)}</div></div><span class="b"><button class="icon" data-m="up" title="위로">↑</button><button class="icon" data-m="down" title="아래로">↓</button><button class="icon" data-m="x" title="빼기">✕</button></span></div>`}).join('')||`<div class="empty"><b>아직 넣은 문장이 없어요</b>${kw.length?'가운데에서 키워드마다 문장을 하나씩 고르세요':'가운데 문장 은행에서 클릭해 넣으세요'}</div>`;
+  }
   const f=finalOf(cur),b=neisBytes(f),lim=A().limit||1500,pct=b/lim*100;
   $('#finalText').textContent=f||'문장을 넣으면 여기에 이어서 보입니다.';$('#finalText').classList.toggle('muted',!f);
   const mb=$('#meterBar');mb.style.width=Math.min(100,pct)+'%';mb.className=pct>100?'over':pct>85?'warn':'';
@@ -482,16 +550,31 @@ function renderCur(){
 function renderAll(){renderTop();renderStu();renderBank();renderCur()}
 
 /* ---------- 동작 ---------- */
-function pick(no){cur=no;renderStu();renderBank();renderCur();const el=$(`#stu .s[data-no="${no}"]`);el&&el.scrollIntoView({block:'nearest'})}
+function pick(no){cur=no;if(mode==='tx'&&catSel==='*'&&kwOf(no).length)catSel='@kw';renderStu();renderBank();renderCur();const el=$(`#stu .s[data-no="${no}"]`);el&&el.scrollIntoView({block:'nearest'})}
 function step(d){const st=Y().students;if(!st.length)return;let i=st.findIndex(s=>s.no===cur);i=Math.min(st.length-1,Math.max(0,i+d));pick(st[i].no)}
 function toggle(t){
   if(locked())return toast('확정된 학년도입니다');
   if(cur==null)return toast('먼저 왼쪽에서 학생을 고르세요');
-  const r=recs(cur),k=r.indexOf(t);
-  if(k>=0)r.splice(k,1);else r.push(t);
+  const r=recs(cur),k=r.indexOf(t),kw=kwOf(cur),c=catOf(t),ki=kw.indexOf(c),wasFull=kwFull(cur);
+  if(k>=0)r.splice(k,1);
+  else if(ki>=0){
+    // 키워드마다 한 문장: 같은 키워드 문장이 있으면 바꾸고, 없으면 키워드 순서 자리에 넣는다
+    const j=r.findIndex(x=>catOf(x)===c);
+    if(j>=0){r[j]=t;toast(`${ki+1}번 키워드 '${c}' 문장을 바꿨어요`)}
+    else{let at=r.findIndex(x=>kwRank(kw,x)>ki);r.splice(at<0?r.length:at,0,t)}
+  }else r.push(t);
   changed();
-  if(k<0&&S.opt.autoNext&&r.length===target()){const st=Y().students,i=st.findIndex(s=>s.no===cur);if(i<st.length-1){pick(st[i+1].no);toast('다음 학생으로')}}
+  if(k<0&&S.opt.autoNext&&(kw.length?(!wasFull&&kwFull(cur)):r.length===target()))nextStu('다음 학생으로');
 }
+function toggleKw(c){
+  if(locked())return toast('확정된 학년도입니다');
+  if(cur==null)return toast('먼저 왼쪽에서 학생을 고르세요');
+  const k=kws(cur),i=k.indexOf(c);
+  if(i>=0)k.splice(i,1);else k.push(c);
+  changed();
+  if(i<0&&S.opt.autoNext&&k.length===target())nextStu('키워드를 다 골라 다음 학생으로');
+}
+function setMode(m){mode=m;S.opt.mode=m;if(m==='tx'&&catSel==='*'&&cur!=null&&kwOf(cur).length)catSel='@kw';q='';$('#q').value='';save();renderAll();$('#bank').scrollTop=0}
 async function copy(text){
   try{await navigator.clipboard.writeText(text)}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}
   toast('복사했습니다');
@@ -511,7 +594,9 @@ $('#stu').onclick=e=>{const s=e.target.closest('[data-no]');s&&pick(+s.dataset.n
 $('#cats').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;catSel=b.dataset.c;renderBank();$('#bank').scrollTop=0};
 let qT;$('#q').oninput=e=>{clearTimeout(qT);qT=setTimeout(()=>{q=e.target.value;renderBank()},80)};
 $('#hideUsed').onchange=renderBank;$('#onlyTodo').onchange=renderStu;$('#showHidden').onchange=renderBank;
+$('#modeSeg').onclick=e=>{const b=e.target.closest('[data-mode]');b&&setMode(b.dataset.mode)};
 $('#bank').onclick=e=>{
+  const kt=e.target.closest('[data-kw]');if(kt)return toggleKw(kt.dataset.kw);
   const it=e.target.closest('.it');if(!it)return;
   const x=bankOf(area).list[+it.dataset.i],op=e.target.closest('[data-op]')?.dataset.op;
   if(!op)return toggle(x.t);
@@ -521,6 +606,13 @@ $('#bank').onclick=e=>{
   bankCache={};changed();
 };
 $('#items').onclick=e=>{
+  const km=e.target.closest('[data-km]');
+  if(km&&!locked()){const i=+km.closest('.row').dataset.kk,k=kws(cur),m=km.dataset.km;
+    if(m==='x')k.splice(i,1);
+    if(m==='up'&&i>0)[k[i-1],k[i]]=[k[i],k[i-1]];
+    if(m==='down'&&i<k.length-1)[k[i+1],k[i]]=[k[i],k[i+1]];
+    if(m!=='x')sortByKw(cur); // 키워드 순서를 바꾸면 문장 순서도 따라간다
+    return changed()}
   const b=e.target.closest('[data-m]');if(!b||locked())return;
   const k=+b.closest('.row').dataset.k,r=recs(cur),m=b.dataset.m;
   if(m==='x')r.splice(k,1);
@@ -552,6 +644,8 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowDown'){e.preventDefault();step(1)}
   if(e.key==='ArrowUp'){e.preventDefault();step(-1)}
   if(e.key==='/'){e.preventDefault();$('#q').focus()}
+  if(e.key==='1')setMode('kw');
+  if(e.key==='2')setMode('tx');
 });
 document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m||e.target.closest('[data-close]'))closeM()}));
 $('#banner').onclick=e=>{
