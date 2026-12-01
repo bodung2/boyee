@@ -1,6 +1,8 @@
 """행발 엑셀(한셀 저장본 포함)에서 문장 은행을 뽑아 index.html의 BANK 블록을 다시 쓴다.
 
     python haengbal/build_bank.py 행발.xlsx                # 문장 은행만 갱신(학생 이름은 넣지 않음)
+    python haengbal/build_bank.py 행발.xlsx --pool 평어풀.xlsx
+                                                            # 자율·동아리·진로·교과를 새 평어풀로(교과는 학기·과목·평가요소별)
     python haengbal/build_bank.py 행발.xlsx --year 2024 --backup out.json
                                                             # 그 해 학생별 배치를 웹페이지 '백업 불러오기'용 파일로
 
@@ -120,7 +122,107 @@ def subject_bank(grid):
     return [c for c in cats if c["items"]]
 
 
-def build(sheets):
+SUBJECTS = ["국어", "사회", "도덕", "수학", "과학", "음악", "미술", "영어", "체육", "실과"]
+# 평어풀에 평가요소 줄이 없는 블록은 평가계획(2026 4학년 2학기)의 평가요소 이름으로 채운다
+PLAN_NAMES = {(2, "과학"): ["생물의 먹고 먹히는 관계 알아보기", "압력에 따른 기체의 부피 변화 알아보기", "기후변화 대응 방법 소개하기"]}
+
+
+def pool_units(grid, subj):
+    """과목 시트: [1학기] 영역 줄 → 평가요소 줄 → 번호별 평어, 다음 블록이 2학기. '합치기' 열은 뺀다."""
+    units, blocks, cur, sem = [], [], None, 0
+    rows = sorted(grid)
+    for r in rows:
+        row = grid[r]
+        a = row.get("A", "").replace(" ", "")
+        if a == "영역":
+            sem += 1
+            cols = [c for c in sorted(row, key=lambda c: (len(c), c)) if c != "A" and "합치기" not in row[c]]
+            cur = {"sem": sem, "cols": cols, "area": {c: row[c] for c in cols}, "name": {}, "items": {c: [] for c in cols}}
+            blocks.append(cur)
+            continue
+        if cur is None:
+            continue
+        if a.startswith("평가요소"):
+            for c in cur["cols"]:
+                if row.get(c) and "합치기" not in row[c]:
+                    cur["name"][c] = clean(row[c])
+            continue
+        if a in ("1학기", "2학기"):
+            continue
+        for c in cur["cols"]:
+            t = row.get(c)
+            if t and is_sentence(t):
+                t = clean(t)
+                if t not in cur["items"][c]:
+                    cur["items"][c].append(t)
+    for b in blocks:
+        plan = PLAN_NAMES.get((b["sem"], subj), [])
+        for i, c in enumerate(b["cols"]):
+            name = b["name"].get(c) or (plan[i] if i < len(plan) else b["area"][c])
+            units.append({"id": f"{b['sem']}-{subj}-{i + 1}", "sem": b["sem"], "subj": subj, "idx": i + 1,
+                          "area": b["area"][c], "name": name,
+                          "cat": f"{b['sem']}학기 {subj} {i + 1}. {name}", "items": b["items"][c]})
+    return units
+
+
+def pool_areas(pool):
+    """새 평어풀 엑셀: 과목 시트 + 자율활동(평어) + 동아리 + 진로."""
+    units = []
+    for subj in SUBJECTS:
+        if subj in pool:
+            units += pool_units(pool[subj], subj)
+    # 자율: C열 주제(번호 줄) 아래 D열 평어들. 아래쪽 옛 형식(C열 머리글 + 번호 문장)도 읽는다
+    ja, cur = [], None
+    for r, row in sorted(pool.get("자율활동(평어)", {}).items()):
+        if r == 1:
+            continue
+        topic = row.get("C")
+        if topic and not is_sentence(topic):
+            name = clean(topic)
+            cur = next((x for x in ja if x["cat"].replace(" ", "") == name.replace(" ", "")), None)
+            if cur is None:  # 같은 주제가 다시 나오면 한 묶음으로 합친다
+                cur = {"cat": name, "items": []}
+                ja.append(cur)
+            topic = None
+        for t in (row.get("D"), topic):
+            if t and is_sentence(t) and cur is not None:
+                t = re.sub(r"^\d+\.\s*", "", clean(t))
+                if t not in cur["items"]:
+                    cur["items"].append(t)
+    # 동아리: 학기 줄 → 열 머리글(매우 잘함/노력 요함 …) → 문장
+    dg, sem, heads = [], "", {}
+    for r, row in sorted(pool.get("동아리", {}).items()):
+        a = row.get("A", "")
+        if a in ("1학기", "2학기"):
+            sem, heads = a, {}
+            continue
+        if not heads and all(len(v) < 12 for v in row.values()):  # '매우 잘함' 같은 짧은 열 머리글
+            heads = {c: f"{sem} {v}".strip() for c, v in row.items()}
+            for h in heads.values():
+                dg.append({"cat": h, "items": []})
+            continue
+        if not heads:  # 열 머리글 없이 바로 문장이 오는 학기
+            heads = {"A": sem or "동아리"}
+            dg.append({"cat": heads["A"], "items": []})
+        for c, t in row.items():
+            if c in heads and is_sentence(t):
+                next(x for x in dg if x["cat"] == heads[c])["items"].append(clean(t))
+    # 진로: 첫 줄이 학기 이름(A=1학기, G=2학기)
+    jr, heads = [], {}
+    for r, row in sorted(pool.get("진로", {}).items()):
+        if not heads:
+            heads = {c: v for c, v in row.items()}
+            jr = [{"cat": v, "items": []} for v in heads.values()]
+            continue
+        for c, t in row.items():
+            if c in heads and is_sentence(t):
+                next(x for x in jr if x["cat"] == heads[c])["items"].append(clean(t))
+    gg_cats = [{"cat": u["cat"], "items": u["items"]} for u in units]
+    meta = [{k: u[k] for k in ("id", "sem", "subj", "idx", "area", "name", "cat")} for u in units]
+    return ([c for c in ja if c["items"]], [c for c in dg if c["items"]], [c for c in jr if c["items"]], gg_cats, meta)
+
+
+def build(sheets, pool=None):
     hb = column_bank(sheets["행발기준"], "H")
     extra = [clean(row["C"]) for _, row in sorted(sheets.get("추가문장풀", {}).items()) if row.get("C")]
     if extra:
@@ -132,6 +234,11 @@ def build(sheets):
         {"id": "jr", "name": "진로활동", "limit": 1500, "target": 3, "cats": column_bank(sheets["진로"], "C", header_col="B")},
         {"id": "gg", "name": "교과발달", "limit": 1500, "target": 3, "cats": subject_bank(sheets["교과발달"])},
     ]
+    if pool:
+        ja, dg, jr, gg, units = pool_areas(pool)
+        by = {a["id"]: a for a in areas}
+        by["ja"]["cats"], by["dg"]["cats"], by["jr"]["cats"], by["gg"]["cats"] = ja, dg, jr, gg
+        by["gg"]["units"] = units  # 교과 평가요소(학기·과목·순서) — 평가 입력과 자동 배치가 쓴다
     return areas
 
 
@@ -180,7 +287,8 @@ def main():
         out.write_text(json.dumps(backup(sheets, year), ensure_ascii=False, indent=1), encoding="utf-8")
         print("백업 파일:", out)
         return
-    areas = build(sheets)
+    pool = read_book(args[args.index("--pool") + 1]) if "--pool" in args else None
+    areas = build(sheets, pool)
     html_path = HERE / "index.html"
     html = html_path.read_text(encoding="utf-8")
     a, b = html.index(START), html.index(END)
