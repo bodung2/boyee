@@ -236,6 +236,7 @@ td.cnt-c b.bd{background:var(--warn)}
 .pk.taken{opacity:.45;cursor:not-allowed}
 .lock #ggView td.ev,.lock #ggView .pk{pointer-events:none}
 .dist{display:flex;gap:4px}
+.snap{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
 #items .row .t{flex:1;outline:none;border-radius:6px;padding:0 4px;line-height:1.65}
 #items .row .t:hover{background:var(--soft)}
 #items .row .t:focus{background:var(--card)bea;box-shadow:0 0 0 1.5px var(--edit-line)}
@@ -294,6 +295,7 @@ td.nm{font-weight:700;white-space:nowrap}
     <div class="grp">
       <button id="btnExport" class="ghost" title="모든 학년도·추가 문장을 파일로 저장">백업 저장</button>
       <button id="btnImport" class="ghost">백업 불러오기</button>
+      <button id="btnSnap" class="ghost" title="이 기기에 남은 최근 기록 사본으로 되돌리기">복구</button>
     </div>
     <button id="btnLock" class="pri">올해 확정 저장</button>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
@@ -383,6 +385,15 @@ td.nm{font-weight:700;white-space:nowrap}
   <div class="ft"><button data-close>닫기</button></div>
 </div></div>
 
+<div class="modal" id="mSnap"><div class="dlg" style="max-width:820px">
+  <h2>복구 — 이 기기에 남은 최근 기록</h2>
+  <div class="bd">
+    <p class="muted" style="margin-top:0">이 기기 브라우저가 열 때와 시트 내용으로 바꾸기 전에 남겨 둔 사본이에요(최근 8개). 되돌리면 시트에도 저장돼요.
+      시트 자체의 예전 모습은 구글 시트의 <b>파일 → 버전 기록</b>에서, 줄마다 바뀌기 전 값은 시트의 <b>이전 값</b> 탭에서 볼 수 있어요.</p>
+    <div id="snapList"></div>
+  </div>
+  <div class="ft"><button data-close>닫기</button></div>
+</div></div>
 <div class="modal" id="mGg"><div class="dlg" style="max-width:860px">
   <h2 id="ggDlgT"></h2>
   <div class="bd" id="ggDlgB"></div>
@@ -432,8 +443,14 @@ function save(){S.dirty=true;scheduleSync();clearTimeout(saveT);saveT=setTimeout
    화면은 클릭을 바로 반영한다. 저장은 '바뀐 단위'(학년도 명단, 학생 한 명의 한 영역, 추가·숨긴 문장 하나)만
    모아 0.7초 뒤 한 번에 보낸다. 마지막으로 시트에 저장된 값(synced)과 지금 값을 비교해 바뀐 것만 고른다. */
 const GAS=(typeof google!=='undefined'&&google.script&&google.script.run)?google.script.run:null;
-const NEED_API=1, SKEY='haengbal.synced';
+const NEED_API=2, SKEY='haengbal.synced', VKEY='haengbal.vers';
+/* 여러 기기 보호: synced = 마지막으로 시트와 맞춘 값, vers = 그때 시트의 버전.
+   이 기기의 바뀐 값은 '시트 버전이 그대로일 때'만 이 기기 것을 따른다. 그사이 다른 기기가 저장했으면 시트를 따른다.
+   (예전에는 버전 없이 비교만 해서, 오래 켜 둔 다른 기기의 옛 기록이 새 기록을 덮어쓸 수 있었다) */
 let synced={}; try{synced=JSON.parse(localStorage.getItem(SKEY))||{}}catch(e){}
+let vers=null; try{vers=JSON.parse(localStorage.getItem(VKEY))}catch(e){}
+let blockPush=false;
+function storeSync(){try{localStorage.setItem(SKEY,JSON.stringify(synced));localStorage.setItem(VKEY,JSON.stringify(vers||{}))}catch(e){}}
 let syncT=null,inflight=false,failN=0,lastPull=0,sheetUrl='';
 const areaName=id=>{const m=/^g(\d)_(.+)$/.exec(id);return m?`교과 ${m[1]}학기 ${m[2]}`:(BANK.find(a=>a.id===id)||{}).name||id};
 function units(){
@@ -485,38 +502,58 @@ function setSync(st,msg){
 function scheduleSync(ms){if(!GAS)return;clearTimeout(syncT);syncT=setTimeout(push,ms??700);if(!inflight)setSync('pending')}
 function push(){
   if(!GAS||!S._loaded)return;
+  if(blockPush)return setSync('fail','Code.gs가 옛 버전이라 저장을 멈췄어요');
   if(inflight)return scheduleSync(300);
   const list=pendingList().slice(0,300);
   if(!list.length)return setSync('ok');
-  list.forEach(x=>{if(x.v!==null)x.c=cols(x.k,x.v)});
+  list.forEach(x=>{x.b=(vers&&vers[x.k])||0;if(x.v!==null)x.c=cols(x.k,x.v)});
   inflight=true;setSync('saving');
   google.script.run.withSuccessHandler(res=>{
     inflight=false;failN=0;
-    list.forEach(x=>{if(x.v===null)delete synced[x.k];else synced[x.k]=x.v});
-    try{localStorage.setItem(SKEY,JSON.stringify(synced))}catch(e){}
-    if(res&&res.api<NEED_API)apiWarn(res.api);
+    if(!res||res.api<NEED_API){blockPush=true;apiWarn(res&&res.api);return setSync('fail','Code.gs가 옛 버전이라 저장을 멈췄어요')}
+    vers=vers||{};
+    const bad=new Set((res.conflicts||[]).map(c=>c.k));
+    list.forEach(x=>{if(bad.has(x.k))return;if(x.v===null){delete synced[x.k];delete vers[x.k]}else{synced[x.k]=x.v;vers[x.k]=res.vers[x.k]}});
+    if(bad.size){
+      // 다른 기기가 먼저 저장한 칸: 이 기기 값 대신 시트 값으로 맞춘다(바꾸기 전 모습은 '복구'에 남김)
+      snapshot('다른 기기 기록으로 맞추기 전');
+      const u=units();
+      for(const c of res.conflicts){if(c.v===null){delete u[c.k];delete synced[c.k];delete vers[c.k]}else{u[c.k]=c.v;synced[c.k]=c.v;vers[c.k]=c.ver}}
+      const d=fromUnits(u);S.years=d.years;S.custom=d.custom;S.hidden=d.hidden;
+      if(!S.years[S.cur]){const ys=Object.keys(S.years).sort();S.cur=ys.length?ys[ys.length-1]:thisYear}
+      bankCache={};useCache=null;if(cur!=null&&!Y().students.some(s=>s.no===cur))cur=null;
+      try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+      renderAll();toast(`다른 기기에서 먼저 고친 ${bad.size}건은 그쪽 기록으로 맞췄어요 (복구에서 되돌릴 수 있어요)`);
+    }
+    storeSync();
     if(pendingList().length)push();else setSync('ok');
   }).withFailureHandler(err=>{inflight=false;failN++;setSync('fail',err&&err.message);scheduleSync(Math.min(30000,2000*failN))}).saveUnits(list);
 }
-function apiWarn(v){const b=$('#banner');b.style.display='block';b.innerHTML=`Apps Script의 <b>Code.gs</b>가 옛 버전(${v})입니다. 저장소의 haengbal/Code.gs를 다시 붙여 넣고 <b>배포 관리 → 새 버전</b>으로 다시 배포하세요.`}
+function apiWarn(v){const b=$('#banner');b.style.display='block';b.innerHTML=`⚠ Apps Script의 <b>Code.gs</b>가 옛 버전(${v||1})이라 <b>시트 저장을 멈췄어요</b>(여러 기기에서 기록이 덮어써지는 것을 막기 위해). 복사 페이지의 <b>1. Code.gs</b>를 다시 붙여 넣고 <b>배포 관리 → 새 버전</b>으로 배포한 뒤 새로고침하세요. 그동안 고친 내용은 이 브라우저에 남아 있어요.`}
 function pull(first){
   if(!GAS||inflight)return;
   lastPull=Date.now();if(first)setSync('load');
   google.script.run.withSuccessHandler(res=>{
     sheetUrl=res.url||'';
-    const server=res.units||{},local=units(),merged=Object.assign({},server);
+    const server=res.units||{},sv=res.vers||{},local=units(),merged=Object.assign({},server);let lost=0;
+    if(res.api<NEED_API){blockPush=true;apiWarn(res.api)}
     if(!Object.keys(synced).length){
       // 이 기기에서 처음 연결: 시트 내용을 기준으로 하고, 시트에 없는 이 기기 기록(빈 명단 제외)만 더한다
       for(const k in local){if(k in server)continue;if(k[0]==='Y'&&!JSON.parse(local[k]).students.length)continue;merged[k]=local[k]}
+    }else if(vers&&!blockPush){
+      // 이 기기에서 아직 못 보낸 변경은 '시트 버전이 그대로일 때만' 지킨다. 그사이 다른 기기가 저장했으면 시트를 따른다
+      for(const k in local)if(synced[k]!==local[k]){if((vers[k]||0)===(sv[k]||0))merged[k]=local[k];else lost++}
+      for(const k in synced)if(!(k in local)){if((vers[k]||0)===(sv[k]||0))delete merged[k];else lost++}
     }else{
-      // 아직 시트에 못 보낸 이 기기의 변경은 지키고, 나머지는 시트(다른 기기에서 고친 것 포함)를 따른다
-      for(const k in local)if(synced[k]!==local[k])merged[k]=local[k];
-      for(const k in synced)if(!(k in local))delete merged[k];
+      // 버전 정보가 없는 기기(업데이트 직후 처음): 시트를 그대로 따른다(이 기기의 옛 기록은 '복구'에 남김)
+      for(const k in local)if(synced[k]!==local[k])lost++;
     }
+    if(Object.keys(local).some(k=>local[k]!==merged[k])||Object.keys(merged).some(k=>!(k in local)))snapshot('시트에서 불러오기 전');
     const d=fromUnits(merged);
     S.years=d.years;S.custom=d.custom;S.hidden=d.hidden;migrateFix(S); // 시트의 옛 문장도 고친 문장으로(바뀐 것은 다시 저장됨)
     if(!S.years[S.cur]){const ys=Object.keys(S.years).sort();S.cur=ys.length?ys[ys.length-1]:thisYear}
-    synced=server;try{localStorage.setItem(SKEY,JSON.stringify(synced))}catch(e){}
+    synced=server;vers=sv;storeSync();
+    if(lost)setTimeout(()=>toast(`다른 기기에서 더 나중에 고친 기록이 있어 이 기기의 옛 기록 ${lost}건 대신 시트를 따랐어요 (복구에서 볼 수 있어요)`),400);
     S._loaded=true;bankCache={};useCache=null;
     if(cur!=null&&!Y().students.some(s=>s.no===cur))cur=null;
     try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
@@ -842,6 +879,38 @@ $('#btnLock').onclick=()=>{
 };
 
 /* 백업 */
+/* 복구: 이 기기 브라우저에 최근 기록 사본을 8개까지 남긴다(열 때, 시트 내용으로 바꾸기 전, 되돌리기 전). */
+const SNAPKEY='haengbal.snaps';
+function snaps(){try{return JSON.parse(localStorage.getItem(SNAPKEY))||[]}catch(e){return []}}
+function snapshot(why){
+  try{
+    if(!Object.values(S.years||{}).some(y=>(y.students||[]).length))return;
+    const a=snaps(),data=JSON.stringify({years:S.years,custom:S.custom,hidden:S.hidden});
+    if(a.length&&a[0].data===data)return;
+    a.unshift({at:new Date().toLocaleString('ko-KR'),why,data});while(a.length>8)a.pop();
+    for(;;){try{localStorage.setItem(SNAPKEY,JSON.stringify(a));break}catch(e){if(a.length<=1)break;a.pop()}}
+  }catch(e){}
+}
+function snapSummary(d){
+  return Object.keys(d.years||{}).sort().map(y=>{const o=d.years[y];let n=0;for(const a in o.recs||{})for(const no in o.recs[a])n+=(o.recs[a][no]||[]).length;
+    const ev=Object.values(o.ev||{}).reduce((k,m)=>k+Object.keys(m).length,0);return `${y}학년도 ${o.students.length}명 · 문장 ${n}개${ev?` · 평가 ${ev}칸`:''}`}).join(' / ');
+}
+function openSnaps(){
+  const a=snaps();
+  $('#snapList').innerHTML=a.length?a.map((x,i)=>{const d=JSON.parse(x.data);return `<div class="snap"><div><b>${esc(x.at)}</b> <span class="muted">${esc(x.why)}</span><br><span class="muted">${esc(snapSummary(d))}</span></div><span class="sp"></span><button class="sm" data-sn="save" data-i="${i}">파일로 저장</button><button class="sm pri" data-sn="use" data-i="${i}">이 기록으로 되돌리기</button></div>`}).join('')
+    :'<p class="muted">아직 남은 사본이 없어요.</p>';
+  openM('#mSnap');
+}
+$('#btnSnap').onclick=openSnaps;
+$('#snapList').onclick=e=>{
+  const b=e.target.closest('[data-sn]');if(!b)return;const x=snaps()[+b.dataset.i];if(!x)return;const d=JSON.parse(x.data);
+  if(b.dataset.sn==='save')return download(`행발복구_${x.at.replace(/[^0-9]/g,'').slice(0,12)}.json`,JSON.stringify({app:'haengbal',version:1,savedAt:x.at,years:d.years,custom:d.custom,hidden:d.hidden}),'application/json');
+  if(!confirm(`${x.at} (${x.why}) 기록으로 되돌릴까요?\n\n${snapSummary(d)}\n\n지금 기록은 '복구' 목록에 사본으로 남기고, 되돌린 기록을 시트에도 저장합니다. 다른 기기는 새로고침하면 따라옵니다.`))return;
+  snapshot('되돌리기 전');
+  S.years=d.years;S.custom=d.custom||{};S.hidden=d.hidden||{};migrateFix(S);
+  if(!S.years[S.cur]){const ys=Object.keys(S.years).sort();S.cur=ys[ys.length-1]}
+  cur=null;bankCache={};useCache=null;closeM();save();renderAll();toast('되돌렸어요');
+};
 function exportAll(){
   const d={app:'haengbal',version:1,savedAt:new Date().toISOString(),years:S.years,custom:S.custom,hidden:S.hidden};
   download(`행발백업_${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(d),'application/json');
@@ -867,9 +936,12 @@ window.addEventListener('beforeunload',e=>{
 });
 $('#sync').onclick=()=>{if($('#sync').classList.contains('fail')){failN=0;S._loaded?push():pull(true)}};
 document.addEventListener('visibilitychange',()=>{
-  // 다른 기기에서 고친 내용 받기: 이 화면으로 돌아왔을 때, 보낼 것이 없고 30초가 지났으면
-  if(document.visibilityState==='visible'&&S._loaded&&!inflight&&!pendingList().length&&Date.now()-lastPull>30000)pull(false);
+  // 다른 기기에서 고친 내용 받기: 이 화면으로 돌아오면 곧바로(보낼 것이 있으면 먼저 보낸 뒤)
+  if(document.visibilityState==='visible')freshen(3000);
 });
+function freshen(gap){if(!GAS||!S._loaded||inflight)return;if(pendingList().length){push();return}if(Date.now()-lastPull>gap)pull(false)}
+window.addEventListener('focus',()=>freshen(3000));
+setInterval(()=>{if(document.visibilityState==='visible')freshen(60000)},20000); // 켜 둔 채로도 1분마다 시트 확인
 
 /* ---------- 교과: 평가 입력 → 평어 자동 배치 ----------
    평가요소(학기·과목·순서)는 BANK의 교과발달 units. 평가는 4단계(+미실시)로 학년도 정보에 저장한다.
@@ -1156,6 +1228,7 @@ $('#themeBtn').onclick=()=>setTheme(document.documentElement.dataset.theme==='da
 setTheme(document.documentElement.dataset.theme||'light');
 
 renderAll();
+snapshot('이 기기에서 열 때');
 if(GAS)pull(true);else{S._loaded=true;setSync('local')}
 </script>
 </body>
