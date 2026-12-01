@@ -12,6 +12,7 @@
  *   새 기록을 덮어쓰지 못한다. 버전을 보내지 않는 옛 화면의 저장은 거절한다(새로고침하라고 알림).
  * - '이전 값' 탭: 줄을 고치거나 지우기 전의 원본을 시각과 함께 남긴다(실수로 덮어써도 되살릴 수 있게).
  * - 이 코드가 바뀌면 API_VERSION이 올라가고, 화면(NEED_API)이 '새로 붙여 넣기'를 알린다.
+ * - 시트 위치는 스크립트 속성 HAENGBAL_BOOK_ID(행발 전용). 웹앱 오른쪽 위 '✓ 시트에 자동 저장'을 누르면 열린다.
  * 설치·갱신 방법: haengbal/README.md
  */
 const API_VERSION = 2;
@@ -31,13 +32,22 @@ function doGet() {
 }
 
 function book_() {
+  // 시트 위치는 행발 전용 이름(HAENGBAL_BOOK_ID)으로 저장한다. 예전 'BOOK_ID'는 대시보드 코드와 이름이 같아
+  // 다른 프로젝트에서 복사해 만든 경우 대시보드 시트를 같이 쓰는 문제가 있었다 — 행발 시트일 때만 이어 쓴다.
   const props = PropertiesService.getScriptProperties();
-  const id = props.getProperty('BOOK_ID');
+  const id = props.getProperty('HAENGBAL_BOOK_ID');
   if (id) {
     try { return SpreadsheetApp.openById(id); } catch (e) { /* 지워졌으면 새로 만든다 */ }
   }
+  const old = props.getProperty('BOOK_ID');
+  if (old) {
+    try {
+      const ss = SpreadsheetApp.openById(old);
+      if (ss.getName() === BOOK_NAME) { props.setProperty('HAENGBAL_BOOK_ID', old); return ss; }
+    } catch (e) { /* 없음 */ }
+  }
   const ss = SpreadsheetApp.create(BOOK_NAME);
-  props.setProperty('BOOK_ID', ss.getId());
+  props.setProperty('HAENGBAL_BOOK_ID', ss.getId());
   return ss;
 }
 

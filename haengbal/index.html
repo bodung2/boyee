@@ -237,6 +237,8 @@ td.cnt-c b.bd{background:var(--warn)}
 .lock #ggView td.ev,.lock #ggView .pk{pointer-events:none}
 .dist{display:flex;gap:4px}
 .snap{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.mgl{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}
+.mgl label{font-size:14px}
 #items .row .t{flex:1;outline:none;border-radius:6px;padding:0 4px;line-height:1.65}
 #items .row .t:hover{background:var(--soft)}
 #items .row .t:focus{background:var(--card)bea;box-shadow:0 0 0 1.5px var(--edit-line)}
@@ -394,6 +396,20 @@ td.nm{font-weight:700;white-space:nowrap}
   </div>
   <div class="ft"><button data-close>닫기</button></div>
 </div></div>
+<div class="modal" id="mMerge"><div class="dlg" style="max-width:640px">
+  <h2>기록 합치기 <span class="muted" id="mgSrc"></span></h2>
+  <div class="bd">
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><label>가져올 학년도 <select id="mgYear"></select></label><span class="muted" id="mgInfo"></span></div>
+    <div class="mgl" id="mgParts"></div>
+    <div style="margin-top:12px;display:flex;flex-direction:column;gap:6px">
+      <label><input type="radio" name="mgMode" value="fill" checked> <b>비어 있는 칸만 채우기</b> <span class="muted">— 이미 있는 기록은 그대로 두고, 이 기기에 없는 학생·평가만 가져와요(추천)</span></label>
+      <label><input type="radio" name="mgMode" value="replace"> <b>고른 부분은 파일 내용으로 바꾸기</b> <span class="muted">— 파일에 있는 학생은 파일 기록으로 덮어써요</span></label>
+      <label><input type="radio" name="mgMode" value="all"> <b>학년도 전체를 파일 내용으로 바꾸기</b> <span class="muted">— 예전 '백업 불러오기'와 같아요</span></label>
+    </div>
+    <p class="muted">합치기 전 지금 기록은 '복구' 목록에 사본으로 남아요. 합친 뒤 같은 문장이 두 학생에게 들어간 곳이 있으면 알려 드려요.</p>
+  </div>
+  <div class="ft"><button data-close>취소</button><button class="pri" id="mgGo">합치기</button></div>
+</div></div>
 <div class="modal" id="mGg"><div class="dlg" style="max-width:860px">
   <h2 id="ggDlgT"></h2>
   <div class="bd" id="ggDlgB"></div>
@@ -537,7 +553,11 @@ function pull(first){
     sheetUrl=res.url||'';
     const server=res.units||{},sv=res.vers||{},local=units(),merged=Object.assign({},server);let lost=0;
     if(res.api<NEED_API){blockPush=true;apiWarn(res.api)}
-    if(!Object.keys(synced).length){
+    const serverHas=Object.keys(server).some(k=>k[0]==='R'||(k[0]==='Y'&&(()=>{try{return JSON.parse(server[k]).students.length>0}catch(e){return false}})()));
+    if(!serverHas){
+      // 시트가 비어 있음(새로 만든 시트 등): 이 기기 기록을 그대로 두고 시트로 올린다
+      Object.assign(merged,local);
+    }else if(!Object.keys(synced).length){
       // 이 기기에서 처음 연결: 시트 내용을 기준으로 하고, 시트에 없는 이 기기 기록(빈 명단 제외)만 더한다
       for(const k in local){if(k in server)continue;if(k[0]==='Y'&&!JSON.parse(local[k]).students.length)continue;merged[k]=local[k]}
     }else if(vers&&!blockPush){
@@ -897,13 +917,14 @@ function snapSummary(d){
 }
 function openSnaps(){
   const a=snaps();
-  $('#snapList').innerHTML=a.length?a.map((x,i)=>{const d=JSON.parse(x.data);return `<div class="snap"><div><b>${esc(x.at)}</b> <span class="muted">${esc(x.why)}</span><br><span class="muted">${esc(snapSummary(d))}</span></div><span class="sp"></span><button class="sm" data-sn="save" data-i="${i}">파일로 저장</button><button class="sm pri" data-sn="use" data-i="${i}">이 기록으로 되돌리기</button></div>`}).join('')
+  $('#snapList').innerHTML=a.length?a.map((x,i)=>{const d=JSON.parse(x.data);return `<div class="snap"><div><b>${esc(x.at)}</b> <span class="muted">${esc(x.why)}</span><br><span class="muted">${esc(snapSummary(d))}</span></div><span class="sp"></span><button class="sm" data-sn="save" data-i="${i}">파일로 저장</button><button class="sm" data-sn="merge" data-i="${i}">골라서 합치기</button><button class="sm pri" data-sn="use" data-i="${i}">이 기록으로 되돌리기</button></div>`}).join('')
     :'<p class="muted">아직 남은 사본이 없어요.</p>';
   openM('#mSnap');
 }
 $('#btnSnap').onclick=openSnaps;
 $('#snapList').onclick=e=>{
   const b=e.target.closest('[data-sn]');if(!b)return;const x=snaps()[+b.dataset.i];if(!x)return;const d=JSON.parse(x.data);
+  if(b.dataset.sn==='merge'){closeM();return openMerge(d,'— '+x.at+' 사본')}
   if(b.dataset.sn==='save')return download(`행발복구_${x.at.replace(/[^0-9]/g,'').slice(0,12)}.json`,JSON.stringify({app:'haengbal',version:1,savedAt:x.at,years:d.years,custom:d.custom,hidden:d.hidden}),'application/json');
   if(!confirm(`${x.at} (${x.why}) 기록으로 되돌릴까요?\n\n${snapSummary(d)}\n\n지금 기록은 '복구' 목록에 사본으로 남기고, 되돌린 기록을 시트에도 저장합니다. 다른 기기는 새로고침하면 따라옵니다.`))return;
   snapshot('되돌리기 전');
@@ -922,8 +943,10 @@ $('#fileIn').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   let d;try{d=JSON.parse(await f.text())}catch(_){return alert('백업 파일을 읽지 못했습니다')}
   if(d.app!=='haengbal'||!d.years)return alert('행발 기록 도우미 백업 파일이 아닙니다');
+  for(const id in d.custom||{}){const have=new Set((S.custom[id]||[]).map(c=>c.t));S.custom[id]=(S.custom[id]||[]).concat(d.custom[id].filter(c=>!have.has(c.t)))}
+  Object.assign(S.hidden,d.hidden||{});
   const clash=Object.keys(d.years).filter(y=>S.years[y]&&S.years[y].students.length);
-  if(clash.length&&!confirm(`이미 있는 학년도(${clash.join(', ')})를 파일 내용으로 바꿉니다. 계속할까요?`))return;
+  if(clash.length)return openMerge(d,'— '+f.name); // 이미 있는 학년도는 골라서 합치기
   Object.assign(S.years,d.years);migrateFix(S);
   for(const id in d.custom||{}){const have=new Set((S.custom[id]||[]).map(c=>c.t));S.custom[id]=(S.custom[id]||[]).concat(d.custom[id].filter(c=>!have.has(c.t)))}
   Object.assign(S.hidden,d.hidden||{});
@@ -1220,6 +1243,64 @@ $('#btnClr').onclick=()=>{
   if(locked())return toast('확정된 학년도입니다');
   if(!confirm(`${S.cur}학년도 ${A().name}의 키워드와 문장을 모든 학생에게서 지울까요? (특수학생 포함, 되돌릴 수 없음)`))return;
   const y=Y();if(y.recs[area])y.recs[area]={};if(y.kw&&y.kw[area])y.kw[area]={};changed();toast('비웠어요');
+};
+
+/* ---------- 기록 합치기: 백업 파일이나 복구 사본에서 영역을 골라 가져온다 ---------- */
+const MG_PARTS=[['hb','행동특성 및 종합의견(문장·키워드)'],['ja','자율활동(문장·키워드)'],['dg','동아리활동(문장·키워드)'],['jr','진로활동(문장·키워드)'],['ev','교과 평가 입력(평가·재시험·특수)'],['gg','교과 평어 배치(학기·과목 문장)']];
+let mgData=null;
+function mgCount(o,part){
+  if(part==='ev')return Object.values(o.ev||{}).reduce((k,m)=>k+Object.keys(m).length,0);
+  const keys=part==='gg'?Object.keys(o.recs||{}).filter(a=>/^g\d_/.test(a)):[part];
+  return keys.reduce((k,a)=>k+Object.values((o.recs||{})[a]||{}).filter(r=>r&&r.length).length,0)+(part!=='gg'?Object.values(((o.kw||{})[part])||{}).filter(r=>r&&r.length).length:0);
+}
+function openMerge(d,src){
+  mgData=d;$('#mgSrc').textContent=src;
+  const ys=Object.keys(d.years||{}).sort();
+  $('#mgYear').innerHTML=ys.map(y=>`<option ${y===S.cur?'selected':''}>${y}</option>`).join('');
+  if(!ys.includes(S.cur))$('#mgYear').value=ys[ys.length-1];
+  fillMergeParts();openM('#mMerge');
+}
+function fillMergeParts(){
+  const o=mgData.years[$('#mgYear').value];
+  $('#mgInfo').textContent=`학생 ${o.students.length}명`;
+  $('#mgParts').innerHTML=MG_PARTS.map(([id,nm])=>{const n=mgCount(o,id);return `<label><input type="checkbox" data-mg="${id}" ${n?'checked':''} ${n?'':'disabled'}> ${nm} <span class="muted">${n?n+'칸':'없음'}</span></label>`}).join('');
+}
+$('#mgYear').onchange=fillMergeParts;
+function areaDupes(y){
+  let n=0;const ex=[];
+  for(const a in y.recs||{}){const seen=new Map();
+    for(const no in y.recs[a])for(const t of y.recs[a][no]||[]){if(seen.has(t)&&seen.get(t)!==no){n++;if(ex.length<5)ex.push(`${areaName(a)} ${seen.get(t)}번·${no}번`)}else seen.set(t,no)}}
+  return {n,ex};
+}
+$('#mgGo').onclick=()=>{
+  const yk=$('#mgYear').value,src=mgData.years[yk],mode=document.querySelector('input[name=mgMode]:checked').value;
+  const parts=[...document.querySelectorAll('[data-mg]:checked')].map(x=>x.dataset.mg);
+  if(mode!=='all'&&!parts.length)return alert('가져올 부분을 하나 이상 고르세요');
+  if(mode==='all'&&S.years[yk]&&S.years[yk].students.length&&!confirm(`${yk}학년도 전체를 파일 내용으로 바꿉니다. 이 기기의 ${yk}학년도 기록은 사라집니다(복구 목록에는 남음). 계속할까요?`))return;
+  snapshot('합치기 전');
+  const C=x=>JSON.parse(JSON.stringify(x));
+  if(mode==='all'){S.years[yk]=C(src)}
+  else{
+    const dst=S.years[yk]||(S.years[yk]=newYear()),rep=mode==='replace';
+    for(const k of ['recs','kw','ev','excl','done','off','targets','sjn'])dst[k]=dst[k]||{};
+    const have=new Set(dst.students.map(s=>s.no));
+    for(const s of src.students)if(!have.has(s.no))dst.students.push(C(s));
+    dst.students.sort((a,b)=>a.no-b.no);
+    const takeRecs=a=>{const sr=(src.recs||{})[a]||{},dr=dst.recs[a]||(dst.recs[a]={});
+      for(const no in sr)if(sr[no]&&sr[no].length&&(rep||!(dr[no]&&dr[no].length)))dr[no]=C(sr[no])};
+    const takeKw=a=>{const sk=(src.kw||{})[a]||{},dk=dst.kw[a]||(dst.kw[a]={});
+      for(const no in sk)if(sk[no]&&sk[no].length&&(rep||!(dk[no]&&dk[no].length)))dk[no]=C(sk[no])};
+    for(const p of parts){
+      if(['hb','ja','dg','jr'].includes(p)){takeRecs(p);takeKw(p);if(src.off&&src.off[p]&&(rep||!dst.off[p]))dst.off[p]=C(src.off[p])}
+      if(p==='gg'){for(const a in src.recs||{})if(/^g\d_/.test(a))takeRecs(a);for(const sj in src.sjn||{})if(rep||dst.sjn[sj]==null)dst.sjn[sj]=src.sjn[sj]}
+      if(p==='ev'){for(const u in src.ev||{}){const m=dst.ev[u]||(dst.ev[u]={});for(const no in src.ev[u])if(rep||m[no]==null)m[no]=src.ev[u][no]}
+        for(const no in src.excl||{})dst.excl[no]=1;for(const u in src.done||{})dst.done[u]=1}
+    }
+  }
+  migrateFix(S);S.cur=yk;cur=null;bankCache={};useCache=null;closeM();save();renderAll();
+  const d=areaDupes(S.years[yk]);
+  if(d.n)alert(`합쳤어요. 다만 같은 문장이 두 학생에게 들어간 곳이 ${d.n}곳 있어요(예: ${d.ex.join(', ')}). 해당 학생에서 한쪽 문장을 바꿔 주세요.`);
+  else toast('합쳤어요');
 };
 
 function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('haengbal.theme',t)}catch(e){}
