@@ -171,7 +171,7 @@ kbd{font:600 11px/1 ui-monospace,monospace;background:var(--soft);border:1px sol
 .evt,.ast{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
 .evt th,.evt td,.ast th,.ast td{border-bottom:1px solid var(--line2);border-right:1px solid var(--line2);padding:6px 8px;font-size:13px;white-space:nowrap}
 .evt thead th,.ast thead th{position:sticky;top:0;z-index:2;background:var(--hover)}
-.evt thead tr:nth-child(2) th{top:33px}
+.evt thead tr:nth-child(2) th{top:33px;vertical-align:top}
 .evt th.sjh{text-align:center;font-size:13.5px;color:var(--acc-ink)}
 .evt th.uh{font-weight:500;font-size:12px;color:var(--sub);max-width:120px;overflow:hidden;text-overflow:ellipsis}
 .stk{position:sticky;left:0;background:var(--card);z-index:1;text-align:right;color:var(--sub)}
@@ -179,6 +179,11 @@ kbd{font:600 11px/1 ui-monospace,monospace;background:var(--soft);border:1px sol
 thead .stk,thead .stk2{z-index:3;background:var(--hover)}
 td.ev{cursor:pointer;text-align:center;min-width:64px;font-weight:600;font-size:12.5px;user-select:none}
 td.ev:hover{outline:1px solid var(--acc);outline-offset:-1px}
+td.ev.fin,th.uh.fin,.chip.fin{background:#000;color:#fff}
+th.uh.fin b{color:#fff}
+:root[data-theme=dark] td.ev.fin,:root[data-theme=dark] th.uh.fin{box-shadow:inset 0 0 0 1px #3a3a3a}
+.evt th.uh .dn{display:flex;align-items:center;gap:3px;font-size:11px;font-weight:600;margin-top:3px;cursor:pointer;white-space:nowrap}
+.evt th.uh .dn input{width:13px;height:13px;margin:0}
 td.ev.sel{outline:2.5px solid var(--acc);outline-offset:-2px}
 .v4{background:var(--ok-soft);color:var(--ok-ink)}
 .v3{background:#e5f3fb;color:#0b5c86}
@@ -425,7 +430,7 @@ function units(){
   const u={};
   for(const y in S.years){const o=S.years[y];
     const kw={};for(const a in o.kw||{})for(const no in o.kw[a])if(o.kw[a][no].length)(kw[a]||(kw[a]={}))[no]=o.kw[a][no];
-    u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},kw,ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},locked:!!o.locked,lockedAt:o.lockedAt||''});
+    u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},kw,ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},locked:!!o.locked,lockedAt:o.lockedAt||''});
     for(const a in o.recs||{})for(const no in o.recs[a]){const r=o.recs[a][no];if(r&&r.length)u[`R|${y}|${a}|${no}`]=JSON.stringify(r)}}
   for(const a in S.custom)(S.custom[a]||[]).forEach(c=>u[`C|${a}|${c.id}`]=JSON.stringify({cat:c.cat,t:c.t}));
   for(const k in S.hidden)u['H|'+k]='1';
@@ -443,7 +448,7 @@ function fromUnits(m){
   const yr=y=>years[y]||(years[y]=newYear());
   for(const k in m){const p=k.split('|'),v=m[k];
     try{
-      if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},kw:o.kw||{},ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
+      if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},kw:o.kw||{},ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
       else if(p[0]==='R'){const y=yr(p[1]);(y.recs[p[2]]||(y.recs[p[2]]={}))[p[3]]=JSON.parse(v)}
       else if(p[0]==='C'){const o=JSON.parse(v);(custom[p[1]]||(custom[p[1]]=[])).push({id:p[2],cat:o.cat,t:o.t})}
       else if(p[0]==='H')hidden[k.slice(2)]=1;
@@ -858,6 +863,7 @@ function subjsOf(sem){return [...new Set(semUnits(sem).map(u=>u.subj))]}
 function unitsOf(sem,subj){return UNITS.filter(u=>u.sem===sem&&u.subj===subj)}
 function evOf(uid,no){const e=(Y().ev||{})[uid];return e&&e[no]!=null?e[no]:null}
 function setEv(uid,no,v){const y=Y(),ev=y.ev||(y.ev={}),m=ev[uid]||(ev[uid]={});if(v==null)delete m[no];else m[no]=v}
+function isDone(uid){return !!(Y().done||{})[uid]}
 function excl(no){return !!(Y().excl||{})[no]}
 function nOf(subj){return (Y().sjn||{})[subj]??DEFN[subj]??2}
 function gkey(sem,subj){return `g${sem}_${subj}`}
@@ -959,15 +965,15 @@ function renderGG(){
   ggTab==='ev'?renderEv():renderAs();
 }
 function evCell(u,no){const v=evOf(u.id,no),sel=ggSel&&ggSel.u===u.id&&ggSel.no===no;
-  return `<td class="ev v${v??'n'} ${sel?'sel':''}" data-u="${u.id}" data-no="${no}" title="${esc(u.subj+' '+u.idx+'. '+u.name)}">${v==null?'':EV[v].replace('노력 요함','노력요함')}</td>`}
+  return `<td class="ev v${v??'n'} ${sel?'sel':''} ${isDone(u.id)?'fin':''}" data-u="${u.id}" data-no="${no}" title="${esc(u.subj+' '+u.idx+'. '+u.name)}">${v==null?'':EV[v].replace('노력 요함','노력요함')}</td>`}
 function renderEv(){
   const us=semUnits(ggSem),subs=subjsOf(ggSem),st=Y().students;
   const done=us.reduce((k,u)=>k+st.filter(s=>evOf(u.id,s.no)!=null).length,0),tot=us.length*st.length;
   $('#ggTool').innerHTML=`<div class="pal">${[1,2,3,4,0].map(k=>`<button class="ev v${EVK[k]}" data-k="${k}"><kbd>${k}</kbd>${EV[EVK[k]]}</button>`).join('')}<button data-k="Delete"><kbd>Del</kbd>지우기</button></div>
-    <span class="muted">칸을 누르고 숫자 키로 입력 · 방향키 이동 · 엑셀에서 복사해 <b>Ctrl+V</b>로 붙여 넣기(이름·머리글이 있으면 자동으로 맞춤)</span><span class="sp"></span><span class="chip ${done===tot?'ok':'part'}">입력 ${done}/${tot}</span>`;
+    <span class="muted">칸을 누르고 숫자 키로 입력 · 방향키 이동 · 엑셀에서 복사해 <b>Ctrl+V</b>로 붙여 넣기(이름·머리글이 있으면 자동으로 맞춤)</span><span class="sp"></span><span class="chip ${done===tot?'ok':'part'}">입력 ${done}/${tot}</span><span class="chip ${us.some(u=>isDone(u.id))?'fin':''}">재시험 완료 ${us.filter(u=>isDone(u.id)).length}/${us.length}</span>`;
   let h='<table class="evt"><thead><tr><th rowspan="2" class="stk">번호</th><th rowspan="2" class="stk2">이름</th><th rowspan="2" title="특수학생은 자동 배치에서 빠집니다">특수</th>'+
     subs.map(sj=>`<th colspan="${unitsOf(ggSem,sj).length}" class="sjh">${sj}</th>`).join('')+'</tr><tr>'+
-    us.map(u=>`<th class="uh" title="${esc(u.name)}"><b>${u.idx}</b> ${esc(u.name.length>14?u.name.slice(0,13)+'…':u.name)}</th>`).join('')+'</tr></thead><tbody>';
+    us.map(u=>`<th class="uh ${isDone(u.id)?'fin':''}" title="${esc(u.name)}"><b>${u.idx}</b> ${esc(u.name.length>14?u.name.slice(0,13)+'…':u.name)}<label class="dn" title="재시험까지 끝나면 체크 — 이 평가요소 칸이 검은색으로 바뀝니다"><input type="checkbox" data-done="${u.id}" ${isDone(u.id)?'checked':''}>재시험 완료</label></th>`).join('')+'</tr></thead><tbody>';
   h+=st.map(s=>`<tr class="${excl(s.no)?'ex':''}"><td class="stk">${s.no}</td><td class="stk2 nm">${esc(s.name)}</td><td><input type="checkbox" data-ex="${s.no}" ${excl(s.no)?'checked':''}></td>${us.map(u=>evCell(u,s.no)).join('')}</tr>`).join('');
   $('#ggBody').innerHTML=st.length?h+'</tbody></table>':'<div class="empty"><b>명단이 비어 있어요</b>위의 명단 버튼으로 넣으세요</div>';
 }
@@ -1031,7 +1037,8 @@ $('#ggBody').addEventListener('click',e=>{
   const c=e.target.closest('td.ev');if(c){ggSel={u:c.dataset.u,no:+c.dataset.no};renderEv();return}
   const o=e.target.closest('[data-open]');if(o){const [no,sj]=o.dataset.open.split('|');openGg(no,sj)}
 });
-$('#ggBody').addEventListener('change',e=>{const x=e.target.dataset.ex;if(x==null||locked())return;const y=Y(),m=y.excl||(y.excl={});if(e.target.checked)m[x]=1;else delete m[x];save();renderGG()});
+$('#ggBody').addEventListener('change',e=>{const d=e.target.dataset.done;if(d!=null){if(locked()){e.target.checked=!e.target.checked;return toast('확정된 학년도입니다')}const y=Y(),m=y.done||(y.done={});if(e.target.checked)m[d]=1;else delete m[d];save();return renderEv()}
+  const x=e.target.dataset.ex;if(x==null||locked())return;const y=Y(),m=y.excl||(y.excl={});if(e.target.checked)m[x]=1;else delete m[x];save();renderGG()});
 $('#ggBody').addEventListener('dblclick',e=>{const c=e.target.closest('td.ev');if(!c||locked())return;const v=evOf(c.dataset.u,+c.dataset.no),order=[4,3,2,1,0,null],nx=order[(order.indexOf(v)+1)%order.length];setEv(c.dataset.u,+c.dataset.no,nx);save();renderEv()});
 $('#mGg').addEventListener('click',e=>{
   if(!ggOpen||locked())return;const {no,sj}=ggOpen,r=grecs(ggSem,sj,no);
