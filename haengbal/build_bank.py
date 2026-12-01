@@ -50,11 +50,78 @@ def read_book(path):
 
 
 def is_sentence(t):
-    return len(t) >= 20 or t.endswith((".", ",", "함", "음", "임", "됨"))
+    # '책임'처럼 짧은 머리글이 '-임'으로 끝나도 문장으로 보지 않도록, 짧으면 마침표가 있어야 문장
+    return len(t) >= 20 or t.endswith((".", ",")) or (len(t) >= 8 and t.endswith(("함", "음", "임", "됨")))
 
 
-def clean(t):
-    return re.sub(r"\s+", " ", t.lstrip("‣").strip())
+# 맞춤법·띄어쓰기 교정표(2026-12 전체 검토). 원본 엑셀은 그대로 두고 뽑을 때 고친다.
+# 이미 학생에게 넣은 옛 문장은 화면이 FIXMAP(옛 문장 → 고친 문장)으로 자동으로 바꾼다.
+FIXES = [
+    (r"함으로서", "함으로써"), (r"하고자하", "하고자 하"), (r"(할|을)만한", r"\1 만한"),
+    (r"바탕으로한", "바탕으로 한"), (r"(조리|관심|끈기|책임감|심도|비중|포용력|성의|자신)있", r"\1 있"),
+    (r"가지고있", "가지고 있"), (r"리더쉽", "리더십"), (r"리더십있는", "리더십 있는"),
+    (r"잘 하", "잘하"), (r"잘 할", "잘할"), (r"잘 함", "잘함"), (r"(배려|위)할줄", r"\1할 줄"),
+    (r"타에 모범", "타의 모범"), (r"꿰뚤어보", "꿰뚫어 보"), (r"전교과", "전 교과"), (r"전과목", "전 과목"),
+    (r"상식의 풍부", "상식이 풍부"), (r"학기초", "학기 초"), (r"포기 하지", "포기하지"), (r"포기하지않", "포기하지 않"),
+    (r"향상 되", "향상되"), (r"시간안에", "시간 안에"), (r"(성취도|동성) 뿐 아니라", r"\1뿐 아니라"),
+    (r"풍부나 ", "풍부하나 "), (r"분수의 소수의", "분수와 소수의"), (r"방학동안", "방학 동안"),
+    (r"지필평가시", "지필 평가 시"), (r"(그리|내|표현하)는데 ", r"\1는 데 "), (r"꾸준한 노력하는", "꾸준히 노력하는"),
+    (r"함께 하길", "함께하길"), (r"함께 할 때", "함께할 때"), (r"투터움", "두터움"), (r"확실히하며", "확실히 하며"),
+    (r"사고 할 수", "사고할 수"), (r"(힘써|길러)야 겠음", r"\1야겠음"), (r"대화중에", "대화 중에"), (r"딴 짓", "딴짓"),
+    (r"가지다면", "가진다면"), (r"발표활동시", "발표 활동 시"), (r"매일 매일", "매일매일"), (r"찬구들", "친구들"),
+    (r"배어있", "배어 있"), (r"몸에 배여", "몸에 배어"), (r"정정 당당", "정정당당"), (r"함양 한다면", "함양한다면"),
+    (r"이점을 신경", "이 점을 신경"), (r"생각하주는", "생각해 주는"), (r"책임감을을", "책임감을"), (r"복돋", "북돋"),
+    (r"꺼려하는", "꺼리는"), (r"앞장 서서", "앞장서서"), (r"헛점", "허점"), (r"있는만큼", "있는 만큼"),
+    (r"확인 하는", "확인하는"), (r"활동 함\.", "활동함."), (r"초등학생 답지", "초등학생답지"),
+    (r"사회 현상에 전반에", "사회 현상 전반에"), (r"표한함", "표현함"), (r"것을히 구분", "것을 구분"),
+    (r"유지할 줄 암\.", "유지할 줄 앎."), (r"두려움 보다는", "두려움보다는"), (r"말 한 것", "말한 것"),
+    (r"소홀이", "소홀히"), (r"다정 다감", "다정다감"), (r"(생활|습관)화 함", r"\1화함"),
+    (r"한자 한자 또박 또박", "한 자 한 자 또박또박"), (r"한자 한자 성의", "한 자 한 자 성의"),
+    (r"친구들간의", "친구들 간의"), (r"친구간에", "친구 간에"), (r"차명하며", "참여하며"), (r"^또한,? ", ""),
+    (r"참여는 태도", "참여하는 태도"), (r"적으나기회", "적으나 기회"), (r"되어있", "되어 있"), (r"워험성", "위험성"),
+    (r"당함량", "당 함량"), (r"(연결|연관)지", r"\1 지"), (r"도출되었지 ", "도출되었는지 "),
+    (r"인구 교통 산업", "인구, 교통, 산업"), (r"예절알기", "예절 알기"), (r"부풀어오르", "부풀어 오르"),
+    (r"용기보다 넘칠", "용기 밖으로 넘칠"), (r"결과값|결과 값", "결괏값"), (r"고인 물에서 가늘고", "고인 물에 살며 가늘고"),
+    (r"음악 백조에서", "음악 '백조'에서"), (r"소리와 장면으로 소리로", "장면을 소리로"),
+    (r"높낮이 세기 길이", "높낮이, 세기, 길이"), (r"도입과 전개 반복", "도입, 전개, 반복"), (r"높낮이 속도 방향", "높낮이, 속도, 방향"),
+    (r"세기를 변화를 주며", "세기에 변화를 주며"), (r"멀리서의 소리와 가까이의 소리", "먼 곳의 소리와 가까운 곳의 소리"),
+    (r"여러가지", "여러 가지"), (r"인상깊", "인상 깊"), (r"마음과 생각을 생각하며", "마음과 생각을 헤아리며"),
+    (r"박자가 빠르고 동요도", "박자가 빠른 동요도"), (r"가지게 되었다\.", "가지게 되었음."), (r"방법을 배웠다\.", "방법을 배움."),
+    (r"더욱 발전한 것으로 생각됨", "더욱 발전할 것으로 생각됨"), (r"모둠 학습에 수업에", "모둠 학습과 수업에"),
+    (r"친구들과 관계가 충돌이 있는", "친구들과 충돌이 있는"), (r"교우관계가 원만하고,$", "교우관계가 원만함."),
+    (r"이해\(의사결정능력\)말을 조리 있게 잘하며", "이해하며, 말을 조리 있게 잘하고"),
+    (r"\.(?=[가-힣])", ". "),
+]
+
+
+def fix(t, end=True):
+    for a, b in FIXES:
+        t = re.sub(a, b, t)
+    if end and re.search(r"[가-힣]$", t) and len(t) >= 20:  # 마침표 빠진 문장
+        t += "."
+    return t
+
+
+FIXMAP = {}
+
+
+def fix_name(t):
+    """묶음·평가요소 이름(마침표 없음). 바뀌면 FIXMAP에 남겨 학생별 키워드도 따라 바뀌게 한다."""
+    t = clean(t, raw=True)
+    f = fix(t, end=False)
+    if f != t:
+        FIXMAP[t] = f
+    return f
+
+
+def clean(t, raw=False):
+    t = re.sub(r"\s+", " ", t.lstrip("‣").strip())
+    if raw:
+        return t
+    f = fix(t)
+    if f != t:
+        FIXMAP[t] = f
+    return f
 
 
 def column_bank(grid, col, header_col=None, skip_numbers=True):
@@ -74,7 +141,7 @@ def column_bank(grid, col, header_col=None, skip_numbers=True):
         if not t:
             continue
         if not header_col and not is_sentence(t):
-            cur = {"cat": t, "items": []}
+            cur = {"cat": fix_name(t), "items": []}
             cats.append(cur)
             continue
         t = re.sub(r"^\d+\.\s*", "", clean(t))
@@ -145,7 +212,7 @@ def pool_units(grid, subj):
         if a.startswith("평가요소"):
             for c in cur["cols"]:
                 if row.get(c) and "합치기" not in row[c]:
-                    cur["name"][c] = clean(row[c])
+                    cur["name"][c] = fix_name(row[c])
             continue
         if a in ("1학기", "2학기"):
             continue
@@ -177,7 +244,7 @@ def pool_areas(pool):
         if r == 1:
             continue
         topic = row.get("C")
-        if topic and not is_sentence(topic):
+        if topic and (row.get("A", "").isdigit() or not is_sentence(topic)):
             name = clean(topic)
             cur = next((x for x in ja if x["cat"].replace(" ", "") == name.replace(" ", "")), None)
             if cur is None:  # 같은 주제가 다시 나오면 한 묶음으로 합친다
@@ -293,7 +360,10 @@ def main():
     html = html_path.read_text(encoding="utf-8")
     a, b = html.index(START), html.index(END)
     blob = json.dumps(areas, ensure_ascii=False, separators=(",", ":"))
-    html_path.write_text(html[: a + len(START)] + "\nconst BANK=" + blob + ";\n" + html[b:], encoding="utf-8")
+    fm = json.dumps(FIXMAP, ensure_ascii=False, separators=(",", ":"))
+    html_path.write_text(html[: a + len(START)] + "\nconst BANK=" + blob + ";\nconst FIXMAP=" + fm + ";\n" + html[b:],
+                         encoding="utf-8")
+    print("고친 문장", len(FIXMAP), "개")
     for ar in areas:
         print(ar["name"], len(ar["cats"]), "묶음", sum(len(c["items"]) for c in ar["cats"]), "문장")
 
