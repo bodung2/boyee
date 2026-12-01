@@ -320,7 +320,12 @@ function load(){
 }
 function newYear(){return {students:[],recs:{},targets:{},kw:{},locked:false}}
 let saveT=null;
-function save(){S.dirty=true;scheduleSync();clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('브라우저 저장 공간이 가득 찼습니다. 백업 저장 후 오래된 학년도를 정리하세요.')}},250)}
+let lsWarned=false;
+function save(){S.dirty=true;scheduleSync();clearTimeout(saveT);saveT=setTimeout(()=>{
+  try{localStorage.setItem(KEY,JSON.stringify(S));if(!GAS)setSync('local')}
+  catch(e){ // 웹앱이면 시트가 원본이라 괜찮다. 파일로 열었을 때만 알린다.
+    if(!GAS){setSync('localfail');if(!lsWarned){lsWarned=true;alert('이 브라우저에 저장하지 못했습니다(저장 공간 부족이거나 저장이 막힘). 지금 백업 저장을 눌러 두세요.')}}}
+},250)}
 /* ---------- 구글 시트 저장 (Apps Script로 열었을 때만) ----------
    화면은 클릭을 바로 반영한다. 저장은 '바뀐 단위'(학년도 명단, 학생 한 명의 한 영역, 추가·숨긴 문장 하나)만
    모아 0.7초 뒤 한 번에 보낸다. 마지막으로 시트에 저장된 값(synced)과 지금 값을 비교해 바뀐 것만 고른다. */
@@ -365,9 +370,12 @@ function pendingList(){
   for(const k in synced)if(!(k in u))list.push({k,v:null});
   return list;
 }
+const hm=()=>new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
 function setSync(st,msg){
-  const el=$('#sync');if(!GAS)return;el.style.display='';el.className='muted';
-  if(st==='ok')el.innerHTML=sheetUrl?`<a href="${sheetUrl}" target="_blank" title="저장 시트 열기">✓ 시트에 저장됨</a>`:'✓ 시트에 저장됨';
+  const el=$('#sync');el.style.display='';el.className='muted';el.title='';
+  if(st==='local'){el.textContent=`✓ 이 브라우저에 자동 저장 ${hm()}`;el.title='파일로 열어 이 컴퓨터 브라우저에만 저장됩니다. 웹앱 주소로 열면 구글 시트에 저장됩니다.'}
+  if(st==='localfail'){el.className='fail';el.textContent='⚠ 브라우저 저장 실패 — 백업 저장을 누르세요'}
+  if(st==='ok'){const t=`✓ 시트에 자동 저장 ${hm()}`;el.innerHTML=sheetUrl?`<a href="${sheetUrl}" target="_blank" title="저장된 구글 시트 열기">${t}</a>`:t}
   if(st==='pending'||st==='saving')el.textContent='저장 중…';
   if(st==='load')el.textContent='시트에서 불러오는 중…';
   if(st==='fail'){el.className='fail';el.textContent='⚠ 저장 실패 — 다시 시도 중 (누르면 바로)';el.title=String(msg||'')}
@@ -380,7 +388,7 @@ function push(){
   if(!list.length)return setSync('ok');
   list.forEach(x=>{if(x.v!==null)x.c=cols(x.k,x.v)});
   inflight=true;setSync('saving');
-  GAS.withSuccessHandler(res=>{
+  google.script.run.withSuccessHandler(res=>{
     inflight=false;failN=0;
     list.forEach(x=>{if(x.v===null)delete synced[x.k];else synced[x.k]=x.v});
     try{localStorage.setItem(SKEY,JSON.stringify(synced))}catch(e){}
@@ -392,7 +400,7 @@ function apiWarn(v){const b=$('#banner');b.style.display='block';b.innerHTML=`Ap
 function pull(first){
   if(!GAS||inflight)return;
   lastPull=Date.now();if(first)setSync('load');
-  GAS.withSuccessHandler(res=>{
+  google.script.run.withSuccessHandler(res=>{
     sheetUrl=res.url||'';
     const server=res.units||{},local=units(),merged=Object.assign({},server);
     if(!Object.keys(synced).length){
@@ -751,7 +759,7 @@ $('#themeBtn').onclick=()=>setTheme(document.documentElement.dataset.theme==='da
 setTheme(document.documentElement.dataset.theme||'light');
 
 renderAll();
-if(GAS)pull(true);else S._loaded=true;
+if(GAS)pull(true);else{S._loaded=true;setSync('local')}
 </script>
 </body>
 </html>
