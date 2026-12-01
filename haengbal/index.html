@@ -139,11 +139,20 @@ mark{background:var(--card)0a8;padding:0 1px;border-radius:3px}
 .kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:12px 14px}
 .kt{position:relative;text-align:left;border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:var(--card);display:flex;flex-direction:column;gap:2px;min-height:62px}
 .kt:hover{border-color:var(--acc);background:var(--hover)}
-.kt b{font-size:14.5px;line-height:1.35;padding-right:24px}
+.kt b{font-size:14.5px;line-height:1.35;padding-right:40px}
 .kt small{font-size:12px;color:var(--faint);font-weight:500}
 .kt small.many{color:var(--warn-ink)}
 .kt.on{border-color:var(--acc);background:var(--acc-soft);box-shadow:0 0 0 1px var(--acc) inset}
-.kt .ord{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center}
+.kt .ord{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--acc);color:#fff;font-size:11.5px;font-weight:800;margin-right:5px;vertical-align:1px}
+.kt .sw{position:absolute;z-index:2;top:9px;right:9px;width:32px;height:18px;border-radius:999px;background:var(--line3);transition:background .15s;cursor:pointer}
+.kt .sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .15s}
+.kt .sw.is{background:var(--ok)}
+.kt .sw.is::after{left:16px}
+.kt .sw:hover{box-shadow:0 0 0 3px rgba(79,70,229,.18)}
+.kt.off{background:var(--soft);border-style:dashed}
+.kt.off b,.kt.off small{opacity:.55}
+.kt.off:hover{border-color:var(--line3);background:var(--soft)}
+.kt .offt{color:var(--bad);font-weight:700;opacity:1}
 #cats button.kwc{border-color:var(--acc);color:var(--acc-ink)}
 #cats button.kwc i{font-style:normal;font-weight:800;margin-right:4px}
 #cats button.kwc.got{background:var(--ok-soft);border-color:var(--ok);color:var(--ok-ink)}
@@ -431,7 +440,7 @@ function units(){
   const u={};
   for(const y in S.years){const o=S.years[y];
     const kw={};for(const a in o.kw||{})for(const no in o.kw[a])if(o.kw[a][no].length)(kw[a]||(kw[a]={}))[no]=o.kw[a][no];
-    u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},kw,ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},locked:!!o.locked,lockedAt:o.lockedAt||''});
+    u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},kw,ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},off:o.off||{},locked:!!o.locked,lockedAt:o.lockedAt||''});
     for(const a in o.recs||{})for(const no in o.recs[a]){const r=o.recs[a][no];if(r&&r.length)u[`R|${y}|${a}|${no}`]=JSON.stringify(r)}}
   for(const a in S.custom)(S.custom[a]||[]).forEach(c=>u[`C|${a}|${c.id}`]=JSON.stringify({cat:c.cat,t:c.t}));
   for(const k in S.hidden)u['H|'+k]='1';
@@ -449,7 +458,7 @@ function fromUnits(m){
   const yr=y=>years[y]||(years[y]=newYear());
   for(const k in m){const p=k.split('|'),v=m[k];
     try{
-      if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},kw:o.kw||{},ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
+      if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},kw:o.kw||{},ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},off:o.off||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
       else if(p[0]==='R'){const y=yr(p[1]);(y.recs[p[2]]||(y.recs[p[2]]={}))[p[3]]=JSON.parse(v)}
       else if(p[0]==='C'){const o=JSON.parse(v);(custom[p[1]]||(custom[p[1]]=[])).push({id:p[2],cat:o.cat,t:o.t})}
       else if(p[0]==='H')hidden[k.slice(2)]=1;
@@ -527,6 +536,14 @@ function kwRank(kw,t){const i=kw.indexOf(catOf(t));return i<0?1e9:i}
 function kwFull(no){const kw=kwOf(no),r=recs(no);return kw.length>0&&kw.every(c=>r.some(x=>catOf(x)===c))}
 function sortByKw(no){const kw=kwOf(no),r=recs(no),a=r.filter(x=>kwRank(kw,x)<1e9).sort((x,y)=>kwRank(kw,x)-kwRank(kw,y)),b=r.filter(x=>kwRank(kw,x)>=1e9);r.splice(0,r.length,...a,...b)}
 function nextStu(msg){const st=Y().students,i=st.findIndex(s=>s.no===cur);if(i<st.length-1){pick(st[i+1].no);toast(msg)}}
+/* 키워드 끄기: 이번 학년도에 안 쓰는 문장풀. 꺼진 키워드는 고를 수 없고, 배분·자동 배분·문장 은행에서 빠진다. */
+function isOff(c){return !!(((Y().off||{})[area])||{})[c]}
+function toggleOff(c){
+  if(locked())return toast('확정된 학년도입니다');
+  const y=Y(),o=y.off||(y.off={}),m=o[area]||(o[area]={});
+  if(m[c])delete m[c];else m[c]=1;
+  changed();toast(m[c]?`'${c}' 키워드를 껐어요 · 배분·자동 배분에 쓰지 않아요`:`'${c}' 키워드를 다시 켰어요`);
+}
 function target(){return Y().targets[area]||A().target||6}
 function locked(){return !!Y().locked}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1600)}
@@ -593,9 +610,11 @@ function renderKw(){
   for(const no in ((Y().kw||{})[area]||{}))for(const c of Y().kw[area][no])use.set(c,(use.get(c)||0)+1);
   list.forEach(x=>{if(x.hid&&!showHid)return;cnt[x.cat]=(cnt[x.cat]||0)+1;if(terms.length&&terms.every(w=>x.t.includes(w)))hit[x.cat]=1});
   const shown=cats.filter(c=>cnt[c]&&(!terms.length||hit[c]||terms.every(w=>c.includes(w))));
-  $('#cats').innerHTML=`<div class="guide">${cur==null?'왼쪽에서 학생을 먼저 고르세요. ':''}학생마다 키워드를 <b>겹치지 않게</b> 하나씩 고르세요. 고른 순서가 문장 순서가 됩니다. 다 고르면 <b>② 문장</b>에서 키워드마다 문장을 고릅니다.</div>`;
+  const offN=cats.filter(c=>cnt[c]&&isOff(c)).length;
+  $('#cats').innerHTML=`<div class="guide">${cur==null?'왼쪽에서 학생을 먼저 고르세요. ':''}학생마다 키워드를 <b>겹치지 않게</b> 하나씩 고르세요. 고른 순서가 문장 순서가 됩니다. 다 고르면 <b>② 문장</b>에서 키워드마다 문장을 고릅니다. 이번에 안 쓰는 키워드는 오른쪽 위 스위치로 끄세요.${offN?` <span class="chip">꺼진 키워드 ${offN}개</span>`:''}</div>`;
   $('#bank').innerHTML=shown.length?'<div class="kgrid">'+shown.map(c=>{const i=mine.indexOf(c),n=use.get(c)||0;
-    return `<button class="kt ${i>=0?'on':''}" data-kw="${esc(c)}">${i>=0?`<span class="ord">${i+1}</span>`:''}<b>${esc(c)}</b><small>${cnt[c]}문장</small><small class="${n>=Math.max(3,Y().students.length/3)?'many':''}">${n?`반에서 ${n}명`:'아직 아무도 안 고름'}</small></button>`}).join('')+'</div>'
+    const off=isOff(c);
+    return `<button class="kt ${i>=0?'on':''} ${off?'off':''}" data-kw="${esc(c)}"><span class="sw ${off?'':'is'}" data-off="${esc(c)}" role="switch" aria-checked="${!off}" title="${off?'꺼짐 — 눌러서 다시 사용':'켜짐 — 눌러서 이번에 쓰지 않기'}"></span><b>${i>=0?`<span class="ord">${i+1}</span>`:''}${esc(c)}</b><small>${off?'<span class="offt">사용 안 함</span> · ':''}${cnt[c]}문장</small><small class="${n>=Math.max(3,Y().students.length/3)?'many':''}">${n?`반에서 ${n}명`:'아직 아무도 안 고름'}</small></button>`}).join('')+'</div>'
     :'<div class="empty"><b>맞는 키워드가 없어요</b>검색어를 줄여 보세요</div>';
   $('#bankCount').textContent=shown.length+'개';
 }
@@ -607,14 +626,14 @@ function renderBank(){
   const showHid=$('#showHidden').checked, hideUsed=$('#hideUsed').checked;
   const counts={};list.forEach(x=>{if(!x.hid||showHid)counts[x.cat]=(counts[x.cat]||0)+1});
   $('#cats').innerHTML=(kw.length?`<button data-c="@kw" class="${catSel==='@kw'?'on':''}">내 키워드 순서대로</button>`+kw.map((c,i)=>`<button data-c="${esc(c)}" class="kwc ${got(c)?'got':''} ${catSel===c?'on':''}" title="${got(c)?'문장을 골랐어요':'아직 문장을 안 골랐어요'}"><i>${i+1}</i>${esc(c)}${got(c)?' ✓':''}</button>`).join('')+'<span class="sep"></span>':'')+
-    `<button data-c="*" class="${catSel==='*'?'on':''}">전체</button>`+cats.filter(c=>counts[c]&&!kw.includes(c)).map(c=>`<button data-c="${esc(c)}" class="${catSel===c?'on':''}">${esc(c)}<span>${counts[c]}</span></button>`).join('');
+    `<button data-c="*" class="${catSel==='*'?'on':''}">전체</button>`+cats.filter(c=>counts[c]&&!kw.includes(c)&&(showHid||!isOff(c))).map(c=>`<button data-c="${esc(c)}" class="${catSel===c?'on':''}">${esc(c)}<span>${counts[c]}</span></button>`).join('');
   const terms=q.trim().split(/\s+/).filter(Boolean);
   let html='',last=null,shown=0;
   const head=c=>{const i=kw.indexOf(c);return i<0?`<div class="cat-h">${esc(c)}</div>`:`<div class="cat-h"><span class="num">${i+1}</span>${esc(c)}<span class="st ${got(c)?'got':''}">${got(c)?'✓ 골랐어요 · 다른 문장을 누르면 바뀝니다':'문장 하나를 고르세요'}</span></div>`};
   // '내 키워드 순서대로'는 고른 키워드 순서로, 그 밖에는 은행 순서로
   const order=(catSel==='@kw'&&!terms.length)?kw.flatMap(c=>list.map((x,i)=>[x,i]).filter(([x])=>x.cat===c)):list.map((x,i)=>[x,i]);
   order.forEach(([x,i])=>{
-    if(x.hid&&!showHid)return;
+    if((x.hid||isOff(x.cat))&&!showHid)return;
     if(!terms.length&&catSel!=='*'&&catSel!=='@kw'&&x.cat!==catSel)return; // 검색할 때는 모든 묶음에서 찾는다
     if(terms.length&&!terms.every(w=>x.t.includes(w)))return;
     const used=u.get(x.t)||0, isMine=mine.has(x.t);
@@ -672,6 +691,7 @@ function toggleKw(c){
   if(locked())return toast('확정된 학년도입니다');
   if(cur==null)return toast('먼저 왼쪽에서 학생을 고르세요');
   const k=kws(cur),i=k.indexOf(c);
+  if(i<0&&isOff(c))return toast('꺼진 키워드예요 · 스위치를 켜야 고를 수 있어요');
   if(i>=0)k.splice(i,1);else k.push(c);
   changed();
   if(i<0&&S.opt.autoNext&&k.length===target())nextStu('키워드를 다 골라 다음 학생으로');
@@ -698,6 +718,7 @@ let qT;$('#q').oninput=e=>{clearTimeout(qT);qT=setTimeout(()=>{q=e.target.value;
 $('#hideUsed').onchange=renderBank;$('#onlyTodo').onchange=renderStu;$('#showHidden').onchange=renderBank;
 $('#modeSeg').onclick=e=>{const b=e.target.closest('[data-mode]');b&&setMode(b.dataset.mode)};
 $('#bank').onclick=e=>{
+  const sw=e.target.closest('[data-off]');if(sw)return toggleOff(sw.dataset.off);
   const kt=e.target.closest('[data-kw]');if(kt)return toggleKw(kt.dataset.kw);
   const it=e.target.closest('.it');if(!it)return;
   const x=bankOf(area).list[+it.dataset.i],op=e.target.closest('[data-op]')?.dataset.op;
@@ -1077,13 +1098,13 @@ document.addEventListener('paste',e=>{
    자동 배분: 키워드가 목표 개수보다 적은 학생에게 반에서 가장 적게 쓰인 키워드부터 골고루 나눠 준다
    (남은 문장이 있는 키워드만, '노력'이 들어간 묶음은 자동으로 고르지 않음). 특수학생은 건드리지 않는다. */
 const DIST_AREAS=['ja','dg','jr'];
-function poolCat(c){return bankOf(area).list.filter(x=>x.cat===c&&!x.hid).map(x=>x.t)}
+function poolCat(c){return isOff(c)?[]:bankOf(area).list.filter(x=>x.cat===c&&!x.hid).map(x=>x.t)}
 function areaUsed(){const u=new Set(),r=Y().recs[area]||{};for(const no in r)r[no].forEach(t=>u.add(t));return u}
 function distStudents(){return Y().students.filter(s=>!excl(s.no))}
 function fillKw(no,used){
   const r=recs(no);let miss=0,add=0;
   for(const c of kwOf(no)){
-    if(r.some(x=>catOf(x)===c))continue;
+    if(isOff(c)||r.some(x=>catOf(x)===c))continue;
     const cand=poolCat(c).filter(t=>!used.has(t));
     if(!cand.length){miss++;continue}
     const t=cand[Math.floor(Math.random()*cand.length)];r.push(t);used.add(t);add++;
@@ -1120,7 +1141,7 @@ $('#btnDist').onclick=()=>{
   distribute(false);
 };
 $('#btnAuto').onclick=()=>{
-  if(!confirm(`${A().name}: 키워드가 목표(${target()}개)보다 적은 학생에게 키워드를 고르게 나눠 주고 문장까지 채울까요?\n\n· 이미 고른 키워드와 문장은 그대로 둡니다\n· 반에서 적게 쓰인 키워드부터 골고루 나눕니다('노력'이 들어간 묶음은 자동으로 고르지 않음)\n· 반 전체에서 같은 문장은 한 번만 씁니다\n· 특수학생은 건너뜁니다`))return;
+  if(!confirm(`${A().name}: 키워드가 목표(${target()}개)보다 적은 학생에게 키워드를 고르게 나눠 주고 문장까지 채울까요?\n\n· 이미 고른 키워드와 문장은 그대로 둡니다\n· 반에서 적게 쓰인 키워드부터 골고루 나눕니다('노력'이 들어간 묶음과 꺼 둔 키워드 ${bankOf(area).cats.filter(isOff).length}개는 쓰지 않음)\n· 반 전체에서 같은 문장은 한 번만 씁니다\n· 특수학생은 건너뜁니다`))return;
   distribute(true);
 };
 $('#btnClr').onclick=()=>{
