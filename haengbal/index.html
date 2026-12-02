@@ -115,6 +115,9 @@ main{flex:1;display:grid;grid-template-columns:250px minmax(0,1.15fr) minmax(0,1
 .it.mine .ck::after,.it.mine:hover .ck::after{content:"✓"}
 .it.hid{opacity:.45}
 .it .tx{flex:1;line-height:1.65}
+.it.editing{background:var(--card)}
+.it.editing .tx{outline:none;border-radius:6px;padding:2px 6px;box-shadow:0 0 0 1.5px var(--edit-line,var(--acc));cursor:text}
+.it.editing .ops,.it.editing .use{display:none!important}
 .it .use{font-size:11.5px;color:var(--sub);white-space:nowrap;margin-top:3px;background:var(--soft);border-radius:999px;padding:0 8px;font-weight:600}
 .it .use.many{color:var(--warn-ink);background:var(--warn-soft)}
 .it .ops{display:none;gap:4px;position:absolute;right:12px;top:8px;background:var(--card);border-radius:8px;box-shadow:var(--shadow);padding:3px}
@@ -545,7 +548,7 @@ function units(){
     const kw={};for(const a in o.kw||{})for(const no in o.kw[a])if(o.kw[a][no].length)(kw[a]||(kw[a]={}))[no]=o.kw[a][no];
     u['Y|'+y]=JSON.stringify({students:o.students,targets:o.targets||{},kw,ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},off:o.off||{},locked:!!o.locked,lockedAt:o.lockedAt||''});
     for(const a in o.recs||{})for(const no in o.recs[a]){const r=o.recs[a][no];if(r&&r.length)u[`R|${y}|${a}|${no}`]=JSON.stringify(r)}}
-  for(const a in S.custom)(S.custom[a]||[]).forEach(c=>u[`C|${a}|${c.id}`]=JSON.stringify({cat:c.cat,t:c.t}));
+  for(const a in S.custom)(S.custom[a]||[]).forEach(c=>u[`C|${a}|${c.id}`]=JSON.stringify(c.of?{cat:c.cat,t:c.t,of:c.of}:{cat:c.cat,t:c.t}));
   for(const k in S.hidden)u['H|'+k]='1';
   for(const y in S.years){const o=S.years[y];
     for(const ym in o.att||{}){const M=o.att[ym];if(Object.keys(M.d||{}).length||(M.off||[]).length)u[`A|${y}|${ym}`]=JSON.stringify({d:M.d||{},off:M.off||[]})}
@@ -556,7 +559,7 @@ function cols(k,v){
   const p=k.split('|'),o=JSON.parse(v);
   if(p[0]==='Y')return [p[1],o.students.length,o.locked?'확정':'',o.lockedAt];
   if(p[0]==='R'){const st=((S.years[p[1]]||{}).students||[]).find(s=>String(s.no)===p[3]);return [p[1],areaName(p[2]),p[3],st?st.name:'',o.join(' '),new Date().toLocaleString('ko-KR')]}
-  if(p[0]==='C')return [areaName(p[1]),o.cat,o.t];
+  if(p[0]==='C')return [areaName(p[1]),o.cat,o.of?o.t+'  (고친 문장 · 원래: '+o.of+')':o.t];
   if(p[0]==='H')return [areaName(p[1]),k.slice(3+p[1].length)];
   if(p[0]==='A'){const st=((S.years[p[1]]||{}).students||[]),nm=no=>((st.find(s=>String(s.no)===String(no))||{}).name||'');const parts=[];
     for(const d of Object.keys(o.d||{}).sort())for(const no in o.d[d]){const e=o.d[d][no],a=ATT_BY[e[0]];parts.push(`${+p[2].slice(5)}/${+d} ${no}번 ${nm(no)} ${a?a[0]+'('+a[1]+')':e[0]}${e[1]?' '+e[1]:''}`)}
@@ -570,7 +573,7 @@ function fromUnits(m){
     try{
       if(p[0]==='Y'){const o=JSON.parse(v),y=yr(p[1]);Object.assign(y,{students:o.students||[],targets:o.targets||{},kw:o.kw||{},ev:o.ev||{},excl:o.excl||{},sjn:o.sjn||{},done:o.done||{},off:o.off||{},locked:!!o.locked,lockedAt:o.lockedAt||''})}
       else if(p[0]==='R'){const y=yr(p[1]);(y.recs[p[2]]||(y.recs[p[2]]={}))[p[3]]=JSON.parse(v)}
-      else if(p[0]==='C'){const o=JSON.parse(v);(custom[p[1]]||(custom[p[1]]=[])).push({id:p[2],cat:o.cat,t:o.t})}
+      else if(p[0]==='C'){const o=JSON.parse(v);(custom[p[1]]||(custom[p[1]]=[])).push(o.of?{id:p[2],cat:o.cat,t:o.t,of:o.of}:{id:p[2],cat:o.cat,t:o.t})}
       else if(p[0]==='H')hidden[k.slice(2)]=1;
       else if(p[0]==='A'){const y=yr(p[1]),o=JSON.parse(v);(y.att||(y.att={}))[p[2]]={d:o.d||{},off:o.off||[]}}
       else if(p[0]==='N'){const y=yr(p[1]);(y.notes||(y.notes={}))[p[2]]=JSON.parse(v)}
@@ -708,10 +711,12 @@ function bankOf(id){
   if(bankCache[id])return bankCache[id];
   const a=BANK.find(x=>x.id===id), list=[], cats=[];
   const catOf=new Map();
-  const add=(cat,t,custom,cid)=>{if(!cats.includes(cat))cats.push(cat);if(!catOf.has(t))catOf.set(t,cat);list.push({cat,t,custom,cid,hid:!!S.hidden[id+'|'+t]})};
-  a.cats.forEach(c=>c.items.forEach(t=>add(c.cat,t,false)));
+  const add=(cat,t,custom,cid,of)=>{if(!cats.includes(cat))cats.push(cat);if(!catOf.has(t))catOf.set(t,cat);list.push({cat,t,custom,cid,of,hid:!!S.hidden[id+'|'+t]})};
+  // 기본 문장을 고친 것(of=원래 문장)은 그 자리에서 바꿔 보여 준다
+  const ed=new Map();(S.custom[id]||[]).forEach(c=>{if(c.of)ed.set(c.of,c)});
+  a.cats.forEach(c=>c.items.forEach(t=>{const e=ed.get(t);if(e){ed.delete(t);add(c.cat,e.t,false,e.id,t)}else add(c.cat,t,false)}));
   const base=new Set(list.map(x=>x.t));
-  (S.custom[id]||[]).forEach(c=>{if(!base.has(c.t))add(c.cat,c.t,true,c.id)}); // 기본풀에 이미 들어간 문장은 한 번만
+  (S.custom[id]||[]).forEach(c=>{if((!c.of||ed.has(c.of))&&!base.has(c.t))add(c.cat,c.t,true,c.id)}); // 기본풀에 이미 들어간 문장은 한 번만
   list.sort((x,y)=>cats.indexOf(x.cat)-cats.indexOf(y.cat));
   return bankCache[id]={list,cats,catOf};
 }
@@ -792,8 +797,8 @@ function renderBank(){
     if(hideUsed&&used&&!isMine)return;
     if(x.cat!==last){html+=head(x.cat);last=x.cat}
     let tx=esc(x.t);terms.forEach(w=>{tx=tx.split(esc(w)).join(`<mark>${esc(w)}</mark>`)});
-    html+=`<div class="it ${isMine?'mine':''} ${x.hid?'hid':''}" data-i="${i}"><span class="ck"></span><span class="tx">${tx}${x.custom?'<span class="tag">추가</span>':''}</span>`+
-      `<span class="ops">${x.custom?`<button class="sm" data-op="edit">고치기</button><button class="sm" data-op="del">지우기</button>`:`<button class="sm" data-op="hide">${x.hid?'되살리기':'숨기기'}</button>`}</span>`+
+    html+=`<div class="it ${isMine?'mine':''} ${x.hid?'hid':''}" data-i="${i}"><span class="ck"></span><span class="tx">${tx}${x.custom?'<span class="tag">추가</span>':x.of?'<span class="tag">고침</span>':''}</span>`+
+      `<span class="ops"><button class="sm" data-op="edit" title="이 자리에서 문장을 고쳐요 (Enter 저장 · Esc 취소)">✏️ 고치기</button>${x.custom?`<button class="sm" data-op="del">지우기</button>`:`${x.of?`<button class="sm" data-op="orig" title="원래 문장: ${esc(x.of)}">원래대로</button>`:''}<button class="sm" data-op="hide">${x.hid?'되살리기':'숨기기'}</button>`}</span>`+
       (used?`<span class="use ${used>=3?'many':''}" title="이 문장을 쓴 학생 수">${used}명</span>`:'')+'</div>';
     shown++;
   });
@@ -804,7 +809,7 @@ function renderBank(){
 /* 반복 단어 점검: 한 학생의 한 영역 문장들에서 같은 낱말(조사·어미를 뗀 줄기)이 두 번 이상 나오면 표시한다.
    '성실한'·'성실하고' → 성실, '책임감을'·'책임을' → 책임(감)처럼 한쪽이 다른 쪽을 품으면 같은 낱말로 본다. */
 const REP_SUF=['하였으며','하였고','하려는','하려고','하면서','스러운','스럽게','적으로','적이며','적이고','적인','하는','하고','하며','하여','하게','하기','하면','해서','했던','했으며','함을','함이','함과','에서','에게','으로','로서','처럼','까지','부터','이며','이고','에도','과','와','을','를','이','가','은','는','에','의','로','들','임','함','한','할','히'];
-const REP_STOP=new Set('학생 어린 어린이 모습 있음 있는 있고 있으며 있어 있게 있도록 보임 보이며 보이고 보여 하는 하고 하며 하여 되는 되어 매우 항상 더욱 또한 특히 함께 대한 위한 위해 통해 같은 다른 모든 여러 다양 많은 많이 가지 가지고 지님 지니고 지녀 바탕 자신 이를 이에 그리고 나아가 활동'.split(' '));
+const REP_STOP=new Set('학생 어린 어린이 모습 있음 있는 있고 있으며 있어 있게 있도록 보임 보이며 보이고 보여 하는 하고 하며 하여 되는 되어 매우 항상 더욱 또한 특히 함께 대한 위한 위해 통해 같은 다른 모든 여러 다양 많은 많이 가지 가지고 지님 지니고 지녀 바탕 자신 자기 친구 정한 이를 이에 그리고 나아가 활동'.split(' '));
 function repStem(w){w=w.replace(/[^가-힣]/g,'');let go=true;while(go){go=false;for(const f of REP_SUF)if(w.length-f.length>=2&&w.endsWith(f)){w=w.slice(0,-f.length);go=true;break}}return w}
 function repCheck(list){
   // 돌려줌: {words:[대표 낱말], toks:[[ [낱말조각, 반복여부], ... ] 문장마다]}
@@ -888,13 +893,38 @@ $('#bank').onclick=e=>{
   const sw=e.target.closest('[data-off]');if(sw)return toggleOff(sw.dataset.off);
   const kt=e.target.closest('[data-kw]');if(kt)return toggleKw(kt.dataset.kw);
   const it=e.target.closest('.it');if(!it)return;
+  if(e.target.closest('.tx[contenteditable="true"]'))return;
   const x=bankOf(area).list[+it.dataset.i],op=e.target.closest('[data-op]')?.dataset.op;
   if(!op)return toggle(x.t);
+  if(op==='edit')return startBankEdit(it,x);
+  if(op==='orig')return bankEdit(x,x.of);
   if(op==='hide'){const k=area+'|'+x.t;if(S.hidden[k])delete S.hidden[k];else S.hidden[k]=1}
   if(op==='del'){if(!confirm('이 추가 문장을 지울까요?\n(이미 학생에게 넣은 문장은 그대로 남습니다)'))return;S.custom[area]=S.custom[area].filter(c=>c.id!==x.cid)}
-  if(op==='edit'){const t=prompt('문장 고치기',x.t);if(!t||t.trim()===x.t)return;S.custom[area].find(c=>c.id===x.cid).t=t.trim()}
   bankCache={};changed();
 };
+/* 문장 은행에서 바로 고치기: 기본 문장은 원래 문장(of)을 기억한 '고친 문장'으로 저장(시트 추가문장 탭) →
+   다른 기기에도 같이 반영되고 '원래대로'로 되돌릴 수 있다. 이 학년도에 그 문장을 넣은 학생 기록도 함께 고친다. */
+function startBankEdit(it,x){
+  const tx=it.querySelector('.tx');if(!tx)return;
+  tx.textContent=x.t;tx.contentEditable='true';tx.spellcheck=false;it.classList.add('editing');tx.focus();
+  const r=document.createRange();r.selectNodeContents(tx);r.collapse(false);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);
+  let done=false;
+  const fin=ok=>{if(done)return;done=true;const v=tx.textContent.replace(/\s+/g,' ').trim();tx.contentEditable='false';it.classList.remove('editing');
+    if(ok&&v&&v!==x.t)bankEdit(x,v);else renderBank()};
+  tx.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();fin(true)}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();fin(false)}});
+  tx.addEventListener('blur',()=>fin(true));
+}
+function bankEdit(x,v){
+  const arr=S.custom[area]||(S.custom[area]=[]);
+  if(x.custom){arr.find(c=>c.id===x.cid).t=v}
+  else{const orig=x.of||x.t,i=arr.findIndex(c=>c.of===orig);
+    if(v===orig){if(i>=0)arr.splice(i,1)}                          // 원래대로
+    else if(i>=0)arr[i].t=v;else arr.push({id:Date.now().toString(36),cat:x.cat,t:v,of:orig})}
+  if(S.hidden[area+'|'+x.t]){delete S.hidden[area+'|'+x.t];S.hidden[area+'|'+v]=1}
+  let n=0;
+  if(!locked()){const R=Y().recs[area]||{};for(const no in R)R[no].forEach((t,j)=>{if(t===x.t){R[no][j]=v;n++}})}
+  bankCache={};changed();toast(n?`문장을 고쳤어요 · 이 문장을 넣은 학생 ${n}명 기록도 함께 고쳤어요`:'문장을 고쳤어요');
+}
 $('#items').onclick=e=>{
   const km=e.target.closest('[data-km]');
   if(km&&!locked()){const i=+km.closest('.row').dataset.kk,k=kws(cur),m=km.dataset.km;
