@@ -281,6 +281,18 @@ table.att thead .stk,table.att thead .stk2{z-index:3;background:var(--hover)}
 .note-c .nh{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
 .note-c .nt{white-space:pre-wrap;line-height:1.7}
 .lock #atView td.ac,.lock #atView th[data-day]{pointer-events:none}
+#atPop{display:none;position:fixed;z-index:45;width:360px;max-width:calc(100vw - 16px);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(16,24,40,.25);padding:12px 14px;font-size:14px}
+#atPop .ph{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+#atPop .psec{border-top:1px solid var(--line2);padding:8px 0;display:flex;flex-direction:column;gap:6px}
+#atPop .pt{font-size:12.5px;font-weight:700;color:var(--sub)}
+#atPop .pbtn{display:flex;gap:4px;flex-wrap:wrap}
+#atPop .pbtn button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+#atPop textarea{width:100%;resize:vertical}
+#atPop .pn{display:flex;gap:6px;align-items:flex-start;font-size:13.5px;line-height:1.5}
+#atPop .pf{display:flex;gap:6px;align-items:center;border-top:1px solid var(--line2);padding-top:8px}
+table.att td.ac.hn::after{content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.alegend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--sub)}
+.alegend b{color:var(--ink)}
 #items .row .t{flex:1;outline:none;border-radius:6px;padding:0 4px;line-height:1.65}
 #items .row .t:hover{background:var(--soft)}
 #items .row .t:focus{background:var(--card)bea;box-shadow:0 0 0 1.5px var(--edit-line)}
@@ -465,6 +477,7 @@ td.nm{font-weight:700;white-space:nowrap}
   <div class="bd" id="ggDlgB"></div>
   <div class="ft"><button data-close>닫기</button></div>
 </div></div>
+<div id="atPop" role="dialog"></div>
 <div id="toast"></div>
 
 <script>
@@ -893,7 +906,7 @@ $('#copyOne').onclick=()=>cur!=null&&copy(finalOf(cur));
 $('#target').onchange=e=>{const v=Math.max(1,+e.target.value||1);Y().targets[area]=v;changed()};
 $('#autoNext').onchange=e=>{S.opt.autoNext=e.target.checked;save()};
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape')return closeM();
+  if(e.key==='Escape'){if(atPop)return closePop(false);return closeM()}
   if(e.target.closest('input,textarea,select,[contenteditable]')||document.querySelector('.modal.on'))return;
   if(area==='at')return;
   if(area==='gg'){if(ggTab==='ev'&&evKey(e.key))e.preventDefault();return}
@@ -1417,22 +1430,18 @@ function renderAtt(){
   const st=Y().students,days=daysOf(atYm),[yy,mm]=atYm.split('-').map(Number);
   $('#atTool').innerHTML=`<div class="atm"><button class="sm" data-mv="-1">◀</button><select id="atYm">${ms.map(m=>`<option value="${m}" ${m===atYm?'selected':''}>${m.slice(0,4)}년 ${+m.slice(5)}월</option>`).join('')}</select><button class="sm" data-mv="1">▶</button>
     <span class="chip">수업일수 ${schoolDays(atYm)}일</span><span class="sp"></span><button class="${atSum?'pri':''} sm" id="atSumBtn">${atSum?'월별 표로':'학년 합계'}</button></div>
-    ${atSum?'':`<div class="apal">${['결석','지각','조퇴','결과'].map(t=>`<div><b>${t}</b>${ATT.filter(a=>a[0]===t).map(a=>`<button class="sm ${atCode===a[0]+a[1]?'on':''}" data-code="${a[0]+a[1]}">${a[1]} <span class="sym">${a[2]}</span></button>`).join('')}</div>`).join('')}
-    <div><b>&nbsp;</b><button class="sm ${atCode==='x'?'on':''}" data-code="x">지우개</button></div></div>
-    <p class="muted" style="margin:0">기호를 고르고 빈 칸을 누르면 찍혀요. 찍힌 칸을 누르면 아래에서 사유를 적거나 바꾸거나 지울 수 있어요(지우개로 바로 지워도 돼요). 날짜 머리를 누르면 그날을 <b>휴업일</b>로 지정·해제해요. 출석인정(학교장 허가 등)은 결석 일수에 들어가지 않아요.</p>`}`;
+    ${atSum?'':`<p class="muted" style="margin:0">학생의 날짜 칸을 누르면 작은 창이 열려요 — <b>출결</b>(결석·지각·조퇴·결과와 사유)과 <b>상담·교육활동 기록</b>을 함께 적어요. 기록이 있는 칸은 오른쪽 위에 파란 점이 찍혀요. 날짜 머리를 누르면 그날을 <b>휴업일</b>로 지정·해제해요.</p>
+    <div class="alegend">${['결석','지각','조퇴','결과'].map(t=>`<span><b>${t}</b> ${ATT.filter(a=>a[0]===t).map(a=>`${a[1]} ${a[2]}`).join(' · ')}</span>`).join('')}</div>`}`;
   if(atSum)return renderAttSum(ms);
   let h=`<table class="att"><thead><tr><th class="stk">번호</th><th class="stk2">이름</th>${days.map(x=>`<th class="${x.we?'we':''} ${x.off?'off':''} ${x.w===0?'sun':''}" ${x.we?'':`data-day="${x.d}"`} title="${x.we?'주말':x.off?'휴업일 — 눌러서 해제':'눌러서 휴업일 지정'}">${+x.d}<br><small>${WD[x.w]}</small></th>`).join('')}<th>결석</th><th>지각</th><th>조퇴</th><th>결과</th></tr></thead><tbody>`;
   h+=st.map(s=>{const c=attCount(s.no,[atYm]),sum=t=>['질병','미인정','기타'].reduce((k,r)=>k+(c[t+r]||0),0);
     return `<tr><td class="stk">${s.no}</td><td class="stk2 nm">${esc(s.name)}</td>${days.map(x=>{if(x.we||x.off)return `<td class="${x.we?'we':'off'}"></td>`;
-      const e=attOf(atYm,x.d,s.no),a=e&&ATT_BY[e[0]],sel=atSel&&atSel.d===x.d&&atSel.no===s.no;
-      return `<td class="ac ${a?'has t'+'결지조과'.charAt(['결석','지각','조퇴','결과'].indexOf(a[0])):''} ${sel?'sel':''}" data-d="${x.d}" data-no="${s.no}" title="${a?esc(a[0]+' '+a[1]+(e[1]?' — '+e[1]:'')):''}">${a?a[2]:''}${e&&e[1]?'<i>•</i>':''}</td>`}).join('')}
+      const e=attOf(atYm,x.d,s.no),a=e&&ATT_BY[e[0]],sel=atPop&&atPop.d===x.d&&atPop.no===s.no,ns=notesAt(atYm+'-'+x.d,s.no);
+      const tip=[a?a[0]+' '+a[1]+(e[1]?' — '+e[1]:''):'',...ns.map(n=>`[${n.cat}] ${n.t}`)].filter(Boolean).join('\n');
+      return `<td class="ac ${a?'has t'+'결지조과'.charAt(['결석','지각','조퇴','결과'].indexOf(a[0])):''} ${sel?'sel':''} ${ns.length?'hn':''}" data-d="${x.d}" data-no="${s.no}" title="${esc(tip)}">${a?a[2]:''}</td>`}).join('')}
       ${['결석','지각','조퇴','결과'].map(t=>`<td class="cn">${sum(t)||''}</td>`).join('')}</tr>`}).join('');
   $('#atBody').innerHTML=st.length?h+'</tbody></table>':'<div class="empty"><b>명단이 비어 있어요</b>위의 명단 버튼으로 넣으세요</div>';
-  // 고른 칸의 사유
-  const s=atSel&&st.find(x=>x.no===atSel.no),e=atSel&&attOf(atYm,atSel.d,atSel.no);
-  $('#atDetail').innerHTML=s&&e?`<b>${s.no}번 ${esc(s.name)}</b> · ${mm}월 ${+atSel.d}일(${WD[new Date(yy,mm-1,+atSel.d).getDay()]}) · <b>${ATT_BY[e[0]][0]} ${ATT_BY[e[0]][1]} ${ATT_BY[e[0]][2]}</b>
-    <input id="atMemo" placeholder="사유 (예: 감기, 현장체험학습, 병원 진료)" value="${esc(e[1]||'')}" style="flex:1;min-width:220px">${atCode!=='x'&&atCode!==e[0]?`<button class="sm" id="atChg">${ATT_BY[atCode][0]} ${ATT_BY[atCode][1]} ${ATT_BY[atCode][2]}(으)로 바꾸기</button>`:''}<button class="sm" id="atDel">지우기</button>`
-    :'<span class="muted">찍은 칸을 누르면 여기에서 사유를 적을 수 있어요.</span>';
+  $('#atDetail').innerHTML=`<span class="muted">${mm}월 출결 ${st.reduce((k,s)=>k+days.filter(x=>attOf(atYm,x.d,s.no)).length,0)}건 · 이달 상담·기록 ${Object.values(Y().notes||{}).filter(n=>n.d.startsWith(atYm)).length}건</span>`;
 }
 function renderAttSum(ms){
   const st=Y().students,tot=ms.reduce((k,m)=>k+schoolDays(m),0),R3=['질병','미인정','기타'];
@@ -1496,18 +1505,67 @@ $('#atBody').addEventListener('click',e=>{
     if(i>=0)M.off.splice(i,1);else{const has=Y().students.some(s=>attOf(atYm,d,s.no));if(has&&!confirm('이날 찍힌 출결이 있어요. 휴업일로 지정하면 그날 기록은 계산에서 빠져요. 계속할까요?'))return;M.off.push(d)}
     save();return renderAT()}
   const c=e.target.closest('td.ac');if(!c)return;
-  const d=c.dataset.d,no=+c.dataset.no,M=atMonth(atYm,true),day=M.d[d]||(M.d[d]={}),cur=day[no];
-  // 빈 칸: 고른 기호를 찍음 / 찍힌 칸: 골라서 아래에서 사유·바꾸기·지우기 / 지우개: 지움
-  if(atCode==='x'){if(!cur)return;delete day[no];if(!Object.keys(day).length)delete M.d[d];atSel=null;save()}
-  else if(!cur){day[no]=[atCode,''];atSel={d,no};save()}
-  else atSel={d,no};
-  renderAT();
+  const d=c.dataset.d,no=+c.dataset.no;
+  if(atPop)closePop(true);   // 열려 있던 칸은 저장하고 닫은 뒤(표가 다시 그려지므로 칸을 다시 찾음)
+  openPop(d,no,$(`td.ac[data-d="${d}"][data-no="${no}"]`));
 });
-$('#atDetail').addEventListener('change',e=>{if(e.target.id==='atMemo'&&atSel&&!locked()){const e2=attOf(atYm,atSel.d,atSel.no);if(e2){e2[1]=e.target.value.trim();save();renderAT()}}});
-$('#atDetail').addEventListener('keydown',e=>{if(e.target.id==='atMemo'&&e.key==='Enter'&&!e.isComposing)e.target.blur()});
-$('#atDetail').addEventListener('click',e=>{
-  if(e.target.id==='atChg'&&atSel&&!locked()){const e2=attOf(atYm,atSel.d,atSel.no);if(e2){e2[0]=atCode;save();renderAT()}return}
-  if(e.target.id==='atDel'&&atSel&&!locked()){const M=atMonth(atYm,true);delete (M.d[atSel.d]||{})[atSel.no];atSel=null;save();renderAT()}});
+
+/* 날짜 칸 팝업: 출결(종류·사유)과 상담·교육활동 기록을 한 번에. 다른 칸을 누르거나 바깥을 누르면 저장하고 닫고, Esc는 취소. */
+let atPop=null;
+function notesAt(date,no){return Object.entries(Y().notes||{}).filter(([id,n])=>n.d===date&&n.nos.includes(no)).map(([id,n])=>({id,...n}))}
+function openPop(d,no,cell){
+  if(locked())return toast('확정된 학년도입니다');
+  const s=Y().students.find(x=>x.no===no),e=attOf(atYm,d,no),[yy,mm]=atYm.split('-').map(Number);
+  atPop={d,no,type:e?ATT_BY[e[0]][0]:'',why:e?ATT_BY[e[0]][1]:'질병'};
+  const el=$('#atPop');
+  el.innerHTML=`<div class="ph"><b>${s.no}번 ${esc(s.name)}</b><span class="muted">${mm}월 ${+d}일(${WD[new Date(yy,mm-1,+d).getDay()]})</span><span class="sp"></span><button class="icon" data-pp="x" title="닫기(저장)">✕</button></div>
+    <div class="psec"><div class="pt">출결</div>
+      <div class="pbtn" id="ppType">${['','결석','지각','조퇴','결과'].map(t=>`<button class="sm" data-ty="${t}">${t||'출석(없음)'}</button>`).join('')}</div>
+      <div class="pbtn" id="ppWhy">${['질병','미인정','기타','출석인정'].map(r=>`<button class="sm" data-wy="${r}">${r}</button>`).join('')}</div>
+      <input id="ppMemo" placeholder="사유 (예: 감기, 병원 진료, 현장체험학습)" value="${esc(e?e[1]||'':'')}"></div>
+    <div class="psec"><div class="pt">상담·교육활동 기록</div>
+      <div id="ppNotes"></div>
+      <div class="pbtn"><select id="ppCat">${NOTE_CATS.map(c=>`<option>${c}</option>`).join('')}</select></div>
+      <textarea id="ppText" rows="3" placeholder="이날 이 학생과의 상담, 생활지도, 교실 활동 내용을 적어요"></textarea></div>
+    <div class="pf"><span class="muted" id="ppSym"></span><span class="sp"></span><button class="sm" data-pp="cancel">취소</button><button class="pri sm" data-pp="save">저장</button></div>`;
+  paintPop();
+  el.style.display='block';
+  const r=cell.getBoundingClientRect(),w=el.offsetWidth,h=el.offsetHeight;
+  let left=Math.min(r.left,innerWidth-w-12),top=r.bottom+6;
+  if(top+h>innerHeight-8)top=Math.max(8,r.top-h-6);
+  el.style.left=Math.max(8,left)+'px';el.style.top=top+'px';
+  document.querySelectorAll('td.ac.sel').forEach(x=>x.classList.remove('sel'));cell.classList.add('sel');
+}
+function paintPop(){
+  if(!atPop)return;const date=atYm+'-'+atPop.d;
+  document.querySelectorAll('#ppType [data-ty]').forEach(b=>b.classList.toggle('on',b.dataset.ty===atPop.type));
+  document.querySelectorAll('#ppWhy [data-wy]').forEach(b=>b.classList.toggle('on',b.dataset.wy===atPop.why));
+  $('#ppWhy').style.display=$('#ppMemo').style.display=atPop.type?'':'none';
+  const a=atPop.type&&ATT_BY[atPop.type+atPop.why];$('#ppSym').textContent=a?`표시: ${a[2]} ${a[0]} ${a[1]}`:'출석';
+  const ns=notesAt(date,atPop.no);
+  $('#ppNotes').innerHTML=ns.map(n=>`<div class="pn"><span class="chip">${esc(n.cat)}</span><span style="flex:1">${esc(n.t)}</span><button class="sm" data-pdel="${n.id}">지우기</button></div>`).join('');
+}
+function closePop(saveIt){
+  const el=$('#atPop');if(!atPop){el.style.display='none';return}
+  if(saveIt&&!locked()){
+    const {d,no}=atPop,M=atMonth(atYm,true),day=M.d[d]||(M.d[d]={});
+    if(atPop.type){const code=atPop.type+atPop.why,memo=$('#ppMemo').value.trim(),cur=day[no];if(!cur||cur[0]!==code||cur[1]!==memo)day[no]=[code,memo]}
+    else delete day[no];
+    if(!Object.keys(day).length)delete M.d[d];
+    const t=$('#ppText').value.trim();
+    if(t){const y=Y(),N=y.notes||(y.notes={});N[Date.now().toString(36)]={d:atYm+'-'+d,nos:[no],cat:$('#ppCat').value,t}}
+    save();
+  }
+  atPop=null;el.style.display='none';renderAT();
+}
+$('#atPop').addEventListener('click',e=>{
+  const ty=e.target.closest('[data-ty]');if(ty){atPop.type=ty.dataset.ty;return paintPop()}
+  const wy=e.target.closest('[data-wy]');if(wy){atPop.why=wy.dataset.wy;return paintPop()}
+  const del=e.target.closest('[data-pdel]');if(del){if(confirm('이 기록을 지울까요?')){delete Y().notes[del.dataset.pdel];save();paintPop()}return}
+  const pp=e.target.closest('[data-pp]');if(pp)closePop(pp.dataset.pp!=='cancel');
+});
+$('#atPop').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closePop(false)}if(e.key==='Enter'&&e.target.id==='ppMemo'&&!e.isComposing)closePop(true)});
+document.addEventListener('mousedown',e=>{if(atPop&&!e.target.closest('#atPop')&&!e.target.closest('td.ac'))closePop(true)});
 
 function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('haengbal.theme',t)}catch(e){}
   const d=t==='dark';$('#themeBtn').textContent=d?'☀️':'🌙';$('#themeBtn').title=d?'밝은 화면으로':'어두운 화면으로 (눈 편하게)'}
