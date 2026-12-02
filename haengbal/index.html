@@ -281,14 +281,18 @@ table.att thead .stk,table.att thead .stk2{z-index:3;background:var(--hover)}
 .note-c .nh{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
 .note-c .nt{white-space:pre-wrap;line-height:1.7}
 .lock #atView td.ac,.lock #atView th[data-day]{pointer-events:none}
-#atPop{display:none;position:fixed;z-index:45;width:360px;max-width:calc(100vw - 16px);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(16,24,40,.25);padding:12px 14px;font-size:14px}
+#atPop{display:none;position:fixed;z-index:45;width:520px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 40px rgba(16,24,40,.28);padding:16px 18px;font-size:15px}
 #atPop .ph{display:flex;gap:8px;align-items:center;margin-bottom:6px}
 #atPop .psec{border-top:1px solid var(--line2);padding:8px 0;display:flex;flex-direction:column;gap:6px}
-#atPop .pt{font-size:12.5px;font-weight:700;color:var(--sub)}
+#atPop .pt{font-size:13.5px;font-weight:700;color:var(--sub)}
+#atPop .ph b{font-size:17px}
+#atPop .pbtn button{font-size:14px;padding:6px 12px}
+#atPop input,#atPop select,#atPop textarea{font-size:15px}
+#atPop .psec{padding:10px 0;gap:8px}
 #atPop .pbtn{display:flex;gap:4px;flex-wrap:wrap}
 #atPop .pbtn button.on{background:var(--acc);border-color:var(--acc);color:#fff}
 #atPop textarea{width:100%;resize:vertical}
-#atPop .pn{display:flex;gap:6px;align-items:flex-start;font-size:13.5px;line-height:1.5}
+#atPop .pn{display:flex;gap:6px;align-items:flex-start;font-size:14.5px;line-height:1.6}
 #atPop .pf{display:flex;gap:6px;align-items:center;border-top:1px solid var(--line2);padding-top:8px}
 table.att td.ac.hn::after{content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
 .alegend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--sub)}
@@ -1526,14 +1530,11 @@ function openPop(d,no,cell){
     <div class="psec"><div class="pt">상담·교육활동 기록</div>
       <div id="ppNotes"></div>
       <div class="pbtn"><select id="ppCat">${NOTE_CATS.map(c=>`<option>${c}</option>`).join('')}</select></div>
-      <textarea id="ppText" rows="3" placeholder="이날 이 학생과의 상담, 생활지도, 교실 활동 내용을 적어요"></textarea></div>
+      <textarea id="ppText" rows="6" placeholder="이날 이 학생과의 상담, 생활지도, 교실 활동 내용을 적어요"></textarea></div>
     <div class="pf"><span class="muted" id="ppSym"></span><span class="sp"></span><button class="sm" data-pp="cancel">취소</button><button class="pri sm" data-pp="save">저장</button></div>`;
-  paintPop();
+  atPop.rect=cell.getBoundingClientRect();
   el.style.display='block';
-  const r=cell.getBoundingClientRect(),w=el.offsetWidth,h=el.offsetHeight;
-  let left=Math.min(r.left,innerWidth-w-12),top=r.bottom+6;
-  if(top+h>innerHeight-8)top=Math.max(8,r.top-h-6);
-  el.style.left=Math.max(8,left)+'px';el.style.top=top+'px';
+  paintPop();
   document.querySelectorAll('td.ac.sel').forEach(x=>x.classList.remove('sel'));cell.classList.add('sel');
 }
 function paintPop(){
@@ -1543,7 +1544,16 @@ function paintPop(){
   $('#ppWhy').style.display=$('#ppMemo').style.display=atPop.type?'':'none';
   const a=atPop.type&&ATT_BY[atPop.type+atPop.why];$('#ppSym').textContent=a?`표시: ${a[2]} ${a[0]} ${a[1]}`:'출석';
   const ns=notesAt(date,atPop.no);
+  placePop();
   $('#ppNotes').innerHTML=ns.map(n=>`<div class="pn"><span class="chip">${esc(n.cat)}</span><span style="flex:1">${esc(n.t)}</span><button class="sm" data-pdel="${n.id}">지우기</button></div>`).join('');
+  placePop();
+}
+/* 칸 옆에 두되, 창이 커지거나 줄어도(출결 종류를 고르면 칸이 늘어남) 늘 화면 안에 들어오게 */
+function placePop(){
+  const el=$('#atPop'),r=atPop.rect,w=el.offsetWidth,h=el.offsetHeight;
+  const left=Math.max(8,Math.min(r.left,innerWidth-w-12));
+  let top=r.bottom+6;if(top+h>innerHeight-8)top=r.top-h-6;if(top<8)top=Math.max(8,innerHeight-h-8);
+  el.style.left=left+'px';el.style.top=top+'px';
 }
 function closePop(saveIt){
   const el=$('#atPop');if(!atPop){el.style.display='none';return}
