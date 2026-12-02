@@ -1,40 +1,33 @@
-# 하루 상태 · 2026-12-01 (22:39 기준)
+# 하루 상태 · 2026-12-02 (22:44 기준)
 
 ## 발행
 
 | 블로그 | 오늘 | 마지막 발행 |
 |---|---|---|
-| 네이버 교육 | ✅ 1편 | 2026-12-01 |
-| 교육 시리즈 | 0편 | 2026-11-27 |
-| 네이버 유아 | ✅ 1편 | 2026-12-01 |
+| 네이버 교육 | ✅ 1편 | 2026-12-02 |
+| 교육 시리즈 | ✅ 1편 | 2026-12-02 |
+| 네이버 유아 | ✅ 1편 | 2026-12-02 |
 | 네이버 유아 장소 | 0편 | 2026-11-11 |
-| 유아 무료 활동지 | ✅ 1편 | 2026-12-01 |
-| 네이버 투자 | ✅ 1편 | 2026-12-01 |
-| 네이버 시황 | ✅ 1편 | 2026-12-01 |
-| 티스토리 | ✅ 2편 | 2026-12-01 |
-| 구글 블로거 | ✅ 2편 | 2026-12-01 |
+| 유아 무료 활동지 | 0편 | 2026-12-01 |
+| 네이버 투자 | ✅ 1편 | 2026-12-02 |
+| 네이버 시황 | ✅ 1편 | 2026-12-02 |
+| 티스토리 | ✅ 2편 | 2026-12-02 |
+| 구글 블로거 | ✅ 2편 | 2026-12-02 |
 
 ## 티스토리 로그인
 
-- 마지막 점검 2026-12-01 02:14 → 정상 · 직접 로그인 후 1일째 · 지금까지 유지 기간 0.5일, 7.4일, 9.9일 → 약 0일 남음
+- 마지막 점검 2026-12-02 07:50 → 정상 · 직접 로그인 후 2일째 · 지금까지 유지 기간 0.5일, 7.4일, 9.9일 → 약 0일 남음
 
 ## 구글 블로거 색인
 
-- 2026-12-01 색인 17/64편(26%, 확인한 글 64편) · 최근 28일 검색 노출 34·클릭 0 · 안 된 이유: 구글이 아직 모름 23, 발견됨·색인 안 됨 15, 읽어 갔지만 색인 안 됨 7
+- 2026-12-02 색인 17/66편(25%, 확인한 글 66편) · 최근 28일 검색 노출 34·클릭 0 · 안 된 이유: 발견됨·색인 안 됨 24, 구글이 아직 모름 16, 읽어 갔지만 색인 안 됨 7
 
 ## 오늘의 실패·경고 알림
 
-- 02:01 [구글 블로거 2편째(트렌드) 자동발행 실패] 2026-12-01 이미 실행 중입니다(C:\Users\박보영\boyee\logs\.run-blogger.lock). 멈춘 실행이면 이 파일을 지우세요.
-- 02:01 [유아교육 이웃 후보 실패] 2026-12-01 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 02:01 [돈·생활 숫자 자동발행 실패] 2026-12-01 이미 실행 중입니다(C:\Users\박보영\boyee\logs\.run-invest.lock). 멈춘 실행이면 이 파일을 지우세요. → 10:00에 자동으로 한 번 더 시도합니다(멈춘 단계부터 이어서).
-- 02:01 [교육 정책 이웃 후보 실패] 2026-12-01 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 02:07 [유아교육 자동발행 실패] 2026-12-01 2번 시도했지만 발행 기준을 통과한 글을 만들지 못했습니다. post.json이 만들어지지 않았습니다(Claude가 글을 쓰지 않고 끝남). 직전 주제는 원문을 확인하지 못했을 수 있으니 원문을 열 수 있는 다른 주제를 골라 질문하지 말고 끝까지 써라. → 15:00에 자동으로 한 번 더 시도합니다(멈춘 단계부터 이어서).
-- 02:21 [교직 실무 시리즈 자동발행 실패] 2026-12-01 발행 버튼은 눌렀지만 글 주소를 확인하지 못했습니다. 블로그에서 직접 확인하세요. → 11:00에 자동으로 한 번 더 시도합니다(멈춘 단계부터 이어서).
-- 02:23 [티스토리] Claude 사용 한도 → 04:00에 이어서 진행합니다.
-- 02:23 [교육 정책 자동발행 완료] 2027 정시 일정 총정리 | 성적 통지 12월 11일, 원서는 1월 4일부터 (주소) 카테고리: 교육정보 ⚠️ 소셜 초안을 만들지 못했습니다(저녁 발행 때 다시 시도): Claude 사용 한도: You've hit your 5-hour limit · resets 4am (Asia/Seoul) · out of usage credits
-- 04:13 [티스토리 자동발행 실패 2편째] 2026-12-01 2번 시도했지만 발행 기준을 통과한 글을 만들지 못했습니다. 팩트체크 수정 후 구조 검증 실패: - 그림 자리 ['illust_b']에 맞는 illustrations가 없습니다
 - 07:50 [티스토리] 카카오 로그인 유지가 약 0일 뒤 끝날 수 있어요(지금까지 0.5일, 7.4일, 9.9일 만에 끝남). 편할 때 PC에서 `.venv\Scripts\python.exe -m tistory_autopost login`을 한 번 해 주세요('로그인 상태 유지'·'간편로그인 정보 저장' 체크). 그러면 발행이 막히지 않습니다.
-- 17:05 [티스토리 자동발행 완료 2편째] WSL 설치 오류 0x80370102 해결: 가상 머신 플랫폼·BIOS 가상화 켜기 (주소) 그림 2/2장 · 카테고리: 세상 소식
-- 19:00 [유아교육 이웃 후보 실패] 2026-12-01 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 19:00 [교육 정책 이웃 후보 실패] 2026-12-01 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 19:00 [돈·생활 숫자 이웃 후보 실패] 2026-12-01 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
+- 08:37 [티스토리 자동발행 완료] WSL 설치 오류 0x8000FFFF 해결: Catastrophic failure 원인 확인 (주소) 그림 2/2장 · 카테고리: 세상 소식
+- 19:00 [유아교육 이웃 후보 실패] 2026-12-02 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
+- 19:00 [교육 정책 이웃 후보 실패] 2026-12-02 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
+- 19:00 [돈·생활 숫자 이웃 후보 실패] 2026-12-02 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
+- 20:01 [교육 정책 소셜 발행] 무고성 아동학대 신고 대책 총정리 | 교원 보호 4갈래, 쟁점은 어디 instagram: (주소) ⚠️ threads: (주소) → HTTP 400: The requested resource does not exist
+- 22:44 [성장 실험실] [티스토리] 통계 화면에서 글 조회수를 찾지 못했습니다 → `python -m growth_lab diagnose --blog tistory` 실행 후 Claude에게 알려 주세요
