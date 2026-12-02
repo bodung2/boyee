@@ -125,6 +125,9 @@ mark{background:var(--card)0a8;padding:0 1px;border-radius:3px}
 .cur{display:flex;align-items:center;gap:12px;width:100%}
 .avatar{width:44px;height:44px;border-radius:12px;background:var(--acc-soft);color:var(--acc-ink);display:grid;place-items:center;font-weight:800;font-size:16px;flex:none}
 #curName{font-size:17px;font-weight:700;line-height:1.3}
+.needfix{display:inline-block;margin-left:6px;padding:0 7px;border-radius:6px;background:var(--bad);color:#fff;font-size:11.5px;font-weight:700;line-height:1.7;vertical-align:2px;white-space:nowrap}
+.rep{outline:2px solid var(--bad);outline-offset:0;border-radius:3px;background:var(--bad-soft);color:inherit}
+.repw{color:var(--bad)}
 #curSub{font-size:12.5px;color:var(--sub)}
 .opt{font-size:12.5px;color:var(--sub);cursor:pointer;user-select:none;white-space:nowrap}
 #items .row{display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line2);align-items:flex-start}
@@ -747,7 +750,7 @@ function renderStu(){
     const n=mode==='kw'?kwOf(s.no).length:recs(s.no).length,st=n>=t?'done':n?'part':'';
     if(n>=t)done++;else if(n)part++;
     if(only&&n>=t&&s.no!==cur)return '';
-    return `<div class="s ${st} ${s.no===cur?'on':''}" data-no="${s.no}"><span class="no">${s.no}</span><span class="nm">${esc(s.name)}</span><span class="mini"><span>${n}/${t}</span><span class="bar"><i style="width:${Math.min(100,n/t*100)}%"></i></span></span></div>`;
+    return `<div class="s ${st} ${s.no===cur?'on':''}" data-no="${s.no}"><span class="no">${s.no}</span><span class="nm">${esc(s.name)}${repCheck((Y().recs[area]||{})[s.no]||[]).words.length?'<span class="needfix" title="같은 낱말이 반복돼요">변경 필요</span>':''}</span><span class="mini"><span>${n}/${t}</span><span class="bar"><i style="width:${Math.min(100,n/t*100)}%"></i></span></span></div>`;
   }).join('')||`<div class="empty"><b>${y.students.length?'모두 끝났어요 🎉':'명단이 비어 있어요'}</b>${y.students.length?'':'위의 <b style="display:inline">명단</b> 버튼으로 넣으세요'}</div>`;
   const tot=y.students.length;
   $('#progTxt').innerHTML=tot?`<span class="chip ok">완료 ${done}</span><span class="chip part">작성 중 ${part}</span><span class="chip">시작 전 ${tot-done-part}</span>`:'';
@@ -797,20 +800,35 @@ function renderBank(){
   $('#bank').innerHTML=html||'<div class="empty"><b>맞는 문장이 없어요</b>검색어를 줄이거나 다른 묶음을 골라 보세요</div>';
   $('#bankCount').textContent=shown+'개';
 }
+
+/* 반복 단어 점검: 한 학생의 한 영역 문장들에서 같은 낱말(조사·어미를 뗀 줄기)이 두 번 이상 나오면 표시한다.
+   '성실한'·'성실하고' → 성실, '책임감을'·'책임을' → 책임(감)처럼 한쪽이 다른 쪽을 품으면 같은 낱말로 본다. */
+const REP_SUF=['하였으며','하였고','하려는','하려고','하면서','스러운','스럽게','적으로','적이며','적이고','적인','하는','하고','하며','하여','하게','하기','하면','해서','했던','했으며','함을','함이','함과','에서','에게','으로','로서','처럼','까지','부터','이며','이고','에도','과','와','을','를','이','가','은','는','에','의','로','들','임','함','한','할','히'];
+const REP_STOP=new Set('학생 어린 어린이 모습 있음 있는 있고 있으며 있어 있게 있도록 보임 보이며 보이고 보여 하는 하고 하며 하여 되는 되어 매우 항상 더욱 또한 특히 함께 대한 위한 위해 통해 같은 다른 모든 여러 다양 많은 많이 가지 가지고 지님 지니고 지녀 바탕 자신 이를 이에 그리고 나아가 활동'.split(' '));
+function repStem(w){w=w.replace(/[^가-힣]/g,'');let go=true;while(go){go=false;for(const f of REP_SUF)if(w.length-f.length>=2&&w.endsWith(f)){w=w.slice(0,-f.length);go=true;break}}return w}
+function repCheck(list){
+  // 돌려줌: {words:[대표 낱말], toks:[[ [낱말조각, 반복여부], ... ] 문장마다]}
+  const toks=list.map(t=>t.split(/(\s+|[,.·()"“”'‘’]+)/).map(w=>({w,st:repStem(w)})));
+  const all=[];toks.forEach(ts=>ts.forEach(o=>{if(o.st.length>=2&&!REP_STOP.has(o.st))all.push(o)}));
+  const same=(a,b)=>a===b||(a.length>=2&&b.length>=2&&(a.startsWith(b)||b.startsWith(a)||a.endsWith(b)||b.endsWith(a)));
+  const words=[];
+  all.forEach((o,i)=>{for(let j=0;j<all.length;j++)if(j!==i&&same(o.st,all[j].st)){o.rep=1;const k=o.st.length<=all[j].st.length?o.st:all[j].st;if(!words.some(x=>same(x,k)))words.push(k);else{const m=words.findIndex(x=>same(x,k));if(k.length<words[m].length)words[m]=k}break}});
+  return {words,html:toks.map(ts=>ts.map(o=>o.rep?`<span class="rep" title="'${esc(o.st)}' 반복">${esc(o.w)}</span>`:esc(o.w)).join(''))};
+}
 function renderCur(){
   const s=Y().students.find(x=>x.no===cur);
   if(!s){$('#curAv').textContent='?';$('#curName').textContent='학생을 고르세요';$('#curSub').textContent=A().name;
     $('#items').innerHTML='<div class="empty"><b>왼쪽에서 학생을 고르세요</b>가운데 문장을 클릭하면 그 학생에게 들어가고, 다시 클릭하면 빠집니다.<br>키보드 ↑↓로 학생을 바꾸고 /로 검색합니다.</div>';
     $('#finalText').textContent='학생을 고르면 여기에 완성된 문장이 보입니다.';$('#finalText').classList.add('muted');$('#cnt').textContent='';$('#meterBar').style.width='0';return}
-  const r=recs(cur),t=target(),kw=kwOf(cur);
-  $('#curAv').textContent=s.no;$('#curName').textContent=s.name;
+  const r=recs(cur),t=target(),kw=kwOf(cur),rc=repCheck(r);
+  $('#curAv').textContent=s.no;$('#curName').innerHTML=esc(s.name)+(rc.words.length?` <span class="needfix" title="같은 낱말이 반복돼요: ${esc(rc.words.join(', '))}">변경 필요</span>`:'');
   if(mode==='kw'){
     $('#curSub').textContent=`${A().name} · 키워드 ${kw.length}/${t}개${kw.length>=t?' ✓':''}`;
     $('#items').innerHTML=kw.map((c,i)=>{const sent=r.find(x=>catOf(x)===c);return `<div class="row" data-kk="${i}"><span class="n">${i+1}</span><span class="kwrow"><b>${esc(c)}</b><small class="${sent?'got':''}">${sent?'✓ '+esc(sent):'아직 문장 없음'}</small></span><span class="b"><button class="icon" data-km="up" title="앞으로">↑</button><button class="icon" data-km="down" title="뒤로">↓</button><button class="icon" data-km="x" title="키워드 빼기">✕</button></span></div>`}).join('')
       ||'<div class="empty"><b>키워드를 골라 주세요</b>가운데에서 이 학생에게 맞는 키워드를 순서대로 누르세요</div>';
   }else{
-  $('#curSub').textContent=`${A().name} · 문장 ${r.length}/${t}개${r.length>=t?' ✓':''}`;
-  $('#items').innerHTML=r.map((x,i)=>{const c=catOf(x);return `<div class="row" data-k="${i}"><span class="n">${i+1}</span><div class="tw">${c&&kw.includes(c)?`<span class="kwtag">${kw.indexOf(c)+1}. ${esc(c)}</span>`:''}<div class="t" ${locked()?'':'contenteditable="plaintext-only"'} spellcheck="false" title="눌러서 고치기">${esc(x)}</div></div><span class="b"><button class="icon" data-m="up" title="위로">↑</button><button class="icon" data-m="down" title="아래로">↓</button><button class="icon" data-m="x" title="빼기">✕</button></span></div>`}).join('')||`<div class="empty"><b>아직 넣은 문장이 없어요</b>${kw.length?'가운데에서 키워드마다 문장을 하나씩 고르세요':'가운데 문장 은행에서 클릭해 넣으세요'}</div>`;
+  $('#curSub').innerHTML=esc(`${A().name} · 문장 ${r.length}/${t}개${r.length>=t?' ✓':''}`)+(rc.words.length?` · <span class="repw">반복 낱말: ${rc.words.map(w=>`<b>${esc(w)}</b>`).join(', ')}</span>`:'');
+  $('#items').innerHTML=r.map((x,i)=>{const c=catOf(x);return `<div class="row" data-k="${i}"><span class="n">${i+1}</span><div class="tw">${c&&kw.includes(c)?`<span class="kwtag">${kw.indexOf(c)+1}. ${esc(c)}</span>`:''}<div class="t" ${locked()?'':'contenteditable="plaintext-only"'} spellcheck="false" title="눌러서 고치기">${rc.html[i]}</div></div><span class="b"><button class="icon" data-m="up" title="위로">↑</button><button class="icon" data-m="down" title="아래로">↓</button><button class="icon" data-m="x" title="빼기">✕</button></span></div>`}).join('')||`<div class="empty"><b>아직 넣은 문장이 없어요</b>${kw.length?'가운데에서 키워드마다 문장을 하나씩 고르세요':'가운데 문장 은행에서 클릭해 넣으세요'}</div>`;
   }
   const f=finalOf(cur),b=neisBytes(f),lim=A().limit||1500,pct=b/lim*100;
   $('#finalText').textContent=f||'문장을 넣으면 여기에 이어서 보입니다.';$('#finalText').classList.toggle('muted',!f);
