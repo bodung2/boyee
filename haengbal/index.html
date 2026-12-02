@@ -239,6 +239,9 @@ td.cnt-c b.bd{background:var(--warn)}
 .snap{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
 .mgl{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}
 .mgl label{font-size:14px}
+#saveAlert{display:none;position:sticky;top:0;z-index:40;background:var(--bad);color:#fff;padding:12px 18px;font-size:15px;font-weight:700;line-height:1.5}
+#saveAlert small{display:block;font-weight:500;opacity:.9;font-size:13px}
+#saveAlert button{margin-left:8px;background:#fff;color:var(--bad);border:0;font-weight:700}
 #items .row .t{flex:1;outline:none;border-radius:6px;padding:0 4px;line-height:1.65}
 #items .row .t:hover{background:var(--soft)}
 #items .row .t:focus{background:var(--card)bea;box-shadow:0 0 0 1.5px var(--edit-line)}
@@ -305,6 +308,7 @@ td.nm{font-weight:700;white-space:nowrap}
   <nav class="tabs" id="areaTabs"></nav>
 </header>
 <div id="banner"></div>
+<div id="saveAlert" role="alert"></div>
 <main>
   <section class="col">
     <div class="colhead"><span class="ttl">학생</span><span class="sp"></span><label class="opt"><input type="checkbox" id="onlyTodo">미완료만</label></div>
@@ -506,8 +510,23 @@ function pendingList(){
   return list;
 }
 const hm=()=>new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+/* 저장이 안 되고 있으면 화면 맨 위에 빨간 띠로 크게 알린다(작은 글씨는 놓치기 쉬움).
+   옛 화면이라 시트가 저장을 거절한 경우는 새로고침 안내, 그 밖에는 몇 건이 못 저장됐는지와 이유를 보여 준다. */
+let failSince=0;
+function saveAlert(msg){
+  const el=$('#saveAlert');if(!el)return;
+  if(!msg){el.style.display='none';failSince=0;return}
+  if(!failSince)failSince=Date.now();
+  const n=pendingList().length,old=/옛 버전|새로고침/.test(msg);
+  el.style.display='block';
+  el.innerHTML=old
+    ?`⚠ 이 화면은 옛 버전이라 시트에 저장되지 않아요 — 지금 고친 ${n}건이 이 컴퓨터에만 있어요. <button onclick="location.reload()">새로고침</button><small>새로고침하면 새 화면이 열리고, 이 컴퓨터의 기록은 '복구'에 사본으로 남아요. 새로고침 뒤 복구 → 맨 위 사본 → 골라서 합치기로 넣으세요.</small>`
+    :`⚠ 시트에 저장되지 않고 있어요 — 못 보낸 기록 ${n}건 (이 컴퓨터에는 남아 있음). 창을 닫지 마세요. <button onclick="failN=0;push()">다시 저장</button><button onclick="exportAll()">백업 파일 받기</button><small>이유: ${esc(String(msg)).slice(0,160)}</small>`;
+}
 function setSync(st,msg){
   const el=$('#sync');el.style.display='';el.className='muted';el.title='';
+  if(st==='ok')saveAlert(null);
+  if(st==='fail')saveAlert(msg||'알 수 없는 오류');
   if(st==='local'){el.textContent=`✓ 이 브라우저에 자동 저장 ${hm()}`;el.title='파일로 열어 이 컴퓨터 브라우저에만 저장됩니다. 웹앱 주소로 열면 구글 시트에 저장됩니다.'}
   if(st==='localfail'){el.className='fail';el.textContent='⚠ 브라우저 저장 실패 — 백업 저장을 누르세요'}
   if(st==='ok'){const t=`✓ 시트에 자동 저장 ${hm()}`;el.innerHTML=sheetUrl?`<a href="${sheetUrl}" target="_blank" title="저장된 구글 시트 열기">${t}</a>`:t}
