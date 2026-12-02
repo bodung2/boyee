@@ -306,6 +306,24 @@ def build(sheets, pool=None):
         by = {a["id"]: a for a in areas}
         by["ja"]["cats"], by["dg"]["cats"], by["jr"]["cats"], by["gg"]["cats"] = ja, dg, jr, gg
         by["gg"]["units"] = units  # 교과 평가요소(학기·과목·순서) — 평가 입력과 자동 배치가 쓴다
+    extra = HERE / "extra_bank.json"   # 문장 보강분(엑셀에 없는 문장): 묶음별로 덧붙인다
+    if extra.exists():
+        add = json.loads(extra.read_text(encoding="utf-8"))
+        by = {a["id"]: a for a in areas}
+        for aid, cats in add.items():
+            if aid.startswith("_") or aid not in by:
+                continue
+            for cat, items in cats.items():
+                c = next((x for x in by[aid]["cats"] if x["cat"] == cat), None)
+                if c is None:
+                    c = {"cat": cat, "items": []}
+                    by[aid]["cats"].append(c)
+                have = {t for x in by[aid]["cats"] for t in x["items"]}
+                for t in items:
+                    t = clean(t)
+                    if t not in have:
+                        c["items"].append(t)
+                        have.add(t)
     return areas
 
 
