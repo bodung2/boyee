@@ -177,6 +177,9 @@ mark{background:var(--card)0a8;padding:0 1px;border-radius:3px}
 /* 교과 평가·평어 배치 */
 #ggView{flex:1;display:flex;flex-direction:column;min-height:0;margin:14px 18px 18px}
 #ggView .col{flex:1}
+.gabar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line2)}
+.gabar .sjc button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+#gaBody tr.cp td{background:var(--ok-soft)}
 .ggbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--line2)}
 #ggTool{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--line2);background:var(--panel)}
 #ggBody{overflow:auto;flex:1;min-height:0}
@@ -457,6 +460,15 @@ td.nm{font-weight:700;white-space:nowrap}
     <button class="sm" id="allCsv">CSV 저장</button></h2>
   <div class="bd" style="padding:0"><table><thead><tr><th style="width:56px;white-space:nowrap">번호</th><th style="width:70px">이름</th><th>최종 문장</th><th style="width:90px">분량</th><th style="width:64px"></th></tr></thead><tbody id="allBody"></tbody></table></div>
   <div class="ft"><button data-close>닫기</button></div>
+</div></div>
+
+<div class="modal" id="mGgAll"><div class="dlg" style="max-width:1000px">
+  <h2>교과 평어 모아보기 — <span id="gaTitle"></span><span class="sp"></span>
+    <button class="sm pri" id="gaCopy" title="번호·이름·평어를 엑셀에 붙여 넣을 수 있게 복사">표 복사(엑셀용)</button>
+    <button class="sm" id="gaCopyT" title="평어만 한 줄에 한 학생씩 복사">평어만 복사</button></h2>
+  <div class="gabar"><div class="seg" id="gaSem"></div><div class="sjc" id="gaSubj"></div></div>
+  <div class="bd" style="padding:0"><table><thead><tr><th style="width:56px;white-space:nowrap">번호</th><th style="width:70px">이름</th><th>평어</th><th style="width:90px">분량</th><th style="width:64px"></th></tr></thead><tbody id="gaBody"></tbody></table></div>
+  <div class="ft"><span class="muted" style="margin-right:auto">학생 줄의 <b>복사</b>를 누르고 나이스 칸에 Ctrl+V — 방금 복사한 줄은 초록색으로 표시돼요</span><button data-close>닫기</button></div>
 </div></div>
 
 <div class="modal" id="mSnap"><div class="dlg" style="max-width:820px">
@@ -1017,7 +1029,7 @@ $('#addSave').onclick=()=>{
 
 /* 학급 전체 */
 $('#btnAll').onclick=()=>{
-  if(area==='gg'){ggTab='as';ggSubj='*';return renderGG()}
+  if(area==='gg')return openGa();
   const lim=A().limit||1500;
   $('#allTitle').textContent=`${S.cur}학년도 ${A().name}`;
   $('#allBody').innerHTML=Y().students.map(s=>{const f=finalOf(s.no),b=neisBytes(f);
@@ -1248,7 +1260,7 @@ function renderAs(){
   const short=subs.reduce((k,sj)=>k+st.filter(s=>gstat(ggSem,sj,s.no).short).length,0);
   $('#ggTool').innerHTML=`<div class="sjc">${sjChips()}</div>
     <div class="nset"><span class="muted">과목별 문장 수</span>${subs.map(sj=>`<label>${sj}<input type="number" min="0" max="9" data-n="${sj}" value="${nOf(sj)}"></label>`).join('')}</div>
-    <div class="acts"><button class="pri" id="ggFill">빈 자리 자동 채우기</button><button id="ggAll">다시 섞기</button><button id="ggCopy" class="ghost">표 복사(엑셀용)</button>
+    <div class="acts"><button class="pri" id="ggFill">빈 자리 자동 채우기</button><button id="ggAll">다시 섞기</button><button id="ggView2" class="pri">📋 모아보기·복사</button><button id="ggCopy" class="ghost">표 복사(엑셀용)</button>
     ${short?`<span class="warnb big">⚠ 부족한 칸 ${short}개</span>`:'<span class="chip ok">부족한 칸 없음</span>'}</div>`;
   if(ggSubj==='*'){
     let h='<table class="ast"><thead><tr><th class="stk">번호</th><th class="stk2">이름</th>'+subs.map(sj=>`<th>${sj} <span class="muted">(${nOf(sj)})</span></th>`).join('')+'</tr></thead><tbody>';
@@ -1264,7 +1276,7 @@ function renderAs(){
       <td class="evs">${us.map(u=>{const v=evOf(u.id,s.no);return `<span class="evb v${v??'n'}" title="${esc(u.idx+'. '+u.name)}">${u.idx} ${v==null?'-':EV[v].replace('노력 요함','노력')}</span>`}).join('')}</td>
       <td class="snt" data-open="${s.no}|${ggSubj}">${g.r.map(t=>{const u=unitOfText(t);return `<div class="sl ${u&&!eligible(u,s.no)?'badl':''}"><span class="ut">${u?u.idx:'직접'}</span>${esc(t)}</div>`}).join('')}
         ${g.short?`<div class="shortl">⚠ ${g.n-g.r.length}문장 부족 — ${esc(g.why)}</div>`:''}</td>
-      <td class="cnt">${[...f].length}자<br>${neisBytes(f)}B</td></tr>`}).join('');
+      <td class="cnt">${[...f].length}자<br>${neisBytes(f)}B${f?`<br><button class="sm" data-gcp="${s.no}">복사</button>`:''}</td></tr>`}).join('');
   $('#ggBody').innerHTML=h+'</tbody></table>';
 }
 /* 학생 한 명·한 과목 평어 고치기 */
@@ -1288,6 +1300,7 @@ $('#ggSems').onclick=e=>{const b=e.target.closest('[data-s]');if(b){ggSem=+b.dat
 $('#ggTool').addEventListener('click',e=>{
   const k=e.target.closest('[data-k]');if(k&&ggSel)return evKey(k.dataset.k);
   const sj=e.target.closest('[data-sj]');if(sj){ggSubj=sj.dataset.sj;return renderGG()}
+  if(e.target.closest('#ggView2'))return openGa();
   if(e.target.id==='ggFill')semAssign('fill');
   if(e.target.id==='ggAll')semAssign('all');
   if(e.target.id==='ggCopy'){const subs=ggSubj==='*'?subjsOf(ggSem):[ggSubj];
@@ -1296,8 +1309,29 @@ $('#ggTool').addEventListener('click',e=>{
 $('#ggTool').addEventListener('change',e=>{const n=e.target.dataset.n;if(!n||locked())return;const y=Y();(y.sjn||(y.sjn={}))[n]=Math.max(0,Math.min(9,+e.target.value||0));save();renderGG()});
 $('#ggBody').addEventListener('click',e=>{
   const c=e.target.closest('td.ev');if(c){ggSel={u:c.dataset.u,no:+c.dataset.no};renderEv();return}
+  const cp=e.target.closest('[data-gcp]');if(cp)return copy(gread(ggSem,ggSubj,+cp.dataset.gcp).join(' '));
   const o=e.target.closest('[data-open]');if(o){const [no,sj]=o.dataset.open.split('|');openGg(no,sj)}
 });
+/* 교과 평어 모아보기: 과목·학기(1학기/2학기/1·2학기 이어서)별로 학생 평어를 한 줄씩, 학생마다 복사 */
+let gaSem='1',gaSj=null;
+function gaSubjs(){return gaSem==='12'?[...new Set([...subjsOf(1),...subjsOf(2)])]:subjsOf(+gaSem)}
+function gaText(no){return (gaSem==='12'?[1,2]:[+gaSem]).flatMap(sem=>gread(sem,gaSj,no)).join(' ')}
+function openGa(){gaSem=String(ggSem);if(ggSubj!=='*')gaSj=ggSubj;renderGa();openM('#mGgAll')}
+function renderGa(){
+  const subs=gaSubjs();if(!subs.includes(gaSj))gaSj=subs[0]||null;
+  $('#gaSem').innerHTML=[['1','1학기'],['2','2학기'],['12','1·2학기 이어서']].map(([k,t])=>`<button data-gs="${k}" class="${gaSem===k?'on':''}">${t}</button>`).join('');
+  $('#gaSubj').innerHTML=subs.map(sj=>`<button data-gj="${esc(sj)}" class="${sj===gaSj?'on':''}">${esc(sj)}</button>`).join('');
+  $('#gaTitle').textContent=`${S.cur}학년도 ${gaSem==='12'?'1·2학기':gaSem+'학기'} ${gaSj||''}`;
+  const lim=1500;
+  $('#gaBody').innerHTML=gaSj?Y().students.map(s=>{const f=gaText(s.no),b=neisBytes(f);
+    return `<tr data-row="${s.no}"><td>${s.no}</td><td class="nm">${esc(s.name)}</td><td>${esc(f)||'<span class="muted">비어 있음</span>'}</td><td class="cnt">${[...f].length}자<br><span class="${b>lim?'over':''}">${b}B</span></td><td>${f?`<button class="sm" data-gacp="${s.no}">복사</button>`:''}</td></tr>`}).join(''):'<tr><td colspan="5" class="muted">과목이 없어요</td></tr>';
+}
+$('#gaSem').onclick=e=>{const b=e.target.closest('[data-gs]');if(b){gaSem=b.dataset.gs;renderGa()}};
+$('#gaSubj').onclick=e=>{const b=e.target.closest('[data-gj]');if(b){gaSj=b.dataset.gj;renderGa()}};
+$('#gaBody').onclick=e=>{const b=e.target.closest('[data-gacp]');if(!b)return;copy(gaText(+b.dataset.gacp));
+  document.querySelectorAll('#gaBody tr.cp').forEach(r=>r.classList.remove('cp'));b.closest('tr').classList.add('cp')};
+$('#gaCopy').onclick=()=>gaSj&&copy(Y().students.map(s=>[s.no,s.name,gaText(s.no)].join('\t')).join('\n'));
+$('#gaCopyT').onclick=()=>gaSj&&copy(Y().students.map(s=>gaText(s.no)).join('\n'));
 $('#ggBody').addEventListener('change',e=>{const d=e.target.dataset.done;if(d!=null){if(locked()){e.target.checked=!e.target.checked;return toast('확정된 학년도입니다')}const y=Y(),m=y.done||(y.done={});if(e.target.checked)m[d]=1;else delete m[d];save();return renderEv()}
   const x=e.target.dataset.ex;if(x==null||locked())return;const y=Y(),m=y.excl||(y.excl={});if(e.target.checked)m[x]=1;else delete m[x];save();renderGG()});
 $('#ggBody').addEventListener('dblclick',e=>{const c=e.target.closest('td.ev');if(!c||locked())return;const v=evOf(c.dataset.u,+c.dataset.no),order=[4,3,2,1,0,null],nx=order[(order.indexOf(v)+1)%order.length];setEv(c.dataset.u,+c.dataset.no,nx);save();renderEv()});
