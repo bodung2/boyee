@@ -219,7 +219,7 @@ function savePlan(key, json, baseRev, view) {
   } finally { lock.releaseLock(); }
 }
 </textarea></div>
-<div class="box"><h2>2. Index (HTML 파일)</h2><div class="row"><button data-t="b">전체 복사</button><span class="m">959줄</span><span id="sb"></span></div><textarea id="b" readonly spellcheck="false">&lt;!DOCTYPE html&gt;
+<div class="box"><h2>2. Index (HTML 파일)</h2><div class="row"><button data-t="b">전체 복사</button><span class="m">1001줄</span><span id="sb"></span></div><textarea id="b" readonly spellcheck="false">&lt;!DOCTYPE html&gt;
 &lt;html lang=&quot;ko&quot;&gt;
 &lt;head&gt;
 &lt;meta charset=&quot;utf-8&quot;&gt;
@@ -521,7 +521,7 @@ const isNew=p=&gt;Number(p.grade)===1;
 function useSubj(p){return(p.use&amp;&amp;p.use.length?p.use:p.subjects).filter(s=&gt;p.subjects.includes(s))}
 function total(p,s){const u=useSubj(p);if(!u.length)return null;let t=0;for(const k of u){const v=s.sc?s.sc[k]:null;if(v==null)return null;t+=v}return t}
 function flags(s){const n=s.note||&#x27;&#x27;;return{sp:/통합|특수/.test(n),tw:/쌍생|쌍둥/.test(n),tf:!!s.tf||/전출/.test(n)}}
-function tags(s){return String(s.note||&#x27;&#x27;).split(/[,，、\/·;\n]+/).map(x=&gt;x.trim()).filter(Boolean)}
+function tags(s){return String(s.note||&#x27;&#x27;).replace(/\s+/g,&#x27;&#x27;).replace(/(쌍둥이|쌍생아|통합학급|완전통합|특수|전출)/g,&#x27;,$1&#x27;).split(/[,，、\/·;\n]+/).map(x=&gt;x.trim()).filter(Boolean)}
 function oldClasses(p){return[...new Set(p.students.map(s=&gt;s.oc))].sort((a,b)=&gt;a-b)}
 function bucket(p,s){return flags(s).tf?2:(!isNew(p)&amp;&amp;total(p,s)==null?1:0)}
 function defaultOrder(p,list){
@@ -573,7 +573,7 @@ function tiePanel(p){
 }
 /** 한 (원래 반, 성별) 묶음만 석차대로 다시 배정. 자리(반)는 그대로라 반별 인원은 바뀌지 않는다. */
 function reassignGroup(p,oc,g){
-  const list=rankList(p,oc,g);if(list.some(s=&gt;s.mv))return null;
+  const list=rankList(p,oc,g);if(list.some(s=&gt;s.mv||s.adj))return null;
   const st=startOf(oc,g,p.nNew);const moved=[];
   list.forEach((s,i)=&gt;{const c=(st+i)%p.nNew;if(s.nc!==c){moved.push(s.name+&#x27; → &#x27;+cname(c));s.nc=c}});
   return moved;
@@ -583,16 +583,51 @@ function bindTies(p){
   $$(&#x27;[data-bd]&#x27;).forEach(i=&gt;i.onchange=()=&gt;{const s=p.students.find(x=&gt;x.id===i.dataset.bd);if(!s)return;
     s.birth=bday(i.value);if(p.order)delete p.order[s.oc+&#x27;|&#x27;+s.g];
     let msg=&#x27;생년월일을 넣었습니다.&#x27;;
-    if(p.assigned){const m=reassignGroup(p,s.oc,s.g);msg=m===null?&#x27;이 묶음에는 끌어서 옮긴 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.&#x27;:m.length?&#x27;석차가 바뀌어 반을 고쳤습니다: &#x27;+m.join(&#x27;, &#x27;):&#x27;석차가 그대로라 반은 바뀌지 않았습니다.&#x27;}
+    if(p.assigned){const m=reassignGroup(p,s.oc,s.g);if(m&amp;&amp;m.length)fixTwins(p);msg=m===null?&#x27;이 묶음에는 끌어서 옮기거나 쌍생아 때문에 바꾼 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.&#x27;:m.length?&#x27;석차가 바뀌어 반을 고쳤습니다: &#x27;+m.join(&#x27;, &#x27;):&#x27;석차가 그대로라 반은 바뀌지 않았습니다.&#x27;}
     touch(p);render();toast(msg,3500)});
 }
 /** 원래 oc반: 남자 1등은 (oc)번째 새 반, 여자 1등은 (oc+1)번째 새 반부터. 파일에 빠진 반이 있어도 반 번호 그대로 따른다. */
 function startOf(oc,g,N){return((Number(oc)-1)+(g===&#x27;F&#x27;?1:0)+N*100)%N}
 function autoAssign(p){
   const N=p.nNew;const ocs=oldClasses(p);
-  p.students.forEach(s=&gt;{s.nc=null;s.mv=false});
+  p.students.forEach(s=&gt;{s.nc=null;s.mv=false;s.adj=false});
   ocs.forEach(oc=&gt;[&#x27;M&#x27;,&#x27;F&#x27;].forEach(g=&gt;{const st=startOf(oc,g,N);rankList(p,oc,g).forEach((s,i)=&gt;{s.nc=(st+i)%N})}));
   p.assigned=true;
+  fixTwins(p);
+}
+/* ---------- 쌍생아 (방침: 보호자가 원하면 같은 학급) ----------
+ * 특이사항의 &#x27;같은 반&#x27;·&#x27;다른 반&#x27;을 희망으로 읽는다. 짝은 쌍생아 표시 학생 중 성이 같은 학생
+ * (여럿이면 특이사항에 서로의 이름이 있거나 같은 원래 반인 학생). 석차 순환으로 희망과 어긋나면
+ * 석차가 낮은 쪽을, 옮겨 갈 반에서 같은 원래 반·같은 성별·석차가 가장 가까운 학생과 맞바꾼다(반별 인원·남녀 수 그대로). */
+function twinPref(s){const n=nz(s.note);if(/같은반|같은학급|동반/.test(n))return&#x27;same&#x27;;if(/다른반|다른학급|분반/.test(n))return&#x27;diff&#x27;;return&#x27;&#x27;}
+function twinPairs(p){
+  const tw=p.students.filter(s=&gt;flags(s).tw),used=new Set(),pairs=[],cand=[];
+  const given=x=&gt;x.name.slice(1);
+  const score=(a,b)=&gt;(a.name[0]===b.name[0]?4:0)+(nz(a.note).includes(given(b))||nz(b.note).includes(given(a))?3:0)+(a.oc===b.oc?1:0)+(twinPref(a)&amp;&amp;twinPref(a)===twinPref(b)?1:0);
+  for(let i=0;i&lt;tw.length;i++)for(let j=i+1;j&lt;tw.length;j++){const sc=score(tw[i],tw[j]);if(sc&gt;=4)cand.push([sc,tw[i],tw[j]])}
+  cand.sort((x,y)=&gt;y[0]-x[0]).forEach(([,a,b])=&gt;{if(used.has(a.id)||used.has(b.id))return;used.add(a.id);used.add(b.id);pairs.push({a:a,b:b,pref:twinPref(a)||twinPref(b)})});
+  return{pairs:pairs,alone:tw.filter(s=&gt;!used.has(s.id))};
+}
+function swapPartner(p,go,target,rk){
+  const pool=p.students.filter(s=&gt;s.nc===target&amp;&amp;s!==go&amp;&amp;!flags(s).tw&amp;&amp;!flags(s).tf&amp;&amp;!s.adj&amp;&amp;!s.mv);
+  const tiers=[s=&gt;s.oc===go.oc&amp;&amp;s.g===go.g,s=&gt;s.g===go.g,()=&gt;true];
+  for(const t of tiers){const c=pool.filter(t);if(!c.length)continue;
+    const d=x=&gt;x.oc===go.oc&amp;&amp;x.g===go.g?Math.abs(rk[x.id]-rk[go.id]):1000+Math.abs((total(p,x)||0)-(total(p,go)||0));
+    c.sort((x,y)=&gt;d(x)-d(y));return c[0]}
+  return null;
+}
+function fixTwins(p){
+  const N=p.nNew,rk=rankIndex(p),log=[];
+  const lower=(a,b)=&gt;{const ta=total(p,a),tb=total(p,b);if(ta==null&amp;&amp;tb!=null)return a;if(tb==null&amp;&amp;ta!=null)return b;return(tb||0)&lt;(ta||0)?b:(ta||0)&lt;(tb||0)?a:(rk[a.id]&gt;rk[b.id]?a:b)};
+  twinPairs(p).pairs.forEach(({a,b,pref})=&gt;{
+    if(a.mv||b.mv)return;
+    if(pref===&#x27;same&#x27;&amp;&amp;a.nc!==b.nc){const go=lower(a,b),keep=go===a?b:a;const m=swapPartner(p,go,keep.nc,rk);if(!m)return;
+      m.nc=go.nc;go.nc=keep.nc;m.adj=true;go.adj=true;log.push(go.name+&#x27; → &#x27;+cname(keep.nc)+&#x27;(쌍생아 &#x27;+keep.name+&#x27;와 같은 반), 대신 &#x27;+m.name+&#x27; → &#x27;+cname(m.nc))}
+    else if(pref===&#x27;diff&#x27;&amp;&amp;a.nc===b.nc){const go=lower(a,b);
+      for(let d=1;d&lt;N;d++){const t=(go.nc+d)%N;const m=swapPartner(p,go,t,rk);if(!m)continue;
+        const from=go.nc;m.nc=from;go.nc=t;m.adj=true;go.adj=true;log.push(go.name+&#x27; → &#x27;+cname(t)+&#x27;(쌍생아 다른 반 희망), 대신 &#x27;+m.name+&#x27; → &#x27;+cname(from));break}}
+  });
+  p.twinLog=log;return log;
 }
 /** 새 반 명렬표: 가나다 순, 전출 예정자는 맨 뒤. */
 function roster(p,c){
@@ -623,8 +658,14 @@ function issues(p){
   if(span(&#x27;M&#x27;)&gt;1||span(&#x27;F&#x27;)&gt;1)out.push([&#x27;warn&#x27;,&#x27;남녀 수가 고르지 않습니다: &#x27;+st.map(x=&gt;cl(x.c)+&#x27; 남&#x27;+x.M+&#x27;·여&#x27;+x.F).join(&#x27; / &#x27;)]);
   if(cap)st.forEach((x,i)=&gt;{if(nn[i]&gt;cap)out.push([&#x27;warn&#x27;,cname(x.c)+&#x27; &#x27;+nn[i]+&#x27;명 — 학급 정원 기준 &#x27;+cap+&#x27;명을 넘습니다.&#x27;])});
   if(span(&#x27;sp&#x27;)&gt;1)out.push([&#x27;warn&#x27;,&#x27;특수(통합학급) 학생이 한쪽에 몰렸습니다: &#x27;+st.map(x=&gt;cl(x.c)+&#x27; &#x27;+x.sp).join(&#x27; · &#x27;)]);
-  const tw=p.students.filter(s=&gt;flags(s).tw);
-  if(tw.length)out.push([&#x27;info&#x27;,&#x27;쌍생아 표시 학생: &#x27;+tw.map(s=&gt;s.name+&#x27;(&#x27;+cname(s.nc)+&#x27;)&#x27;).join(&#x27;, &#x27;)+&#x27; — 보호자 희망(같은 반/다른 반)대로인지 확인하세요.&#x27;]);
+  const tp=twinPairs(p);
+  tp.pairs.forEach(({a,b,pref})=&gt;{const tog=a.nc===b.nc,nm=a.name+&#x27;(&#x27;+cname(a.nc)+&#x27;)·&#x27;+b.name+&#x27;(&#x27;+cname(b.nc)+&#x27;)&#x27;;
+    if(pref===&#x27;same&#x27;&amp;&amp;!tog)out.push([&#x27;bad&#x27;,&#x27;쌍생아 같은 반 희망인데 갈라졌습니다: &#x27;+nm]);
+    else if(pref===&#x27;diff&#x27;&amp;&amp;tog)out.push([&#x27;bad&#x27;,&#x27;쌍생아 다른 반 희망인데 같은 반입니다: &#x27;+nm]);
+    else if(!pref)out.push([&#x27;warn&#x27;,&#x27;쌍생아 &#x27;+nm+&#x27; — 특이사항에 같은 반/다른 반 희망이 없습니다. 지금 &#x27;+(tog?&#x27;같은 반&#x27;:&#x27;다른 반&#x27;)+&#x27;입니다. 보호자 의견을 확인하세요.&#x27;]);
+    else out.push([&#x27;info&#x27;,&#x27;쌍생아 &#x27;+(pref===&#x27;same&#x27;?&#x27;같은 반&#x27;:&#x27;다른 반&#x27;)+&#x27; 희망대로 됨: &#x27;+nm])});
+  if(tp.alone.length)out.push([&#x27;warn&#x27;,&#x27;쌍생아 짝을 찾지 못했습니다: &#x27;+tp.alone.map(s=&gt;s.name+&#x27;(&#x27;+cname(s.nc)+&#x27;)&#x27;).join(&#x27;, &#x27;)+&#x27; — 짝이 다른 학년이면 괜찮습니다.&#x27;]);
+  (p.twinLog||[]).forEach(t=&gt;out.push([&#x27;info&#x27;,&#x27;쌍생아 희망에 맞춰 자동 조정: &#x27;+t]));
   const all={};st.forEach(x=&gt;Object.keys(x.tags).forEach(k=&gt;{all[k]=1}));
   Object.keys(all).forEach(k=&gt;{if(/통합|특수|쌍생|쌍둥|전출/.test(k))return;const v=st.map(x=&gt;x.tags[k]||0);if(Math.max(...v)-Math.min(...v)&gt;=2)out.push([&#x27;info&#x27;,&#x27;‘&#x27;+k+&#x27;’ 학생 분포: &#x27;+st.map((x,i)=&gt;cl(x.c)+&#x27; &#x27;+v[i]).join(&#x27; · &#x27;)])});
   if(!out.some(x=&gt;x[0]!==&#x27;info&#x27;))out.unshift([&#x27;ok&#x27;,&#x27;인원·남녀·동명이인·특수 학생 분포에 문제가 없습니다.&#x27;]);
@@ -998,7 +1039,7 @@ function boardView(){
       h+=&#x27;&lt;div class=&quot;card &#x27;+(s.g||&#x27;&#x27;)+(s.mv?&#x27; mv&#x27;:&#x27;&#x27;)+(S.pick===s.id?&#x27; pick&#x27;:&#x27;&#x27;)+(dim?&#x27; dim&#x27;:&#x27;&#x27;)+((q&amp;&amp;s.name.includes(q))||(S.hl&amp;&amp;hit(s))?&#x27; hl&#x27;:&#x27;&#x27;)+(dupNames[s.nc+&#x27;|&#x27;+s.name]&gt;1?&#x27; dup&#x27;:&#x27;&#x27;)+(f.tf?&#x27; tfc&#x27;:&#x27;&#x27;)+&#x27;&quot; data-id=&quot;&#x27;+s.id+&#x27;&quot;&#x27;+(R?&#x27;&#x27;:&#x27; draggable=&quot;true&quot;&#x27;)+&#x27; title=&quot;&#x27;+esc(s.name+&#x27; · 원래 &#x27;+s.oc+&#x27;반 &#x27;+s.no+&#x27;번&#x27;+(s.note?&#x27; · &#x27;+s.note:&#x27;&#x27;))+&#x27;&quot;&gt;&#x27;+
         &#x27;&lt;div class=&quot;a&quot;&gt;&#x27;+(S.sort===&#x27;name&#x27;?&#x27;&lt;span class=&quot;faint&quot; style=&quot;font-size:11.5px;width:16px&quot;&gt;&#x27;+(i+1)+&#x27;&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;b&gt;&#x27;+esc(s.name)+&#x27;&lt;/b&gt;&#x27;+(s.mv?&#x27;&lt;span class=&quot;mvdot&quot; title=&quot;끌어서 옮김&quot;&gt;&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;span class=&quot;sp&quot;&gt;&lt;/span&gt;&lt;span class=&quot;faint&quot; style=&quot;font-size:12px&quot;&gt;&#x27;+(isNew(p)?&#x27;&#x27;:fmt(total(p,s)))+&#x27;&lt;/span&gt;&lt;/div&gt;&#x27;+
         &#x27;&lt;div class=&quot;b&quot;&gt;&lt;span&gt;&#x27;+(isNew(p)?&#x27;&#x27;:oldCode(p,s)||s.oc+&#x27;반 &#x27;+s.no)+&#x27;&lt;/span&gt;&lt;span&gt;&#x27;+(isNew(p)?&#x27;&#x27;:s.oc+&#x27;반 &#x27;+(s.g===&#x27;M&#x27;?&#x27;남&#x27;:&#x27;여&#x27;)+rk[s.id]+&#x27;위&#x27;)+&#x27;&lt;/span&gt;&#x27;+
-        (f.sp?&#x27;&lt;span class=&quot;tg sp&quot;&gt;특수&lt;/span&gt;&#x27;:&#x27;&#x27;)+(f.tw?&#x27;&lt;span class=&quot;tg tw&quot;&gt;쌍생아&lt;/span&gt;&#x27;:&#x27;&#x27;)+(f.tf?&#x27;&lt;span class=&quot;tg tf&quot;&gt;전출&lt;/span&gt;&#x27;:&#x27;&#x27;)+
+        (f.sp?&#x27;&lt;span class=&quot;tg sp&quot;&gt;특수&lt;/span&gt;&#x27;:&#x27;&#x27;)+(f.tw?&#x27;&lt;span class=&quot;tg tw&quot;&gt;쌍생아&#x27;+(twinPref(s)===&#x27;same&#x27;?&#x27;·같은반&#x27;:twinPref(s)===&#x27;diff&#x27;?&#x27;·다른반&#x27;:&#x27;&#x27;)+&#x27;&lt;/span&gt;&#x27;:&#x27;&#x27;)+(s.adj?&#x27;&lt;span class=&quot;tg tw&quot;&gt;조정&lt;/span&gt;&#x27;:&#x27;&#x27;)+(f.tf?&#x27;&lt;span class=&quot;tg tf&quot;&gt;전출&lt;/span&gt;&#x27;:&#x27;&#x27;)+
         tags(s).filter(t=&gt;!/통합|특수|쌍생|쌍둥|전출/.test(t)).map(t=&gt;&#x27;&lt;span class=&quot;tg&quot;&gt;&#x27;+esc(t)+&#x27;&lt;/span&gt;&#x27;).join(&#x27;&#x27;)+&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;});
     h+=&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;});
   st=st.filter(x=&gt;x.c&gt;=0);
