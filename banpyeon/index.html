@@ -588,7 +588,7 @@ function dataView(){
   h+='<div class="box"><h2>'+y+'학년도 '+gradeName(g)+' 편성 자료 '+(p?'<span class="chip">'+esc(p.file||'')+'</span>':'')+'</h2>'+
     '<div class="muted" style="margin-bottom:10px">'+(g>1?prevYear(y)+'학년도 '+(g-1)+'학년 반별 ‘반편성 자료’ 엑셀(반마다 <b>명단·국어·수학·평균·특이사항</b> 열)을 올리세요. ':'신입생 명단 엑셀(명단·성별 열)을 올리세요. ')+
     '<b>성별</b> 열이 있으면 함께 읽습니다(없으면 아래에서 성별을 눌러 넣습니다). 생년월일은 필요 없습니다 — 총점이 같은 학생이 있을 때만 대시보드에 입력 칸이 뜹니다. 특이사항에 ‘전출’이 있으면 전출 예정자, ‘통합학급·특수’는 특수 학생, ‘쌍생아’는 쌍생아로 봅니다.</div>';
-  if(!ro(p))h+='<div class="drop" id="drop">📄 엑셀 파일을 여기에 끌어 놓거나 눌러서 고르세요 (.xlsx · .xls · .csv)</div>';
+  if(!yearLocked(y)&&(!p||!ro(p)))h+='<div class="drop" id="drop">📄 엑셀 파일을 여기에 끌어 놓거나 눌러서 고르세요 (.xlsx · .xls · .csv)</div>';
   h+='<div class="row" style="margin-top:10px"><button class="sm" id="tpl">빈 양식 내려받기 (성별 열 포함)</button>'+(p&&!ro(p)?'<span class="sp"></span><button class="sm ghost bad" id="wipe">이 학년 편성 자료 지우기</button>':'')+'</div></div>';
   if(p){
     const miss=p.students.filter(s=>!s.g);

@@ -809,7 +809,7 @@ function dataView(){
   h+=&#x27;&lt;div class=&quot;box&quot;&gt;&lt;h2&gt;&#x27;+y+&#x27;학년도 &#x27;+gradeName(g)+&#x27; 편성 자료 &#x27;+(p?&#x27;&lt;span class=&quot;chip&quot;&gt;&#x27;+esc(p.file||&#x27;&#x27;)+&#x27;&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/h2&gt;&#x27;+
     &#x27;&lt;div class=&quot;muted&quot; style=&quot;margin-bottom:10px&quot;&gt;&#x27;+(g&gt;1?prevYear(y)+&#x27;학년도 &#x27;+(g-1)+&#x27;학년 반별 ‘반편성 자료’ 엑셀(반마다 &lt;b&gt;명단·국어·수학·평균·특이사항&lt;/b&gt; 열)을 올리세요. &#x27;:&#x27;신입생 명단 엑셀(명단·성별 열)을 올리세요. &#x27;)+
     &#x27;&lt;b&gt;성별&lt;/b&gt; 열이 있으면 함께 읽습니다(없으면 아래에서 성별을 눌러 넣습니다). 생년월일은 필요 없습니다 — 총점이 같은 학생이 있을 때만 대시보드에 입력 칸이 뜹니다. 특이사항에 ‘전출’이 있으면 전출 예정자, ‘통합학급·특수’는 특수 학생, ‘쌍생아’는 쌍생아로 봅니다.&lt;/div&gt;&#x27;;
-  if(!ro(p))h+=&#x27;&lt;div class=&quot;drop&quot; id=&quot;drop&quot;&gt;📄 엑셀 파일을 여기에 끌어 놓거나 눌러서 고르세요 (.xlsx · .xls · .csv)&lt;/div&gt;&#x27;;
+  if(!yearLocked(y)&amp;&amp;(!p||!ro(p)))h+=&#x27;&lt;div class=&quot;drop&quot; id=&quot;drop&quot;&gt;📄 엑셀 파일을 여기에 끌어 놓거나 눌러서 고르세요 (.xlsx · .xls · .csv)&lt;/div&gt;&#x27;;
   h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-top:10px&quot;&gt;&lt;button class=&quot;sm&quot; id=&quot;tpl&quot;&gt;빈 양식 내려받기 (성별 열 포함)&lt;/button&gt;&#x27;+(p&amp;&amp;!ro(p)?&#x27;&lt;span class=&quot;sp&quot;&gt;&lt;/span&gt;&lt;button class=&quot;sm ghost bad&quot; id=&quot;wipe&quot;&gt;이 학년 편성 자료 지우기&lt;/button&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;;
   if(p){
     const miss=p.students.filter(s=&gt;!s.g);
