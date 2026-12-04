@@ -300,7 +300,7 @@ const isNew=p=>Number(p.grade)===1;
 function useSubj(p){return(p.use&&p.use.length?p.use:p.subjects).filter(s=>p.subjects.includes(s))}
 function total(p,s){const u=useSubj(p);if(!u.length)return null;let t=0;for(const k of u){const v=s.sc?s.sc[k]:null;if(v==null)return null;t+=v}return t}
 function flags(s){const n=s.note||'';return{sp:/통합|특수/.test(n),tw:/쌍생|쌍둥/.test(n),tf:!!s.tf||/전출/.test(n)}}
-function tags(s){return String(s.note||'').replace(/\s+/g,'').replace(/(쌍둥이|쌍생아|통합학급|완전통합|특수|전출)/g,',$1').split(/[,，、\/·;\n]+/).map(x=>x.trim()).filter(Boolean)}
+function tags(s){return String(s.note||'').split(/[,，、\/·;\n]+/).map(x=>x.trim()).filter(Boolean)}
 function oldClasses(p){return[...new Set(p.students.map(s=>s.oc))].sort((a,b)=>a-b)}
 function bucket(p,s){return flags(s).tf?2:(!isNew(p)&&total(p,s)==null?1:0)}
 function defaultOrder(p,list){
@@ -352,7 +352,7 @@ function tiePanel(p){
 }
 /** 한 (원래 반, 성별) 묶음만 석차대로 다시 배정. 자리(반)는 그대로라 반별 인원은 바뀌지 않는다. */
 function reassignGroup(p,oc,g){
-  const list=rankList(p,oc,g);if(list.some(s=>s.mv||s.adj))return null;
+  const list=rankList(p,oc,g);if(list.some(s=>s.mv))return null;
   const st=startOf(oc,g,p.nNew);const moved=[];
   list.forEach((s,i)=>{const c=(st+i)%p.nNew;if(s.nc!==c){moved.push(s.name+' → '+cname(c));s.nc=c}});
   return moved;
@@ -362,51 +362,16 @@ function bindTies(p){
   $$('[data-bd]').forEach(i=>i.onchange=()=>{const s=p.students.find(x=>x.id===i.dataset.bd);if(!s)return;
     s.birth=bday(i.value);if(p.order)delete p.order[s.oc+'|'+s.g];
     let msg='생년월일을 넣었습니다.';
-    if(p.assigned){const m=reassignGroup(p,s.oc,s.g);if(m&&m.length)fixTwins(p);msg=m===null?'이 묶음에는 끌어서 옮기거나 쌍생아 때문에 바꾼 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.':m.length?'석차가 바뀌어 반을 고쳤습니다: '+m.join(', '):'석차가 그대로라 반은 바뀌지 않았습니다.'}
+    if(p.assigned){const m=reassignGroup(p,s.oc,s.g);msg=m===null?'이 묶음에는 끌어서 옮긴 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.':m.length?'석차가 바뀌어 반을 고쳤습니다: '+m.join(', '):'석차가 그대로라 반은 바뀌지 않았습니다.'}
     touch(p);render();toast(msg,3500)});
 }
 /** 원래 oc반: 남자 1등은 (oc)번째 새 반, 여자 1등은 (oc+1)번째 새 반부터. 파일에 빠진 반이 있어도 반 번호 그대로 따른다. */
 function startOf(oc,g,N){return((Number(oc)-1)+(g==='F'?1:0)+N*100)%N}
 function autoAssign(p){
   const N=p.nNew;const ocs=oldClasses(p);
-  p.students.forEach(s=>{s.nc=null;s.mv=false;s.adj=false});
+  p.students.forEach(s=>{s.nc=null;s.mv=false});
   ocs.forEach(oc=>['M','F'].forEach(g=>{const st=startOf(oc,g,N);rankList(p,oc,g).forEach((s,i)=>{s.nc=(st+i)%N})}));
   p.assigned=true;
-  fixTwins(p);
-}
-/* ---------- 쌍생아 (방침: 보호자가 원하면 같은 학급) ----------
- * 특이사항의 '같은 반'·'다른 반'을 희망으로 읽는다. 짝은 쌍생아 표시 학생 중 성이 같은 학생
- * (여럿이면 특이사항에 서로의 이름이 있거나 같은 원래 반인 학생). 석차 순환으로 희망과 어긋나면
- * 석차가 낮은 쪽을, 옮겨 갈 반에서 같은 원래 반·같은 성별·석차가 가장 가까운 학생과 맞바꾼다(반별 인원·남녀 수 그대로). */
-function twinPref(s){const n=nz(s.note);if(/같은반|같은학급|동반/.test(n))return'same';if(/다른반|다른학급|분반/.test(n))return'diff';return''}
-function twinPairs(p){
-  const tw=p.students.filter(s=>flags(s).tw),used=new Set(),pairs=[],cand=[];
-  const given=x=>x.name.slice(1);
-  const score=(a,b)=>(a.name[0]===b.name[0]?4:0)+(nz(a.note).includes(given(b))||nz(b.note).includes(given(a))?3:0)+(a.oc===b.oc?1:0)+(twinPref(a)&&twinPref(a)===twinPref(b)?1:0);
-  for(let i=0;i<tw.length;i++)for(let j=i+1;j<tw.length;j++){const sc=score(tw[i],tw[j]);if(sc>=4)cand.push([sc,tw[i],tw[j]])}
-  cand.sort((x,y)=>y[0]-x[0]).forEach(([,a,b])=>{if(used.has(a.id)||used.has(b.id))return;used.add(a.id);used.add(b.id);pairs.push({a:a,b:b,pref:twinPref(a)||twinPref(b)})});
-  return{pairs:pairs,alone:tw.filter(s=>!used.has(s.id))};
-}
-function swapPartner(p,go,target,rk){
-  const pool=p.students.filter(s=>s.nc===target&&s!==go&&!flags(s).tw&&!flags(s).tf&&!s.adj&&!s.mv);
-  const tiers=[s=>s.oc===go.oc&&s.g===go.g,s=>s.g===go.g,()=>true];
-  for(const t of tiers){const c=pool.filter(t);if(!c.length)continue;
-    const d=x=>x.oc===go.oc&&x.g===go.g?Math.abs(rk[x.id]-rk[go.id]):1000+Math.abs((total(p,x)||0)-(total(p,go)||0));
-    c.sort((x,y)=>d(x)-d(y));return c[0]}
-  return null;
-}
-function fixTwins(p){
-  const N=p.nNew,rk=rankIndex(p),log=[];
-  const lower=(a,b)=>{const ta=total(p,a),tb=total(p,b);if(ta==null&&tb!=null)return a;if(tb==null&&ta!=null)return b;return(tb||0)<(ta||0)?b:(ta||0)<(tb||0)?a:(rk[a.id]>rk[b.id]?a:b)};
-  twinPairs(p).pairs.forEach(({a,b,pref})=>{
-    if(a.mv||b.mv)return;
-    if(pref==='same'&&a.nc!==b.nc){const go=lower(a,b),keep=go===a?b:a;const m=swapPartner(p,go,keep.nc,rk);if(!m)return;
-      m.nc=go.nc;go.nc=keep.nc;m.adj=true;go.adj=true;log.push(go.name+' → '+cname(keep.nc)+'(쌍생아 '+keep.name+'와 같은 반), 대신 '+m.name+' → '+cname(m.nc))}
-    else if(pref==='diff'&&a.nc===b.nc){const go=lower(a,b);
-      for(let d=1;d<N;d++){const t=(go.nc+d)%N;const m=swapPartner(p,go,t,rk);if(!m)continue;
-        const from=go.nc;m.nc=from;go.nc=t;m.adj=true;go.adj=true;log.push(go.name+' → '+cname(t)+'(쌍생아 다른 반 희망), 대신 '+m.name+' → '+cname(from));break}}
-  });
-  p.twinLog=log;return log;
 }
 /** 새 반 명렬표: 가나다 순, 전출 예정자는 맨 뒤. */
 function roster(p,c){
@@ -437,14 +402,8 @@ function issues(p){
   if(span('M')>1||span('F')>1)out.push(['warn','남녀 수가 고르지 않습니다: '+st.map(x=>cl(x.c)+' 남'+x.M+'·여'+x.F).join(' / ')]);
   if(cap)st.forEach((x,i)=>{if(nn[i]>cap)out.push(['warn',cname(x.c)+' '+nn[i]+'명 — 학급 정원 기준 '+cap+'명을 넘습니다.'])});
   if(span('sp')>1)out.push(['warn','특수(통합학급) 학생이 한쪽에 몰렸습니다: '+st.map(x=>cl(x.c)+' '+x.sp).join(' · ')]);
-  const tp=twinPairs(p);
-  tp.pairs.forEach(({a,b,pref})=>{const tog=a.nc===b.nc,nm=a.name+'('+cname(a.nc)+')·'+b.name+'('+cname(b.nc)+')';
-    if(pref==='same'&&!tog)out.push(['bad','쌍생아 같은 반 희망인데 갈라졌습니다: '+nm]);
-    else if(pref==='diff'&&tog)out.push(['bad','쌍생아 다른 반 희망인데 같은 반입니다: '+nm]);
-    else if(!pref)out.push(['warn','쌍생아 '+nm+' — 특이사항에 같은 반/다른 반 희망이 없습니다. 지금 '+(tog?'같은 반':'다른 반')+'입니다. 보호자 의견을 확인하세요.']);
-    else out.push(['info','쌍생아 '+(pref==='same'?'같은 반':'다른 반')+' 희망대로 됨: '+nm])});
-  if(tp.alone.length)out.push(['warn','쌍생아 짝을 찾지 못했습니다: '+tp.alone.map(s=>s.name+'('+cname(s.nc)+')').join(', ')+' — 짝이 다른 학년이면 괜찮습니다.']);
-  (p.twinLog||[]).forEach(t=>out.push(['info','쌍생아 희망에 맞춰 자동 조정: '+t]));
+  const tw=p.students.filter(s=>flags(s).tw);
+  if(tw.length)out.push(['info','쌍생아 표시 학생: '+tw.map(s=>s.name+'('+cname(s.nc)+')').join(', ')+' — 보호자 희망(같은 반/다른 반)대로인지 확인하세요.']);
   const all={};st.forEach(x=>Object.keys(x.tags).forEach(k=>{all[k]=1}));
   Object.keys(all).forEach(k=>{if(/통합|특수|쌍생|쌍둥|전출/.test(k))return;const v=st.map(x=>x.tags[k]||0);if(Math.max(...v)-Math.min(...v)>=2)out.push(['info','‘'+k+'’ 학생 분포: '+st.map((x,i)=>cl(x.c)+' '+v[i]).join(' · ')])});
   if(!out.some(x=>x[0]!=='info'))out.unshift(['ok','인원·남녀·동명이인·특수 학생 분포에 문제가 없습니다.']);
@@ -818,7 +777,7 @@ function boardView(){
       h+='<div class="card '+(s.g||'')+(s.mv?' mv':'')+(S.pick===s.id?' pick':'')+(dim?' dim':'')+((q&&s.name.includes(q))||(S.hl&&hit(s))?' hl':'')+(dupNames[s.nc+'|'+s.name]>1?' dup':'')+(f.tf?' tfc':'')+'" data-id="'+s.id+'"'+(R?'':' draggable="true"')+' title="'+esc(s.name+' · 원래 '+s.oc+'반 '+s.no+'번'+(s.note?' · '+s.note:''))+'">'+
         '<div class="a">'+(S.sort==='name'?'<span class="faint" style="font-size:11.5px;width:16px">'+(i+1)+'</span>':'')+'<b>'+esc(s.name)+'</b>'+(s.mv?'<span class="mvdot" title="끌어서 옮김"></span>':'')+'<span class="sp"></span><span class="faint" style="font-size:12px">'+(isNew(p)?'':fmt(total(p,s)))+'</span></div>'+
         '<div class="b"><span>'+(isNew(p)?'':oldCode(p,s)||s.oc+'반 '+s.no)+'</span><span>'+(isNew(p)?'':s.oc+'반 '+(s.g==='M'?'남':'여')+rk[s.id]+'위')+'</span>'+
-        (f.sp?'<span class="tg sp">특수</span>':'')+(f.tw?'<span class="tg tw">쌍생아'+(twinPref(s)==='same'?'·같은반':twinPref(s)==='diff'?'·다른반':'')+'</span>':'')+(s.adj?'<span class="tg tw">조정</span>':'')+(f.tf?'<span class="tg tf">전출</span>':'')+
+        (f.sp?'<span class="tg sp">특수</span>':'')+(f.tw?'<span class="tg tw">쌍생아</span>':'')+(f.tf?'<span class="tg tf">전출</span>':'')+
         tags(s).filter(t=>!/통합|특수|쌍생|쌍둥|전출/.test(t)).map(t=>'<span class="tg">'+esc(t)+'</span>').join('')+'</div></div>'});
     h+='</div></div>'});
   st=st.filter(x=>x.c>=0);
