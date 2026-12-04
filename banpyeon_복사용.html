@@ -514,7 +514,7 @@ function parseWorkbook(wb){
  * - 총점 = 고른 과목(기본: 국어+수학) 점수의 합. 점수가 하나라도 없으면 &#x27;점수 없음&#x27;(통합학급 등) → 석차 뒤쪽.
  * - 동점이면 생년월일이 느린(어린) 학생이 위. 생년월일이 없으면 원래 번호 순서이고 &#x27;동점&#x27;으로 표시한다.
  * - 전출 예정자는 맨 끝(말미)에 배정한다.
- * - 원래 k번째 반: 남자 1등은 k번째 새 반부터, 여자 1등은 k+1번째 새 반부터 &#x27;가-나-다-라-가…&#x27; 순서로 돌아가며 배정.
+ * - 원래 k반: 남자 1등은 k번째 새 반부터, 여자 1등은 k+1번째 새 반부터 &#x27;가-나-다-라-가…&#x27; 순서로 돌아가며 배정.
  * - 신입생(1학년)은 점수 대신 이름 가나다 순으로 같은 방식을 쓴다(남녀 성비를 고르게).
  */
 const isNew=p=&gt;Number(p.grade)===1;
@@ -574,7 +574,7 @@ function tiePanel(p){
 /** 한 (원래 반, 성별) 묶음만 석차대로 다시 배정. 자리(반)는 그대로라 반별 인원은 바뀌지 않는다. */
 function reassignGroup(p,oc,g){
   const list=rankList(p,oc,g);if(list.some(s=&gt;s.mv))return null;
-  const k=oldClasses(p).indexOf(oc),st=startOf(k,g,p.nNew);const moved=[];
+  const st=startOf(oc,g,p.nNew);const moved=[];
   list.forEach((s,i)=&gt;{const c=(st+i)%p.nNew;if(s.nc!==c){moved.push(s.name+&#x27; → &#x27;+cname(c));s.nc=c}});
   return moved;
 }
@@ -586,11 +586,12 @@ function bindTies(p){
     if(p.assigned){const m=reassignGroup(p,s.oc,s.g);msg=m===null?&#x27;이 묶음에는 끌어서 옮긴 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.&#x27;:m.length?&#x27;석차가 바뀌어 반을 고쳤습니다: &#x27;+m.join(&#x27;, &#x27;):&#x27;석차가 그대로라 반은 바뀌지 않았습니다.&#x27;}
     touch(p);render();toast(msg,3500)});
 }
-function startOf(k,g,N){return(k+(g===&#x27;F&#x27;?1:0))%N}
+/** 원래 oc반: 남자 1등은 (oc)번째 새 반, 여자 1등은 (oc+1)번째 새 반부터. 파일에 빠진 반이 있어도 반 번호 그대로 따른다. */
+function startOf(oc,g,N){return((Number(oc)-1)+(g===&#x27;F&#x27;?1:0)+N*100)%N}
 function autoAssign(p){
   const N=p.nNew;const ocs=oldClasses(p);
   p.students.forEach(s=&gt;{s.nc=null;s.mv=false});
-  ocs.forEach((oc,k)=&gt;[&#x27;M&#x27;,&#x27;F&#x27;].forEach(g=&gt;{const st=startOf(k,g,N);rankList(p,oc,g).forEach((s,i)=&gt;{s.nc=(st+i)%N})}));
+  ocs.forEach(oc=&gt;[&#x27;M&#x27;,&#x27;F&#x27;].forEach(g=&gt;{const st=startOf(oc,g,N);rankList(p,oc,g).forEach((s,i)=&gt;{s.nc=(st+i)%N})}));
   p.assigned=true;
 }
 /** 새 반 명렬표: 가나다 순, 전출 예정자는 맨 뒤. */
@@ -919,7 +920,7 @@ function rankView(){
   const miss=p.students.filter(s=&gt;!s.g).length;
   let h=&#x27;&lt;div class=&quot;wrap&quot;&gt;&lt;div class=&quot;box&quot;&gt;&lt;h2&gt;석차 명부와 자동 배정&lt;/h2&gt;&#x27;+
     &#x27;&lt;div class=&quot;muted&quot;&gt;&#x27;+(isNew(p)?&#x27;신입생은 &lt;b&gt;남녀를 나눠 이름 가나다 순&lt;/b&gt;으로 돌아가며 배정합니다. &#x27;:&#x27;&lt;b&gt;총점&lt;/b&gt;(고른 과목 합) 순 석차, 동점이면 &lt;b&gt;생년월일이 느린 학생이 위&lt;/b&gt;, 점수 없는 학생(통합학급 등)과 &lt;b&gt;전출 예정자는 맨 끝&lt;/b&gt;. &#x27;)+
-    &#x27;원래 &lt;b&gt;k번째 반&lt;/b&gt;은 남자 1등을 &lt;b&gt;k번째 새 반&lt;/b&gt;부터, 여자 1등을 &lt;b&gt;그다음 반&lt;/b&gt;부터 ‘&#x27;+Array.from({length:N},(_,i)=&gt;cl(i)).join(&#x27;-&#x27;)+&#x27;-&#x27;+cl(0)+&#x27;…’ 순서로 배정합니다. &#x27;+
+    &#x27;원래 &lt;b&gt;k반&lt;/b&gt;은 남자 1등을 &lt;b&gt;k번째 새 반&lt;/b&gt;부터, 여자 1등을 &lt;b&gt;그다음 반&lt;/b&gt;부터 ‘&#x27;+Array.from({length:N},(_,i)=&gt;cl(i)).join(&#x27;-&#x27;)+&#x27;-&#x27;+cl(0)+&#x27;…’ 순서로 배정합니다. &#x27;+
     &#x27;↑↓로 석차를 고칠 수 있습니다(학급 편성 계획 ‘담임이 순위 명부를 조정’).&lt;/div&gt;&#x27;;
   if(!isNew(p)&amp;&amp;p.subjects.length)h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-top:10px&quot;&gt;&lt;b style=&quot;font-size:13.5px&quot;&gt;총점에 넣을 과목&lt;/b&gt;&#x27;+p.subjects.map(s=&gt;&#x27;&lt;label class=&quot;muted&quot;&gt;&lt;input type=&quot;checkbox&quot; data-use=&quot;&#x27;+esc(s)+&#x27;&quot;&#x27;+(useSubj(p).includes(s)?&#x27; checked&#x27;:&#x27;&#x27;)+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&#x27;+esc(s)+&#x27;&lt;/label&gt;&#x27;).join(&#x27;&#x27;)+&#x27;&lt;/div&gt;&#x27;;
   h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-top:12px&quot;&gt;&lt;button class=&quot;pri&quot; id=&quot;runA&quot;&#x27;+(R||miss||!N?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&#x27;+(p.assigned?&#x27;이 석차로 처음부터 다시 배정&#x27;:&#x27;이 석차로 &#x27;+N+&#x27;개 반 배정하기&#x27;)+&#x27;&lt;/button&gt;&#x27;+
@@ -929,7 +930,7 @@ function rankView(){
   oldClasses(p).forEach((oc,k)=&gt;{
     h+=&#x27;&lt;div class=&quot;box&quot; style=&quot;margin:0&quot;&gt;&lt;h2&gt;&#x27;+(isNew(p)?&#x27;신입생 명단&#x27;+(oldClasses(p).length&gt;1?&#x27; &#x27;+oc:&#x27;&#x27;):(Number(p.grade)-1)+&#x27;학년 &#x27;+oc+&#x27;반&#x27;)+
       &#x27;&lt;span class=&quot;chip M&quot;&gt;남 &#x27;+p.students.filter(s=&gt;s.oc===oc&amp;&amp;s.g===&#x27;M&#x27;).length+&#x27;&lt;/span&gt;&lt;span class=&quot;chip F&quot;&gt;여 &#x27;+p.students.filter(s=&gt;s.oc===oc&amp;&amp;s.g===&#x27;F&#x27;).length+&#x27;&lt;/span&gt;&#x27;+
-      (N?&#x27;&lt;span class=&quot;muted&quot; style=&quot;font-weight:400&quot;&gt;남 &#x27;+cl(startOf(k,&#x27;M&#x27;,N))+&#x27;반부터 · 여 &#x27;+cl(startOf(k,&#x27;F&#x27;,N))+&#x27;반부터&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/h2&gt;&lt;div class=&quot;rk&quot;&gt;&#x27;;
+      (N?&#x27;&lt;span class=&quot;muted&quot; style=&quot;font-weight:400&quot;&gt;남 &#x27;+cl(startOf(oc,&#x27;M&#x27;,N))+&#x27;반부터 · 여 &#x27;+cl(startOf(oc,&#x27;F&#x27;,N))+&#x27;반부터&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/h2&gt;&lt;div class=&quot;rk&quot;&gt;&#x27;;
     [&#x27;M&#x27;,&#x27;F&#x27;].forEach(g=&gt;{const list=rankList(p,oc,g);const ties=tieSet(p,list);
       h+=&#x27;&lt;div&gt;&lt;h4 class=&quot;&#x27;+g+&#x27;&quot;&gt;&#x27;+(g===&#x27;M&#x27;?&#x27;남자&#x27;:&#x27;여자&#x27;)+&#x27;&lt;/h4&gt;&lt;table class=&quot;t&quot;&gt;&lt;tr&gt;&lt;th class=&quot;n&quot;&gt;순&lt;/th&gt;&lt;th&gt;성명&lt;/th&gt;&#x27;+(isNew(p)?&#x27;&#x27;:&#x27;&lt;th class=&quot;n&quot;&gt;총점&lt;/th&gt;&#x27;)+&#x27;&lt;th class=&quot;c&quot;&gt;배정&lt;/th&gt;&lt;th&gt;비고&lt;/th&gt;&lt;th&gt;&lt;/th&gt;&lt;/tr&gt;&#x27;;
       list.forEach((s,i)=&gt;{const f=flags(s);
