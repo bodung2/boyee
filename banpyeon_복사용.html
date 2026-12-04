@@ -219,7 +219,7 @@ function savePlan(key, json, baseRev, view) {
   } finally { lock.releaseLock(); }
 }
 </textarea></div>
-<div class="box"><h2>2. Index (HTML 파일)</h2><div class="row"><button data-t="b">전체 복사</button><span class="m">924줄</span><span id="sb"></span></div><textarea id="b" readonly spellcheck="false">&lt;!DOCTYPE html&gt;
+<div class="box"><h2>2. Index (HTML 파일)</h2><div class="row"><button data-t="b">전체 복사</button><span class="m">959줄</span><span id="sb"></span></div><textarea id="b" readonly spellcheck="false">&lt;!DOCTYPE html&gt;
 &lt;html lang=&quot;ko&quot;&gt;
 &lt;head&gt;
 &lt;meta charset=&quot;utf-8&quot;&gt;
@@ -358,6 +358,9 @@ table.t input{padding:3px 6px;font-size:13px;border-radius:6px}
 .issues div{padding:6px 10px;border-radius:8px}
 .issues .bad{background:var(--bad-soft);color:var(--bad)}.issues .warn{background:var(--warn-soft);color:var(--warn-ink)}.issues .info{background:var(--soft);color:var(--sub)}
 .issues .ok{background:var(--ok-soft);color:var(--ok-ink)}
+details.tie summary{cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;list-style:none}
+details.tie summary::-webkit-details-marker{display:none}
+details.tie summary:before{content:&#x27;▸&#x27;;color:var(--sub)}details.tie[open] summary:before{content:&#x27;▾&#x27;}
 td.hot{background:var(--warn-soft);color:var(--warn-ink);font-weight:700}
 /* 대화상자 */
 .modal{position:fixed;inset:0;background:rgba(15,20,30,.45);display:none;align-items:flex-start;justify-content:center;z-index:50;overflow:auto;padding:40px 12px}
@@ -550,6 +553,38 @@ function tieSet(p,list){
     if(total(p,a)===total(p,b)&amp;&amp;!(a.birth&amp;&amp;b.birth&amp;&amp;a.birth!==b.birth)){t.add(a.id);t.add(b.id)}
   }
   return t;
+}
+/** 총점이 같아 생년월일로 가려야 하는 묶음(생년월일이 없거나 같은 학생이 있는 묶음). */
+function tieGroups(p){
+  const out=[];if(isNew(p))return out;
+  oldClasses(p).forEach(oc=&gt;[&#x27;M&#x27;,&#x27;F&#x27;].forEach(g=&gt;{const by={};
+    rankList(p,oc,g).filter(s=&gt;!bucket(p,s)).forEach(s=&gt;{const t=total(p,s);(by[t]=by[t]||[]).push(s)});
+    Object.keys(by).forEach(t=&gt;{const a=by[t];if(a.length&lt;2)return;const b=a.map(s=&gt;s.birth).filter(Boolean);
+      if(b.length&lt;a.length||new Set(b).size&lt;b.length)out.push({oc:oc,g:g,t:+t,list:a})})}));
+  return out;
+}
+function tiePanel(p){
+  const tg=tieGroups(p);if(!tg.length)return&#x27;&#x27;;const R=ro(p);
+  let h=&#x27;&lt;details class=&quot;box tie&quot;&#x27;+(S.tieOpen?&#x27; open&#x27;:&#x27;&#x27;)+&#x27;&gt;&lt;summary&gt;&lt;b&gt;동점 학생 생년월일&lt;/b&gt; &lt;span class=&quot;chip warn&quot;&gt;&#x27;+tg.length+&#x27;묶음&lt;/span&gt; &lt;span class=&quot;muted&quot;&gt;총점이 같은 학생이 있습니다. 필요하면 눌러서 생년월일을 넣으세요.&lt;/span&gt;&lt;/summary&gt;&lt;div class=&quot;muted&quot; style=&quot;margin:10px 0 8px&quot;&gt;총점이 같으면 &lt;b&gt;생년월일이 느린 학생이 위&lt;/b&gt;입니다. 지금은 생년월일이 없어 원래 번호 순서로 두었습니다. &#x27;+
+    &#x27;아래 학생만 넣으면 됩니다(예: 2016-05-03, 160503). &#x27;+(p.assigned?&#x27;넣으면 그 묶음 학생들의 반이 규칙대로 바로 바뀝니다(끌어서 옮긴 학생이 있는 묶음은 그대로 둡니다).&#x27;:&#x27;&#x27;)+&#x27;&lt;/div&gt;&#x27;;
+  tg.forEach(x=&gt;{h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-bottom:6px&quot;&gt;&lt;span class=&quot;chip &#x27;+x.g+&#x27;&quot; style=&quot;min-width:118px;text-align:center&quot;&gt;&#x27;+x.oc+&#x27;반 &#x27;+(x.g===&#x27;M&#x27;?&#x27;남&#x27;:&#x27;여&#x27;)+&#x27; · &#x27;+fmt(x.t)+&#x27;점&lt;/span&gt;&#x27;+
+    x.list.map(s=&gt;&#x27;&lt;label class=&quot;muted&quot;&gt;&lt;b style=&quot;color:var(--ink)&quot;&gt;&#x27;+esc(s.name)+&#x27;&lt;/b&gt;&#x27;+(p.assigned?&#x27; &lt;span class=&quot;cls-tag&quot;&gt;&#x27;+cl(s.nc)+&#x27;&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27; &lt;input data-bd=&quot;&#x27;+s.id+&#x27;&quot; value=&quot;&#x27;+esc(s.birth||&#x27;&#x27;)+&#x27;&quot; placeholder=&quot;생년월일&quot; style=&quot;width:112px&quot;&#x27;+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&lt;/label&gt;&#x27;).join(&#x27;&#x27;)+&#x27;&lt;/div&gt;&#x27;});
+  return h+&#x27;&lt;/details&gt;&#x27;;
+}
+/** 한 (원래 반, 성별) 묶음만 석차대로 다시 배정. 자리(반)는 그대로라 반별 인원은 바뀌지 않는다. */
+function reassignGroup(p,oc,g){
+  const list=rankList(p,oc,g);if(list.some(s=&gt;s.mv))return null;
+  const k=oldClasses(p).indexOf(oc),st=startOf(k,g,p.nNew);const moved=[];
+  list.forEach((s,i)=&gt;{const c=(st+i)%p.nNew;if(s.nc!==c){moved.push(s.name+&#x27; → &#x27;+cname(c));s.nc=c}});
+  return moved;
+}
+function bindTies(p){
+  $$(&#x27;details.tie&#x27;).forEach(d=&gt;d.ontoggle=()=&gt;{S.tieOpen=d.open});
+  $$(&#x27;[data-bd]&#x27;).forEach(i=&gt;i.onchange=()=&gt;{const s=p.students.find(x=&gt;x.id===i.dataset.bd);if(!s)return;
+    s.birth=bday(i.value);if(p.order)delete p.order[s.oc+&#x27;|&#x27;+s.g];
+    let msg=&#x27;생년월일을 넣었습니다.&#x27;;
+    if(p.assigned){const m=reassignGroup(p,s.oc,s.g);msg=m===null?&#x27;이 묶음에는 끌어서 옮긴 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.&#x27;:m.length?&#x27;석차가 바뀌어 반을 고쳤습니다: &#x27;+m.join(&#x27;, &#x27;):&#x27;석차가 그대로라 반은 바뀌지 않았습니다.&#x27;}
+    touch(p);render();toast(msg,3500)});
 }
 function startOf(k,g,N){return(k+(g===&#x27;F&#x27;?1:0))%N}
 function autoAssign(p){
@@ -773,9 +808,9 @@ function dataView(){
   if(!N)h+=&#x27;&lt;div class=&quot;box&quot; style=&quot;border-color:var(--warn)&quot;&gt;&#x27;+gradeName(g)+&#x27;의 학급 수가 설정되지 않았습니다. &#x27;+(S.master?&#x27;⚙ 설정에서 넣어 주세요.&#x27;:&#x27;마스터 계정에 요청하세요.&#x27;)+&#x27;&lt;/div&gt;&#x27;;
   h+=&#x27;&lt;div class=&quot;box&quot;&gt;&lt;h2&gt;&#x27;+y+&#x27;학년도 &#x27;+gradeName(g)+&#x27; 편성 자료 &#x27;+(p?&#x27;&lt;span class=&quot;chip&quot;&gt;&#x27;+esc(p.file||&#x27;&#x27;)+&#x27;&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/h2&gt;&#x27;+
     &#x27;&lt;div class=&quot;muted&quot; style=&quot;margin-bottom:10px&quot;&gt;&#x27;+(g&gt;1?prevYear(y)+&#x27;학년도 &#x27;+(g-1)+&#x27;학년 반별 ‘반편성 자료’ 엑셀(반마다 &lt;b&gt;명단·국어·수학·평균·특이사항&lt;/b&gt; 열)을 올리세요. &#x27;:&#x27;신입생 명단 엑셀(명단·성별 열)을 올리세요. &#x27;)+
-    &#x27;&lt;b&gt;성별&lt;/b&gt;·&lt;b&gt;생년월일&lt;/b&gt; 열이 있으면 함께 읽습니다(없으면 아래에서 성별을 눌러 넣습니다). 특이사항에 ‘전출’이 있으면 전출 예정자, ‘통합학급·특수’는 특수 학생, ‘쌍생아’는 쌍생아로 봅니다.&lt;/div&gt;&#x27;;
+    &#x27;&lt;b&gt;성별&lt;/b&gt; 열이 있으면 함께 읽습니다(없으면 아래에서 성별을 눌러 넣습니다). 생년월일은 필요 없습니다 — 총점이 같은 학생이 있을 때만 대시보드에 입력 칸이 뜹니다. 특이사항에 ‘전출’이 있으면 전출 예정자, ‘통합학급·특수’는 특수 학생, ‘쌍생아’는 쌍생아로 봅니다.&lt;/div&gt;&#x27;;
   if(!ro(p))h+=&#x27;&lt;div class=&quot;drop&quot; id=&quot;drop&quot;&gt;📄 엑셀 파일을 여기에 끌어 놓거나 눌러서 고르세요 (.xlsx · .xls · .csv)&lt;/div&gt;&#x27;;
-  h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-top:10px&quot;&gt;&lt;button class=&quot;sm&quot; id=&quot;tpl&quot;&gt;빈 양식 내려받기 (성별·생년월일 열 포함)&lt;/button&gt;&#x27;+(p&amp;&amp;!ro(p)?&#x27;&lt;span class=&quot;sp&quot;&gt;&lt;/span&gt;&lt;button class=&quot;sm ghost bad&quot; id=&quot;wipe&quot;&gt;이 학년 편성 자료 지우기&lt;/button&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;;
+  h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-top:10px&quot;&gt;&lt;button class=&quot;sm&quot; id=&quot;tpl&quot;&gt;빈 양식 내려받기 (성별 열 포함)&lt;/button&gt;&#x27;+(p&amp;&amp;!ro(p)?&#x27;&lt;span class=&quot;sp&quot;&gt;&lt;/span&gt;&lt;button class=&quot;sm ghost bad&quot; id=&quot;wipe&quot;&gt;이 학년 편성 자료 지우기&lt;/button&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;;
   if(p){
     const miss=p.students.filter(s=&gt;!s.g);
     if(miss.length||p._gq){
@@ -785,13 +820,12 @@ function dataView(){
     }
     h+=&#x27;&lt;div class=&quot;box&quot;&gt;&lt;h2&gt;학생 명단 &lt;span class=&quot;chip&quot;&gt;&#x27;+p.students.length+&#x27;명&lt;/span&gt;&lt;span class=&quot;chip M&quot;&gt;남 &#x27;+p.students.filter(s=&gt;s.g===&#x27;M&#x27;).length+&#x27;&lt;/span&gt;&lt;span class=&quot;chip F&quot;&gt;여 &#x27;+p.students.filter(s=&gt;s.g===&#x27;F&#x27;).length+&#x27;&lt;/span&gt;&#x27;+
       (p.students.some(s=&gt;flags(s).tf)?&#x27;&lt;span class=&quot;chip&quot;&gt;전출 예정 &#x27;+p.students.filter(s=&gt;flags(s).tf).length+&#x27;&lt;/span&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/h2&gt;&#x27;+
-      &#x27;&lt;div class=&quot;muted&quot; style=&quot;margin-bottom:6px&quot;&gt;여기서 고친 점수·성별·특이사항은 석차에 바로 반영됩니다. 이미 배정했다면 ② 석차·배정에서 다시 배정하세요.&lt;/div&gt;&lt;div style=&quot;overflow:auto;max-height:70vh&quot;&gt;&lt;table class=&quot;t&quot;&gt;&lt;tr&gt;&lt;th&gt;반&lt;/th&gt;&lt;th class=&quot;n&quot;&gt;번호&lt;/th&gt;&lt;th&gt;이름&lt;/th&gt;&lt;th&gt;성별&lt;/th&gt;&lt;th&gt;생년월일&lt;/th&gt;&#x27;+
+      &#x27;&lt;div class=&quot;muted&quot; style=&quot;margin-bottom:6px&quot;&gt;여기서 고친 점수·성별·특이사항은 석차에 바로 반영됩니다. 이미 배정했다면 ② 석차·배정에서 다시 배정하세요.&lt;/div&gt;&lt;div style=&quot;overflow:auto;max-height:70vh&quot;&gt;&lt;table class=&quot;t&quot;&gt;&lt;tr&gt;&lt;th&gt;반&lt;/th&gt;&lt;th class=&quot;n&quot;&gt;번호&lt;/th&gt;&lt;th&gt;이름&lt;/th&gt;&lt;th&gt;성별&lt;/th&gt;&#x27;+
       p.subjects.map(s=&gt;&#x27;&lt;th class=&quot;n&quot;&gt;&#x27;+esc(s)+&#x27;&lt;/th&gt;&#x27;).join(&#x27;&#x27;)+(isNew(p)?&#x27;&#x27;:&#x27;&lt;th class=&quot;n&quot;&gt;총점&lt;/th&gt;&#x27;)+&#x27;&lt;th&gt;특이사항&lt;/th&gt;&lt;th class=&quot;c&quot;&gt;전출&lt;/th&gt;&lt;/tr&gt;&#x27;;
     const R=ro(p);
     p.students.slice().sort((a,b)=&gt;a.oc-b.oc||a.no-b.no).forEach(s=&gt;{const f=flags(s);
       h+=&#x27;&lt;tr class=&quot;&#x27;+(f.tf?&#x27;tf&#x27;:&#x27;&#x27;)+&#x27;&quot; data-id=&quot;&#x27;+s.id+&#x27;&quot;&gt;&lt;td&gt;&#x27;+s.oc+&#x27;&lt;/td&gt;&lt;td class=&quot;n&quot;&gt;&#x27;+s.no+&#x27;&lt;/td&gt;&lt;td&gt;&lt;b&gt;&#x27;+esc(s.name)+&#x27;&lt;/b&gt;&lt;/td&gt;&#x27;+
         &#x27;&lt;td&gt;&lt;span class=&quot;seg&quot;&gt;&lt;button data-sg=&quot;M&quot; class=&quot;&#x27;+(s.g===&#x27;M&#x27;?&#x27;onM&#x27;:&#x27;&#x27;)+&#x27;&quot;&#x27;+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;남&lt;/button&gt;&lt;button data-sg=&quot;F&quot; class=&quot;&#x27;+(s.g===&#x27;F&#x27;?&#x27;onF&#x27;:&#x27;&#x27;)+&#x27;&quot;&#x27;+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;여&lt;/button&gt;&lt;/span&gt;&lt;/td&gt;&#x27;+
-        &#x27;&lt;td&gt;&lt;input data-f=&quot;birth&quot; value=&quot;&#x27;+esc(s.birth||&#x27;&#x27;)+&#x27;&quot; placeholder=&quot;2016-03-01&quot; style=&quot;width:108px&quot;&#x27;+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&lt;/td&gt;&#x27;+
         p.subjects.map(k=&gt;&#x27;&lt;td class=&quot;n&quot;&gt;&lt;input data-sc=&quot;&#x27;+esc(k)+&#x27;&quot; value=&quot;&#x27;+(s.sc[k]==null?&#x27;&#x27;:s.sc[k])+&#x27;&quot; style=&quot;width:56px;text-align:right&quot;&#x27;+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&lt;/td&gt;&#x27;).join(&#x27;&#x27;)+
         (isNew(p)?&#x27;&#x27;:&#x27;&lt;td class=&quot;n&quot;&gt;&lt;b&gt;&#x27;+fmt(total(p,s))+&#x27;&lt;/b&gt;&lt;/td&gt;&#x27;)+
         &#x27;&lt;td&gt;&lt;input data-f=&quot;note&quot; value=&quot;&#x27;+esc(s.note||&#x27;&#x27;)+&#x27;&quot; style=&quot;width:170px&quot;&#x27;+(R?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&lt;/td&gt;&#x27;+
@@ -834,9 +868,9 @@ function readFile(f){
 function previewImport(){
   const res=S.parsed,p=P();
   let h=&#x27;&lt;h2&gt;엑셀에서 읽은 내용 확인&lt;/h2&gt;&#x27;+res.warn.map(w=&gt;&#x27;&lt;div class=&quot;issues&quot;&gt;&lt;div class=&quot;warn&quot;&gt;&#x27;+esc(w)+&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;).join(&#x27;&#x27;)+
-    &#x27;&lt;table class=&quot;t&quot; style=&quot;margin-top:8px&quot;&gt;&lt;tr&gt;&lt;th&gt;엑셀의 반 이름&lt;/th&gt;&lt;th&gt;몇 반으로&lt;/th&gt;&lt;th class=&quot;n&quot;&gt;학생&lt;/th&gt;&lt;th&gt;과목(총점에 씀)&lt;/th&gt;&lt;th&gt;성별&lt;/th&gt;&lt;th&gt;생년월일&lt;/th&gt;&lt;th&gt;시트&lt;/th&gt;&lt;/tr&gt;&#x27;;
+    &#x27;&lt;table class=&quot;t&quot; style=&quot;margin-top:8px&quot;&gt;&lt;tr&gt;&lt;th&gt;엑셀의 반 이름&lt;/th&gt;&lt;th&gt;몇 반으로&lt;/th&gt;&lt;th class=&quot;n&quot;&gt;학생&lt;/th&gt;&lt;th&gt;과목(총점에 씀)&lt;/th&gt;&lt;th&gt;성별&lt;/th&gt;&lt;th&gt;시트&lt;/th&gt;&lt;/tr&gt;&#x27;;
   res.blocks.forEach((b,i)=&gt;{h+=&#x27;&lt;tr&#x27;+(b.students.length?&#x27;&#x27;:&#x27; class=&quot;tf&quot;&#x27;)+&#x27;&gt;&lt;td&gt;&#x27;+esc(b.label||&#x27;(없음)&#x27;)+&#x27;&lt;/td&gt;&lt;td&gt;&lt;input type=&quot;number&quot; min=&quot;1&quot; data-bi=&quot;&#x27;+i+&#x27;&quot; value=&quot;&#x27;+b.cls+&#x27;&quot; style=&quot;width:60px&quot;&gt; 반&lt;/td&gt;&#x27;+
-    &#x27;&lt;td class=&quot;n&quot;&gt;&#x27;+(b.students.length||&#x27;없음 — 건너뜀&#x27;)+&#x27;&lt;/td&gt;&lt;td&gt;&#x27;+esc(b.subjects.join(&#x27;, &#x27;)||&#x27;-&#x27;)+(b.tagCols.length?&#x27;&lt;div class=&quot;faint&quot; style=&quot;font-size:12px&quot;&gt;특이사항으로: &#x27;+esc(b.tagCols.join(&#x27;, &#x27;))+&#x27;&lt;/div&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/td&gt;&lt;td&gt;&#x27;+(b.hasG?&#x27;✓&#x27;:&#x27;&lt;span class=&quot;faint&quot;&gt;없음&lt;/span&gt;&#x27;)+&#x27;&lt;/td&gt;&lt;td&gt;&#x27;+(b.hasB?&#x27;✓&#x27;:&#x27;&lt;span class=&quot;faint&quot;&gt;없음&lt;/span&gt;&#x27;)+&#x27;&lt;/td&gt;&lt;td class=&quot;faint&quot;&gt;&#x27;+esc(b.sheet||&#x27;&#x27;)+&#x27;&lt;/td&gt;&lt;/tr&gt;&#x27;});
+    &#x27;&lt;td class=&quot;n&quot;&gt;&#x27;+(b.students.length||&#x27;없음 — 건너뜀&#x27;)+&#x27;&lt;/td&gt;&lt;td&gt;&#x27;+esc(b.subjects.join(&#x27;, &#x27;)||&#x27;-&#x27;)+(b.tagCols.length?&#x27;&lt;div class=&quot;faint&quot; style=&quot;font-size:12px&quot;&gt;특이사항으로: &#x27;+esc(b.tagCols.join(&#x27;, &#x27;))+&#x27;&lt;/div&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/td&gt;&lt;td&gt;&#x27;+(b.hasG?&#x27;✓&#x27;:&#x27;&lt;span class=&quot;faint&quot;&gt;없음&lt;/span&gt;&#x27;)+&#x27;&lt;/td&gt;&lt;td class=&quot;faint&quot;&gt;&#x27;+esc(b.sheet||&#x27;&#x27;)+&#x27;&lt;/td&gt;&lt;/tr&gt;&#x27;});
   h+=&#x27;&lt;/table&gt;&#x27;;
   const n=res.blocks.reduce((a,b)=&gt;a+b.students.length,0);
   h+=&#x27;&lt;div class=&quot;muted&quot; style=&quot;margin-top:10px&quot;&gt;모두 &lt;b&gt;&#x27;+n+&#x27;명&lt;/b&gt;. &#x27;+(res.blocks.some(b=&gt;b.students.length&amp;&amp;!b.hasG)?&#x27;성별 열이 없는 반은 다음 화면에서 이름을 눌러 남/여를 넣습니다. &#x27;:&#x27;&#x27;)+
@@ -870,7 +904,7 @@ function templateDownload(){
   if(typeof XLSX===&#x27;undefined&#x27;){toast(&#x27;엑셀 도구를 불러오지 못했습니다.&#x27;);return}
   const g=S.grade,fg=fromGrade(g);const pc=yconf(prevYear(S.year));
   const M=isNew({grade:g})?1:(pc&amp;&amp;pc.grades&amp;&amp;Number(pc.grades[fg]))||nClasses(S.year,g)||4;
-  const head=isNew({grade:g})?[&#x27;명단&#x27;,&#x27;성별&#x27;,&#x27;생년월일&#x27;,&#x27;특이사항&#x27;]:[&#x27;명단&#x27;,&#x27;성별&#x27;,&#x27;생년월일&#x27;,&#x27;국어&#x27;,&#x27;수학&#x27;,&#x27;평균&#x27;,&#x27;특이사항&#x27;];
+  const head=isNew({grade:g})?[&#x27;명단&#x27;,&#x27;성별&#x27;,&#x27;특이사항&#x27;]:[&#x27;명단&#x27;,&#x27;성별&#x27;,&#x27;국어&#x27;,&#x27;수학&#x27;,&#x27;평균&#x27;,&#x27;특이사항&#x27;];
   const W=head.length+2;const rows=[[],[]];
   for(let k=0;k&lt;M;k++){rows[1][k*W]=isNew({grade:g})?&#x27;신입생&#x27;:fg+&#x27;-&#x27;+(k+1)+&#x27;반&#x27;;head.forEach((t,j)=&gt;rows[1][k*W+1+j]=t)}
   for(let n=1;n&lt;=28;n++){const r=[];for(let k=0;k&lt;M;k++)r[k*W]=n;rows.push(r)}
@@ -891,7 +925,7 @@ function rankView(){
   h+=&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-top:12px&quot;&gt;&lt;button class=&quot;pri&quot; id=&quot;runA&quot;&#x27;+(R||miss||!N?&#x27; disabled&#x27;:&#x27;&#x27;)+&#x27;&gt;&#x27;+(p.assigned?&#x27;이 석차로 처음부터 다시 배정&#x27;:&#x27;이 석차로 &#x27;+N+&#x27;개 반 배정하기&#x27;)+&#x27;&lt;/button&gt;&#x27;+
     (miss?&#x27;&lt;span class=&quot;chip warn&quot;&gt;성별이 없는 학생 &#x27;+miss+&#x27;명 — ① 자료 올리기에서 넣어 주세요&lt;/span&gt;&#x27;:&#x27;&#x27;)+(!N?&#x27;&lt;span class=&quot;chip warn&quot;&gt;학급 수 미설정&lt;/span&gt;&#x27;:&#x27;&#x27;)+
     (p.assigned?&#x27;&lt;span class=&quot;chip acc&quot;&gt;배정됨 · &#x27;+p.nNew+&#x27;개 반&lt;/span&gt;&#x27;+(p.students.some(s=&gt;s.mv)?&#x27;&lt;span class=&quot;chip&quot;&gt;끌어서 옮긴 학생 &#x27;+p.students.filter(s=&gt;s.mv).length+&#x27;명&lt;/span&gt;&#x27;:&#x27;&#x27;):&#x27;&#x27;)+
-    (Object.keys(p.order||{}).length&amp;&amp;!R?&#x27;&lt;button class=&quot;sm ghost&quot; id=&quot;rstO&quot;&gt;석차 고친 것 되돌리기&lt;/button&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/div&gt;&lt;/div&gt;&lt;div class=&quot;ranks&quot;&gt;&#x27;;
+    (Object.keys(p.order||{}).length&amp;&amp;!R?&#x27;&lt;button class=&quot;sm ghost&quot; id=&quot;rstO&quot;&gt;석차 고친 것 되돌리기&lt;/button&gt;&#x27;:&#x27;&#x27;)+&#x27;&lt;/div&gt;&lt;/div&gt;&#x27;+tiePanel(p)+&#x27;&lt;div class=&quot;ranks&quot;&gt;&#x27;;
   oldClasses(p).forEach((oc,k)=&gt;{
     h+=&#x27;&lt;div class=&quot;box&quot; style=&quot;margin:0&quot;&gt;&lt;h2&gt;&#x27;+(isNew(p)?&#x27;신입생 명단&#x27;+(oldClasses(p).length&gt;1?&#x27; &#x27;+oc:&#x27;&#x27;):(Number(p.grade)-1)+&#x27;학년 &#x27;+oc+&#x27;반&#x27;)+
       &#x27;&lt;span class=&quot;chip M&quot;&gt;남 &#x27;+p.students.filter(s=&gt;s.oc===oc&amp;&amp;s.g===&#x27;M&#x27;).length+&#x27;&lt;/span&gt;&lt;span class=&quot;chip F&quot;&gt;여 &#x27;+p.students.filter(s=&gt;s.oc===oc&amp;&amp;s.g===&#x27;F&#x27;).length+&#x27;&lt;/span&gt;&#x27;+
@@ -918,7 +952,7 @@ function countTable(p){
   return h+&#x27;&lt;/table&gt;&lt;/div&gt;&#x27;;
 }
 function bindRank(){
-  const p=P();if(ro(p))return;
+  const p=P();if(ro(p))return;bindTies(p);
   $$(&#x27;[data-use]&#x27;).forEach(i=&gt;i.onchange=()=&gt;{p.use=$$(&#x27;[data-use]&#x27;).filter(x=&gt;x.checked).map(x=&gt;x.dataset.use);if(!p.use.length){p.use=[i.dataset.use];toast(&#x27;과목은 하나 이상 골라야 합니다.&#x27;)}p.order={};touch(p);render()});
   const mv=(id,k,d)=&gt;{const [oc,g]=k.split(&#x27;|&#x27;);const list=rankList(p,+oc,g).map(s=&gt;s.id);const i=list.indexOf(id),j=i+d;if(j&lt;0||j&gt;=list.length)return;
     [list[i],list[j]]=[list[j],list[i]];p.order=p.order||{};p.order[k]=list;touch(p);render()};
@@ -939,7 +973,7 @@ function boardView(){
   const alltags={};p.students.forEach(s=&gt;tags(s).forEach(t=&gt;{alltags[t]=(alltags[t]||0)+1}));
   const tagList=Object.keys(alltags).sort((a,b)=&gt;alltags[b]-alltags[a]);
   const q=S.q.trim();
-  let h=&#x27;&lt;div class=&quot;tool&quot;&gt;&lt;input id=&quot;q&quot; placeholder=&quot;🔍 이름 찾기&quot; value=&quot;&#x27;+esc(S.q)+&#x27;&quot; style=&quot;width:150px&quot;&gt;&#x27;+
+  let h=tiePanel(p)+&#x27;&lt;div class=&quot;tool&quot;&gt;&lt;input id=&quot;q&quot; placeholder=&quot;🔍 이름 찾기&quot; value=&quot;&#x27;+esc(S.q)+&#x27;&quot; style=&quot;width:150px&quot;&gt;&#x27;+
     &#x27;&lt;select id=&quot;hl&quot;&gt;&lt;option value=&quot;&quot;&gt;특이사항 강조…&lt;/option&gt;&#x27;+[[&#x27;@sp&#x27;,&#x27;특수(통합학급)&#x27;],[&#x27;@tw&#x27;,&#x27;쌍생아&#x27;],[&#x27;@tf&#x27;,&#x27;전출 예정&#x27;],[&#x27;@mv&#x27;,&#x27;끌어서 옮긴 학생&#x27;],[&#x27;@M&#x27;,&#x27;남학생&#x27;],[&#x27;@F&#x27;,&#x27;여학생&#x27;]].concat(tagList.filter(t=&gt;!/전출/.test(t)).map(t=&gt;[t,t+&#x27; (&#x27;+alltags[t]+&#x27;)&#x27;])).map(([v,t])=&gt;&#x27;&lt;option value=&quot;&#x27;+esc(v)+&#x27;&quot;&#x27;+(S.hl===v?&#x27; selected&#x27;:&#x27;&#x27;)+&#x27;&gt;&#x27;+esc(t)+&#x27;&lt;/option&gt;&#x27;).join(&#x27;&#x27;)+&#x27;&lt;/select&gt;&#x27;+
     &#x27;&lt;select id=&quot;srt&quot;&gt;&#x27;+[[&#x27;name&#x27;,&#x27;가나다(번호) 순&#x27;],[&#x27;rank&#x27;,&#x27;원래 반·석차 순&#x27;],[&#x27;score&#x27;,&#x27;총점 높은 순&#x27;]].map(([v,t])=&gt;&#x27;&lt;option value=&quot;&#x27;+v+&#x27;&quot;&#x27;+(S.sort===v?&#x27; selected&#x27;:&#x27;&#x27;)+&#x27;&gt;&#x27;+t+&#x27;&lt;/option&gt;&#x27;).join(&#x27;&#x27;)+&#x27;&lt;/select&gt;&#x27;+
     &#x27;&lt;button class=&quot;sm&quot; id=&quot;undo&quot;&#x27;+(S.undo.length&amp;&amp;!R?&#x27;&#x27;:&#x27; disabled&#x27;)+&#x27;&gt;↶ 되돌리기&lt;/button&gt;&lt;span class=&quot;sp&quot;&gt;&lt;/span&gt;&#x27;+
@@ -990,7 +1024,7 @@ function bindBoard(){
   if($(&#x27;#srt&#x27;))$(&#x27;#srt&#x27;).onchange=e=&gt;{S.sort=e.target.value;render()};
   $$(&#x27;[data-hl]&#x27;).forEach(a=&gt;a.onclick=e=&gt;{e.preventDefault();S.hl=a.dataset.hl;render();window.scrollTo(0,0);$(&#x27;#main&#x27;).scrollTop=0});
   if($(&#x27;#undo&#x27;))$(&#x27;#undo&#x27;).onclick=()=&gt;{const u=S.undo.pop();if(!u)return;const m=Object.fromEntries(u.map(x=&gt;[x[0],x]));p.students.forEach(s=&gt;{if(m[s.id]){s.nc=m[s.id][1];s.mv=m[s.id][2]}});touch(p);render()};
-  if(!p||!p.assigned||ro(p))return;
+  if(!p||!p.assigned||ro(p))return;bindTies(p);
   let drag=null;
   $$(&#x27;.card&#x27;).forEach(el=&gt;{
     el.addEventListener(&#x27;dragstart&#x27;,e=&gt;{drag=el.dataset.id;el.classList.add(&#x27;dragging&#x27;);e.dataTransfer.effectAllowed=&#x27;move&#x27;;try{e.dataTransfer.setData(&#x27;text/plain&#x27;,drag)}catch(_){}});
@@ -1018,10 +1052,11 @@ function editStudent(p,id){
   openModal(&#x27;&lt;h2&gt;&#x27;+esc(s.name)+&#x27; &lt;span class=&quot;chip&quot;&gt;&#x27;+cname(s.nc)+&#x27;&lt;/span&gt;&lt;/h2&gt;&lt;div class=&quot;muted&quot; style=&quot;margin-bottom:10px&quot;&gt;원래 &#x27;+s.oc+&#x27;반 &#x27;+s.no+&#x27;번&#x27;+(isNew(p)?&#x27;&#x27;:&#x27; · 총점 &#x27;+fmt(total(p,s))+&#x27; (&#x27;+useSubj(p).map(k=&gt;k+&#x27; &#x27;+(s.sc[k]==null?&#x27;-&#x27;:s.sc[k])).join(&#x27;, &#x27;)+&#x27;)&#x27;)+&#x27;&lt;/div&gt;&#x27;+
     &#x27;&lt;div class=&quot;row&quot; style=&quot;margin-bottom:8px&quot;&gt;새 반 &lt;select id=&quot;eC&quot;&gt;&#x27;+Array.from({length:p.nNew},(_,c)=&gt;&#x27;&lt;option value=&quot;&#x27;+c+&#x27;&quot;&#x27;+(s.nc===c?&#x27; selected&#x27;:&#x27;&#x27;)+&#x27;&gt;&#x27;+cname(c)+&#x27;&lt;/option&gt;&#x27;).join(&#x27;&#x27;)+&#x27;&lt;/select&gt;&lt;/div&gt;&#x27;+
     &#x27;&lt;div class=&quot;row&quot; style=&quot;margin-bottom:8px&quot;&gt;특이사항 &lt;input id=&quot;eN&quot; value=&quot;&#x27;+esc(s.note||&#x27;&#x27;)+&#x27;&quot; style=&quot;flex:1&quot;&gt;&lt;/div&gt;&#x27;+
+    (isNew(p)?&#x27;&#x27;:&#x27;&lt;div class=&quot;row&quot; style=&quot;margin-bottom:8px&quot;&gt;생년월일 &lt;input id=&quot;eB&quot; value=&quot;&#x27;+esc(s.birth||&#x27;&#x27;)+&#x27;&quot; placeholder=&quot;동점일 때만 필요&quot; style=&quot;width:150px&quot;&gt;&lt;/div&gt;&#x27;)+
     &#x27;&lt;div class=&quot;row&quot; style=&quot;margin-bottom:8px&quot;&gt;번호 순서용 이름 &lt;input id=&quot;eK&quot; value=&quot;&#x27;+esc(s.key||&#x27;&#x27;)+&#x27;&quot; placeholder=&quot;비우면 이름 그대로 (외국인 학생은 한글 이름으로)&quot; style=&quot;flex:1&quot;&gt;&lt;/div&gt;&#x27;+
     &#x27;&lt;label class=&quot;muted&quot;&gt;&lt;input type=&quot;checkbox&quot; id=&quot;eT&quot;&#x27;+(s.tf?&#x27; checked&#x27;:&#x27;&#x27;)+&#x27;&gt;전출 예정 (명렬표 맨 끝)&lt;/label&gt;&#x27;+
     &#x27;&lt;div class=&quot;foot&quot;&gt;&lt;button onclick=&quot;closeModal()&quot;&gt;취소&lt;/button&gt;&lt;button class=&quot;pri&quot; id=&quot;eOk&quot;&gt;저장&lt;/button&gt;&lt;/div&gt;&#x27;);
-  $(&#x27;#eOk&#x27;).onclick=()=&gt;{snapshot(p);const c=+$(&#x27;#eC&#x27;).value;if(c!==s.nc){s.nc=c;s.mv=true}s.note=$(&#x27;#eN&#x27;).value.trim();s.key=$(&#x27;#eK&#x27;).value.trim();s.tf=$(&#x27;#eT&#x27;).checked;touch(p);closeModal();render()};
+  $(&#x27;#eOk&#x27;).onclick=()=&gt;{snapshot(p);const c=+$(&#x27;#eC&#x27;).value;if(c!==s.nc){s.nc=c;s.mv=true}s.note=$(&#x27;#eN&#x27;).value.trim();s.key=$(&#x27;#eK&#x27;).value.trim();if($(&#x27;#eB&#x27;)){const b=bday($(&#x27;#eB&#x27;).value);if(b!==(s.birth||&#x27;&#x27;)){s.birth=b;if(p.order)delete p.order[s.oc+&#x27;|&#x27;+s.g]}}s.tf=$(&#x27;#eT&#x27;).checked;touch(p);closeModal();render()};
 }
 
 /* ================= ④ 내려받기·확정 ================= */

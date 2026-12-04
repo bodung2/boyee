@@ -137,6 +137,9 @@ table.t input{padding:3px 6px;font-size:13px;border-radius:6px}
 .issues div{padding:6px 10px;border-radius:8px}
 .issues .bad{background:var(--bad-soft);color:var(--bad)}.issues .warn{background:var(--warn-soft);color:var(--warn-ink)}.issues .info{background:var(--soft);color:var(--sub)}
 .issues .ok{background:var(--ok-soft);color:var(--ok-ink)}
+details.tie summary{cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;list-style:none}
+details.tie summary::-webkit-details-marker{display:none}
+details.tie summary:before{content:'▸';color:var(--sub)}details.tie[open] summary:before{content:'▾'}
 td.hot{background:var(--warn-soft);color:var(--warn-ink);font-weight:700}
 /* 대화상자 */
 .modal{position:fixed;inset:0;background:rgba(15,20,30,.45);display:none;align-items:flex-start;justify-content:center;z-index:50;overflow:auto;padding:40px 12px}
@@ -329,6 +332,38 @@ function tieSet(p,list){
     if(total(p,a)===total(p,b)&&!(a.birth&&b.birth&&a.birth!==b.birth)){t.add(a.id);t.add(b.id)}
   }
   return t;
+}
+/** 총점이 같아 생년월일로 가려야 하는 묶음(생년월일이 없거나 같은 학생이 있는 묶음). */
+function tieGroups(p){
+  const out=[];if(isNew(p))return out;
+  oldClasses(p).forEach(oc=>['M','F'].forEach(g=>{const by={};
+    rankList(p,oc,g).filter(s=>!bucket(p,s)).forEach(s=>{const t=total(p,s);(by[t]=by[t]||[]).push(s)});
+    Object.keys(by).forEach(t=>{const a=by[t];if(a.length<2)return;const b=a.map(s=>s.birth).filter(Boolean);
+      if(b.length<a.length||new Set(b).size<b.length)out.push({oc:oc,g:g,t:+t,list:a})})}));
+  return out;
+}
+function tiePanel(p){
+  const tg=tieGroups(p);if(!tg.length)return'';const R=ro(p);
+  let h='<details class="box tie"'+(S.tieOpen?' open':'')+'><summary><b>동점 학생 생년월일</b> <span class="chip warn">'+tg.length+'묶음</span> <span class="muted">총점이 같은 학생이 있습니다. 필요하면 눌러서 생년월일을 넣으세요.</span></summary><div class="muted" style="margin:10px 0 8px">총점이 같으면 <b>생년월일이 느린 학생이 위</b>입니다. 지금은 생년월일이 없어 원래 번호 순서로 두었습니다. '+
+    '아래 학생만 넣으면 됩니다(예: 2016-05-03, 160503). '+(p.assigned?'넣으면 그 묶음 학생들의 반이 규칙대로 바로 바뀝니다(끌어서 옮긴 학생이 있는 묶음은 그대로 둡니다).':'')+'</div>';
+  tg.forEach(x=>{h+='<div class="row" style="margin-bottom:6px"><span class="chip '+x.g+'" style="min-width:118px;text-align:center">'+x.oc+'반 '+(x.g==='M'?'남':'여')+' · '+fmt(x.t)+'점</span>'+
+    x.list.map(s=>'<label class="muted"><b style="color:var(--ink)">'+esc(s.name)+'</b>'+(p.assigned?' <span class="cls-tag">'+cl(s.nc)+'</span>':'')+' <input data-bd="'+s.id+'" value="'+esc(s.birth||'')+'" placeholder="생년월일" style="width:112px"'+(R?' disabled':'')+'></label>').join('')+'</div>'});
+  return h+'</details>';
+}
+/** 한 (원래 반, 성별) 묶음만 석차대로 다시 배정. 자리(반)는 그대로라 반별 인원은 바뀌지 않는다. */
+function reassignGroup(p,oc,g){
+  const list=rankList(p,oc,g);if(list.some(s=>s.mv))return null;
+  const k=oldClasses(p).indexOf(oc),st=startOf(k,g,p.nNew);const moved=[];
+  list.forEach((s,i)=>{const c=(st+i)%p.nNew;if(s.nc!==c){moved.push(s.name+' → '+cname(c));s.nc=c}});
+  return moved;
+}
+function bindTies(p){
+  $$('details.tie').forEach(d=>d.ontoggle=()=>{S.tieOpen=d.open});
+  $$('[data-bd]').forEach(i=>i.onchange=()=>{const s=p.students.find(x=>x.id===i.dataset.bd);if(!s)return;
+    s.birth=bday(i.value);if(p.order)delete p.order[s.oc+'|'+s.g];
+    let msg='생년월일을 넣었습니다.';
+    if(p.assigned){const m=reassignGroup(p,s.oc,s.g);msg=m===null?'이 묶음에는 끌어서 옮긴 학생이 있어 반은 그대로 두었습니다. 필요하면 직접 옮기세요.':m.length?'석차가 바뀌어 반을 고쳤습니다: '+m.join(', '):'석차가 그대로라 반은 바뀌지 않았습니다.'}
+    touch(p);render();toast(msg,3500)});
 }
 function startOf(k,g,N){return(k+(g==='F'?1:0))%N}
 function autoAssign(p){
@@ -552,9 +587,9 @@ function dataView(){
   if(!N)h+='<div class="box" style="border-color:var(--warn)">'+gradeName(g)+'의 학급 수가 설정되지 않았습니다. '+(S.master?'⚙ 설정에서 넣어 주세요.':'마스터 계정에 요청하세요.')+'</div>';
   h+='<div class="box"><h2>'+y+'학년도 '+gradeName(g)+' 편성 자료 '+(p?'<span class="chip">'+esc(p.file||'')+'</span>':'')+'</h2>'+
     '<div class="muted" style="margin-bottom:10px">'+(g>1?prevYear(y)+'학년도 '+(g-1)+'학년 반별 ‘반편성 자료’ 엑셀(반마다 <b>명단·국어·수학·평균·특이사항</b> 열)을 올리세요. ':'신입생 명단 엑셀(명단·성별 열)을 올리세요. ')+
-    '<b>성별</b>·<b>생년월일</b> 열이 있으면 함께 읽습니다(없으면 아래에서 성별을 눌러 넣습니다). 특이사항에 ‘전출’이 있으면 전출 예정자, ‘통합학급·특수’는 특수 학생, ‘쌍생아’는 쌍생아로 봅니다.</div>';
+    '<b>성별</b> 열이 있으면 함께 읽습니다(없으면 아래에서 성별을 눌러 넣습니다). 생년월일은 필요 없습니다 — 총점이 같은 학생이 있을 때만 대시보드에 입력 칸이 뜹니다. 특이사항에 ‘전출’이 있으면 전출 예정자, ‘통합학급·특수’는 특수 학생, ‘쌍생아’는 쌍생아로 봅니다.</div>';
   if(!ro(p))h+='<div class="drop" id="drop">📄 엑셀 파일을 여기에 끌어 놓거나 눌러서 고르세요 (.xlsx · .xls · .csv)</div>';
-  h+='<div class="row" style="margin-top:10px"><button class="sm" id="tpl">빈 양식 내려받기 (성별·생년월일 열 포함)</button>'+(p&&!ro(p)?'<span class="sp"></span><button class="sm ghost bad" id="wipe">이 학년 편성 자료 지우기</button>':'')+'</div></div>';
+  h+='<div class="row" style="margin-top:10px"><button class="sm" id="tpl">빈 양식 내려받기 (성별 열 포함)</button>'+(p&&!ro(p)?'<span class="sp"></span><button class="sm ghost bad" id="wipe">이 학년 편성 자료 지우기</button>':'')+'</div></div>';
   if(p){
     const miss=p.students.filter(s=>!s.g);
     if(miss.length||p._gq){
@@ -564,13 +599,12 @@ function dataView(){
     }
     h+='<div class="box"><h2>학생 명단 <span class="chip">'+p.students.length+'명</span><span class="chip M">남 '+p.students.filter(s=>s.g==='M').length+'</span><span class="chip F">여 '+p.students.filter(s=>s.g==='F').length+'</span>'+
       (p.students.some(s=>flags(s).tf)?'<span class="chip">전출 예정 '+p.students.filter(s=>flags(s).tf).length+'</span>':'')+'</h2>'+
-      '<div class="muted" style="margin-bottom:6px">여기서 고친 점수·성별·특이사항은 석차에 바로 반영됩니다. 이미 배정했다면 ② 석차·배정에서 다시 배정하세요.</div><div style="overflow:auto;max-height:70vh"><table class="t"><tr><th>반</th><th class="n">번호</th><th>이름</th><th>성별</th><th>생년월일</th>'+
+      '<div class="muted" style="margin-bottom:6px">여기서 고친 점수·성별·특이사항은 석차에 바로 반영됩니다. 이미 배정했다면 ② 석차·배정에서 다시 배정하세요.</div><div style="overflow:auto;max-height:70vh"><table class="t"><tr><th>반</th><th class="n">번호</th><th>이름</th><th>성별</th>'+
       p.subjects.map(s=>'<th class="n">'+esc(s)+'</th>').join('')+(isNew(p)?'':'<th class="n">총점</th>')+'<th>특이사항</th><th class="c">전출</th></tr>';
     const R=ro(p);
     p.students.slice().sort((a,b)=>a.oc-b.oc||a.no-b.no).forEach(s=>{const f=flags(s);
       h+='<tr class="'+(f.tf?'tf':'')+'" data-id="'+s.id+'"><td>'+s.oc+'</td><td class="n">'+s.no+'</td><td><b>'+esc(s.name)+'</b></td>'+
         '<td><span class="seg"><button data-sg="M" class="'+(s.g==='M'?'onM':'')+'"'+(R?' disabled':'')+'>남</button><button data-sg="F" class="'+(s.g==='F'?'onF':'')+'"'+(R?' disabled':'')+'>여</button></span></td>'+
-        '<td><input data-f="birth" value="'+esc(s.birth||'')+'" placeholder="2016-03-01" style="width:108px"'+(R?' disabled':'')+'></td>'+
         p.subjects.map(k=>'<td class="n"><input data-sc="'+esc(k)+'" value="'+(s.sc[k]==null?'':s.sc[k])+'" style="width:56px;text-align:right"'+(R?' disabled':'')+'></td>').join('')+
         (isNew(p)?'':'<td class="n"><b>'+fmt(total(p,s))+'</b></td>')+
         '<td><input data-f="note" value="'+esc(s.note||'')+'" style="width:170px"'+(R?' disabled':'')+'></td>'+
@@ -613,9 +647,9 @@ function readFile(f){
 function previewImport(){
   const res=S.parsed,p=P();
   let h='<h2>엑셀에서 읽은 내용 확인</h2>'+res.warn.map(w=>'<div class="issues"><div class="warn">'+esc(w)+'</div></div>').join('')+
-    '<table class="t" style="margin-top:8px"><tr><th>엑셀의 반 이름</th><th>몇 반으로</th><th class="n">학생</th><th>과목(총점에 씀)</th><th>성별</th><th>생년월일</th><th>시트</th></tr>';
+    '<table class="t" style="margin-top:8px"><tr><th>엑셀의 반 이름</th><th>몇 반으로</th><th class="n">학생</th><th>과목(총점에 씀)</th><th>성별</th><th>시트</th></tr>';
   res.blocks.forEach((b,i)=>{h+='<tr'+(b.students.length?'':' class="tf"')+'><td>'+esc(b.label||'(없음)')+'</td><td><input type="number" min="1" data-bi="'+i+'" value="'+b.cls+'" style="width:60px"> 반</td>'+
-    '<td class="n">'+(b.students.length||'없음 — 건너뜀')+'</td><td>'+esc(b.subjects.join(', ')||'-')+(b.tagCols.length?'<div class="faint" style="font-size:12px">특이사항으로: '+esc(b.tagCols.join(', '))+'</div>':'')+'</td><td>'+(b.hasG?'✓':'<span class="faint">없음</span>')+'</td><td>'+(b.hasB?'✓':'<span class="faint">없음</span>')+'</td><td class="faint">'+esc(b.sheet||'')+'</td></tr>'});
+    '<td class="n">'+(b.students.length||'없음 — 건너뜀')+'</td><td>'+esc(b.subjects.join(', ')||'-')+(b.tagCols.length?'<div class="faint" style="font-size:12px">특이사항으로: '+esc(b.tagCols.join(', '))+'</div>':'')+'</td><td>'+(b.hasG?'✓':'<span class="faint">없음</span>')+'</td><td class="faint">'+esc(b.sheet||'')+'</td></tr>'});
   h+='</table>';
   const n=res.blocks.reduce((a,b)=>a+b.students.length,0);
   h+='<div class="muted" style="margin-top:10px">모두 <b>'+n+'명</b>. '+(res.blocks.some(b=>b.students.length&&!b.hasG)?'성별 열이 없는 반은 다음 화면에서 이름을 눌러 남/여를 넣습니다. ':'')+
@@ -649,7 +683,7 @@ function templateDownload(){
   if(typeof XLSX==='undefined'){toast('엑셀 도구를 불러오지 못했습니다.');return}
   const g=S.grade,fg=fromGrade(g);const pc=yconf(prevYear(S.year));
   const M=isNew({grade:g})?1:(pc&&pc.grades&&Number(pc.grades[fg]))||nClasses(S.year,g)||4;
-  const head=isNew({grade:g})?['명단','성별','생년월일','특이사항']:['명단','성별','생년월일','국어','수학','평균','특이사항'];
+  const head=isNew({grade:g})?['명단','성별','특이사항']:['명단','성별','국어','수학','평균','특이사항'];
   const W=head.length+2;const rows=[[],[]];
   for(let k=0;k<M;k++){rows[1][k*W]=isNew({grade:g})?'신입생':fg+'-'+(k+1)+'반';head.forEach((t,j)=>rows[1][k*W+1+j]=t)}
   for(let n=1;n<=28;n++){const r=[];for(let k=0;k<M;k++)r[k*W]=n;rows.push(r)}
@@ -670,7 +704,7 @@ function rankView(){
   h+='<div class="row" style="margin-top:12px"><button class="pri" id="runA"'+(R||miss||!N?' disabled':'')+'>'+(p.assigned?'이 석차로 처음부터 다시 배정':'이 석차로 '+N+'개 반 배정하기')+'</button>'+
     (miss?'<span class="chip warn">성별이 없는 학생 '+miss+'명 — ① 자료 올리기에서 넣어 주세요</span>':'')+(!N?'<span class="chip warn">학급 수 미설정</span>':'')+
     (p.assigned?'<span class="chip acc">배정됨 · '+p.nNew+'개 반</span>'+(p.students.some(s=>s.mv)?'<span class="chip">끌어서 옮긴 학생 '+p.students.filter(s=>s.mv).length+'명</span>':''):'')+
-    (Object.keys(p.order||{}).length&&!R?'<button class="sm ghost" id="rstO">석차 고친 것 되돌리기</button>':'')+'</div></div><div class="ranks">';
+    (Object.keys(p.order||{}).length&&!R?'<button class="sm ghost" id="rstO">석차 고친 것 되돌리기</button>':'')+'</div></div>'+tiePanel(p)+'<div class="ranks">';
   oldClasses(p).forEach((oc,k)=>{
     h+='<div class="box" style="margin:0"><h2>'+(isNew(p)?'신입생 명단'+(oldClasses(p).length>1?' '+oc:''):(Number(p.grade)-1)+'학년 '+oc+'반')+
       '<span class="chip M">남 '+p.students.filter(s=>s.oc===oc&&s.g==='M').length+'</span><span class="chip F">여 '+p.students.filter(s=>s.oc===oc&&s.g==='F').length+'</span>'+
@@ -697,7 +731,7 @@ function countTable(p){
   return h+'</table></div>';
 }
 function bindRank(){
-  const p=P();if(ro(p))return;
+  const p=P();if(ro(p))return;bindTies(p);
   $$('[data-use]').forEach(i=>i.onchange=()=>{p.use=$$('[data-use]').filter(x=>x.checked).map(x=>x.dataset.use);if(!p.use.length){p.use=[i.dataset.use];toast('과목은 하나 이상 골라야 합니다.')}p.order={};touch(p);render()});
   const mv=(id,k,d)=>{const [oc,g]=k.split('|');const list=rankList(p,+oc,g).map(s=>s.id);const i=list.indexOf(id),j=i+d;if(j<0||j>=list.length)return;
     [list[i],list[j]]=[list[j],list[i]];p.order=p.order||{};p.order[k]=list;touch(p);render()};
@@ -718,7 +752,7 @@ function boardView(){
   const alltags={};p.students.forEach(s=>tags(s).forEach(t=>{alltags[t]=(alltags[t]||0)+1}));
   const tagList=Object.keys(alltags).sort((a,b)=>alltags[b]-alltags[a]);
   const q=S.q.trim();
-  let h='<div class="tool"><input id="q" placeholder="🔍 이름 찾기" value="'+esc(S.q)+'" style="width:150px">'+
+  let h=tiePanel(p)+'<div class="tool"><input id="q" placeholder="🔍 이름 찾기" value="'+esc(S.q)+'" style="width:150px">'+
     '<select id="hl"><option value="">특이사항 강조…</option>'+[['@sp','특수(통합학급)'],['@tw','쌍생아'],['@tf','전출 예정'],['@mv','끌어서 옮긴 학생'],['@M','남학생'],['@F','여학생']].concat(tagList.filter(t=>!/전출/.test(t)).map(t=>[t,t+' ('+alltags[t]+')'])).map(([v,t])=>'<option value="'+esc(v)+'"'+(S.hl===v?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select>'+
     '<select id="srt">'+[['name','가나다(번호) 순'],['rank','원래 반·석차 순'],['score','총점 높은 순']].map(([v,t])=>'<option value="'+v+'"'+(S.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
     '<button class="sm" id="undo"'+(S.undo.length&&!R?'':' disabled')+'>↶ 되돌리기</button><span class="sp"></span>'+
@@ -769,7 +803,7 @@ function bindBoard(){
   if($('#srt'))$('#srt').onchange=e=>{S.sort=e.target.value;render()};
   $$('[data-hl]').forEach(a=>a.onclick=e=>{e.preventDefault();S.hl=a.dataset.hl;render();window.scrollTo(0,0);$('#main').scrollTop=0});
   if($('#undo'))$('#undo').onclick=()=>{const u=S.undo.pop();if(!u)return;const m=Object.fromEntries(u.map(x=>[x[0],x]));p.students.forEach(s=>{if(m[s.id]){s.nc=m[s.id][1];s.mv=m[s.id][2]}});touch(p);render()};
-  if(!p||!p.assigned||ro(p))return;
+  if(!p||!p.assigned||ro(p))return;bindTies(p);
   let drag=null;
   $$('.card').forEach(el=>{
     el.addEventListener('dragstart',e=>{drag=el.dataset.id;el.classList.add('dragging');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',drag)}catch(_){}});
@@ -797,10 +831,11 @@ function editStudent(p,id){
   openModal('<h2>'+esc(s.name)+' <span class="chip">'+cname(s.nc)+'</span></h2><div class="muted" style="margin-bottom:10px">원래 '+s.oc+'반 '+s.no+'번'+(isNew(p)?'':' · 총점 '+fmt(total(p,s))+' ('+useSubj(p).map(k=>k+' '+(s.sc[k]==null?'-':s.sc[k])).join(', ')+')')+'</div>'+
     '<div class="row" style="margin-bottom:8px">새 반 <select id="eC">'+Array.from({length:p.nNew},(_,c)=>'<option value="'+c+'"'+(s.nc===c?' selected':'')+'>'+cname(c)+'</option>').join('')+'</select></div>'+
     '<div class="row" style="margin-bottom:8px">특이사항 <input id="eN" value="'+esc(s.note||'')+'" style="flex:1"></div>'+
+    (isNew(p)?'':'<div class="row" style="margin-bottom:8px">생년월일 <input id="eB" value="'+esc(s.birth||'')+'" placeholder="동점일 때만 필요" style="width:150px"></div>')+
     '<div class="row" style="margin-bottom:8px">번호 순서용 이름 <input id="eK" value="'+esc(s.key||'')+'" placeholder="비우면 이름 그대로 (외국인 학생은 한글 이름으로)" style="flex:1"></div>'+
     '<label class="muted"><input type="checkbox" id="eT"'+(s.tf?' checked':'')+'>전출 예정 (명렬표 맨 끝)</label>'+
     '<div class="foot"><button onclick="closeModal()">취소</button><button class="pri" id="eOk">저장</button></div>');
-  $('#eOk').onclick=()=>{snapshot(p);const c=+$('#eC').value;if(c!==s.nc){s.nc=c;s.mv=true}s.note=$('#eN').value.trim();s.key=$('#eK').value.trim();s.tf=$('#eT').checked;touch(p);closeModal();render()};
+  $('#eOk').onclick=()=>{snapshot(p);const c=+$('#eC').value;if(c!==s.nc){s.nc=c;s.mv=true}s.note=$('#eN').value.trim();s.key=$('#eK').value.trim();if($('#eB')){const b=bday($('#eB').value);if(b!==(s.birth||'')){s.birth=b;if(p.order)delete p.order[s.oc+'|'+s.g]}}s.tf=$('#eT').checked;touch(p);closeModal();render()};
 }
 
 /* ================= ④ 내려받기·확정 ================= */
