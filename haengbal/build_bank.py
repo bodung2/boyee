@@ -298,7 +298,7 @@ def build(sheets, pool=None):
         {"id": "hb", "name": "행동특성 및 종합의견", "limit": 1500, "target": 6, "cats": hb},
         {"id": "ja", "name": "자율활동", "limit": 1500, "target": 3, "cats": column_bank(sheets["자율활동"], "H")},
         {"id": "dg", "name": "동아리활동", "limit": 1500, "target": 2, "cats": column_bank(sheets["동아리"], "B")},
-        {"id": "jr", "name": "진로활동", "limit": 1500, "target": 3, "cats": column_bank(sheets["진로"], "C", header_col="B")},
+        {"id": "jr", "name": "진로활동", "limit": 1500, "target": 2, "cats": column_bank(sheets["진로"], "C", header_col="B")},
         {"id": "gg", "name": "교과발달", "limit": 1500, "target": 3, "cats": subject_bank(sheets["교과발달"])},
     ]
     if pool:
@@ -306,6 +306,24 @@ def build(sheets, pool=None):
         by = {a["id"]: a for a in areas}
         by["ja"]["cats"], by["dg"]["cats"], by["jr"]["cats"], by["gg"]["cats"] = ja, dg, jr, gg
         by["gg"]["units"] = units  # 교과 평가요소(학기·과목·순서) — 평가 입력과 자동 배치가 쓴다
+    extra = HERE / "extra_bank.json"   # 문장 보강분(엑셀에 없는 문장): 묶음별로 덧붙인다
+    if extra.exists():
+        add = json.loads(extra.read_text(encoding="utf-8"))
+        by = {a["id"]: a for a in areas}
+        for aid, cats in add.items():
+            if aid.startswith("_") or aid not in by:
+                continue
+            for cat, items in cats.items():
+                c = next((x for x in by[aid]["cats"] if x["cat"] == cat), None)
+                if c is None:
+                    c = {"cat": cat, "items": []}
+                    by[aid]["cats"].append(c)
+                have = {t for x in by[aid]["cats"] for t in x["items"]}
+                for t in items:
+                    t = clean(t)
+                    if t not in have:
+                        c["items"].append(t)
+                        have.add(t)
     return areas
 
 

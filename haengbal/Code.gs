@@ -5,20 +5,27 @@
  * - 기록은 이 구글 계정의 비공개 시트 '행발 기록 도우미 (데이터)'에만 저장된다(처음 열 때 자동 생성).
  *   저장소에는 이 코드와 화면만 있고 학생 기록은 올라가지 않는다.
  * - 화면은 클릭을 바로 반영하고, 바뀐 부분(학생 한 명·한 영역 단위)만 모아 뒤에서 saveUnits로 보낸다.
- *   그래서 시트 저장 속도(1초 안팎)가 클릭 반응을 느리게 하지 않는다.
- * - 시트 탭: 학년도 / 기록 / 추가문장 / 숨긴문장. A열 키, B열 원본(JSON)은 프로그램용, C열부터는 사람이 읽는 칸.
- *   시트를 직접 고치지 말고 화면에서 고친다(직접 고친 C열 이후 내용은 다음 저장 때 덮어써진다).
+ * - 시트 탭: 학년도 / 기록 / 추가문장 / 숨긴문장 / 출결(월별) / 상담기록. A열 키, B열 원본(JSON)은 프로그램용, C열부터는 사람이 읽는 칸,
+ *   맨 끝 '버전' 열은 저장할 때마다 바뀌는 번호. 시트를 직접 고치지 말고 화면에서 고친다.
+ * - 여러 기기 보호(API 2): 화면은 자기가 마지막으로 본 버전(b)을 같이 보낸다. 시트의 버전이 그사이 바뀌었으면
+ *   (다른 기기가 먼저 저장) 덮어쓰지 않고 시트의 값을 돌려준다. 그래서 오래 켜 둔 다른 기기의 옛 화면이
+ *   새 기록을 덮어쓰지 못한다. 버전을 보내지 않는 옛 화면의 저장은 거절한다(새로고침하라고 알림).
+ * - '이전 값' 탭: 줄을 고치거나 지우기 전의 원본을 시각과 함께 남긴다(실수로 덮어써도 되살릴 수 있게).
  * - 이 코드가 바뀌면 API_VERSION이 올라가고, 화면(NEED_API)이 '새로 붙여 넣기'를 알린다.
+ * - 시트 위치는 스크립트 속성 HAENGBAL_BOOK_ID(행발 전용). 웹앱 오른쪽 위 '✓ 시트에 자동 저장'을 누르면 열린다.
  * 설치·갱신 방법: haengbal/README.md
  */
-const API_VERSION = 1;
+const API_VERSION = 3;
 const BOOK_NAME = '행발 기록 도우미 (데이터)';
 const TABS = {
   Y: ['학년도', ['키', '원본', '학년도', '학생 수', '확정', '확정 시각']],
   R: ['기록', ['키', '원본', '학년도', '영역', '번호', '이름', '최종 문장', '수정 시각']],
   C: ['추가문장', ['키', '원본', '영역', '묶음', '문장']],
   H: ['숨긴문장', ['키', '원본', '영역', '문장']],
+  A: ['출결', ['키', '원본', '학년도', '월', '출결 내용']],                  // API 3
+  N: ['상담기록', ['키', '원본', '날짜', '학생', '분류', '내용']],
 };
+const HIST = ['이전 값', ['저장 시각', '키', '이전 원본', '이전 버전']];
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -27,47 +34,68 @@ function doGet() {
 }
 
 function book_() {
+  // 시트 위치는 행발 전용 이름(HAENGBAL_BOOK_ID)으로 저장한다. 예전 'BOOK_ID'는 대시보드 코드와 이름이 같아
+  // 다른 프로젝트에서 복사해 만든 경우 대시보드 시트를 같이 쓰는 문제가 있었다 — 행발 시트일 때만 이어 쓴다.
   const props = PropertiesService.getScriptProperties();
-  const id = props.getProperty('BOOK_ID');
+  const id = props.getProperty('HAENGBAL_BOOK_ID');
   if (id) {
     try { return SpreadsheetApp.openById(id); } catch (e) { /* 지워졌으면 새로 만든다 */ }
   }
+  const old = props.getProperty('BOOK_ID');
+  if (old) {
+    try {
+      const ss = SpreadsheetApp.openById(old);
+      if (ss.getName() === BOOK_NAME) { props.setProperty('HAENGBAL_BOOK_ID', old); return ss; }
+    } catch (e) { /* 없음 */ }
+  }
   const ss = SpreadsheetApp.create(BOOK_NAME);
-  props.setProperty('BOOK_ID', ss.getId());
+  props.setProperty('HAENGBAL_BOOK_ID', ss.getId());
   return ss;
 }
 
-function tab_(ss, p) {
-  const [name, head] = TABS[p];
+function sheet_(ss, name, head, hide) {
   let sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
     sh.setFrozenRows(1);
     sh.getRange('A:Z').setNumberFormat('@');   // 문장이 숫자·수식으로 바뀌지 않게
-    sh.hideColumns(1, 2);
+    if (hide) sh.hideColumns(1, 2);
     const first = ss.getSheetByName('Sheet1') || ss.getSheetByName('시트1');
     if (first && ss.getSheets().length > 1 && first.getLastRow() === 0) ss.deleteSheet(first);
   }
   return sh;
 }
 
-/** 화면이 처음 열릴 때: 모든 기록을 {키: 원본} 으로 돌려준다. */
+function tab_(ss, p) {
+  const [name, head] = TABS[p];
+  const sh = sheet_(ss, name, head, true);
+  const vc = head.length + 1;                     // 버전 열(예전 시트에는 머리글이 없으면 붙인다)
+  if (sh.getRange(1, vc).getValue() !== '버전') sh.getRange(1, vc).setValue('버전').setFontWeight('bold');
+  return sh;
+}
+
+/** 화면이 열릴 때: 모든 기록 {키: 원본}과 버전 {키: 번호}. 버전이 없는 예전 줄은 0. */
 function loadAll() {
   const ss = book_();
-  const units = {};
+  const units = {}, vers = {};
   Object.keys(TABS).forEach(p => {
     const sh = tab_(ss, p);
     const n = sh.getLastRow();
     if (n < 2) return;
-    sh.getRange(2, 1, n - 1, 2).getValues().forEach(([k, v]) => { if (k) units[k] = String(v); });
+    const w = TABS[p][1].length + 1;
+    sh.getRange(2, 1, n - 1, w).getValues().forEach(r => {
+      if (!r[0]) return;
+      units[r[0]] = String(r[1]);
+      vers[r[0]] = Number(r[w - 1]) || 0;
+    });
   });
-  return { api: API_VERSION, units: units, url: ss.getUrl() };
+  return { api: API_VERSION, units: units, vers: vers, url: ss.getUrl() };
 }
 
 /**
- * 바뀐 것만 저장한다. list = [{k: 키, v: 원본(JSON 문자열) 또는 null(지우기), c: [사람이 읽는 칸...]}]
- * 키의 첫 글자(Y/R/C/H)로 탭을 고른다. 같은 키가 있으면 그 줄을 고치고, 없으면 아래에 붙인다.
+ * 바뀐 것만 저장한다. list = [{k: 키, v: 원본(JSON) 또는 null(지우기), b: 화면이 마지막으로 본 버전, c: [사람이 읽는 칸...]}]
+ * 시트의 버전이 b와 다르면(다른 기기가 먼저 저장) 덮어쓰지 않고 conflicts로 시트의 값을 돌려준다.
  */
 function saveUnits(list) {
   const lock = LockService.getScriptLock();
@@ -76,36 +104,55 @@ function saveUnits(list) {
     const ss = book_();
     const last = {};
     (list || []).forEach(u => { last[u.k] = u; });   // 같은 키가 두 번 오면 마지막 것만
+    const items = Object.keys(last).map(k => last[k]);
+    if (items.some(u => u.b === undefined)) {
+      throw new Error('화면이 옛 버전입니다. 이 창을 새로고침한 뒤 다시 고쳐 주세요(다른 기기의 새 기록을 덮어쓰지 않도록 저장을 막았습니다).');
+    }
     const groups = {};
-    Object.keys(last).map(k => last[k]).forEach(u => {
+    items.forEach(u => {
       const p = String(u.k).charAt(0);
       if (!TABS[p]) throw new Error('알 수 없는 키: ' + u.k);
       (groups[p] = groups[p] || []).push(u);
     });
+    const now = Date.now(), stamp = new Date().toLocaleString('ko-KR');
+    const vers = {}, conflicts = [], hist = [];
     Object.keys(groups).forEach(p => {
       const sh = tab_(ss, p);
-      const width = TABS[p][1].length;
+      const width = TABS[p][1].length, w = width + 1;
       const n = sh.getLastRow();
-      const keys = n > 1 ? sh.getRange(2, 1, n - 1, 1).getValues().map(r => r[0]) : [];
+      const rows = n > 1 ? sh.getRange(2, 1, n - 1, w).getValues() : [];
       const at = {};
-      keys.forEach((k, i) => { if (k) at[k] = i + 2; });
+      rows.forEach((r, i) => { if (r[0]) at[r[0]] = { row: i + 2, v: String(r[1]), ver: Number(r[w - 1]) || 0 }; });
       const adds = [], dels = [];
       groups[p].forEach(u => {
-        const row = at[u.k];
+        const cur = at[u.k];
+        const curVer = cur ? cur.ver : 0;
+        if ((Number(u.b) || 0) !== curVer) {           // 그사이 다른 기기가 저장함 → 시트 값을 따른다
+          conflicts.push({ k: u.k, v: cur ? cur.v : null, ver: curVer });
+          return;
+        }
+        if (cur && (u.v === null || u.v === undefined || u.v !== cur.v)) hist.push([stamp, u.k, cur.v, cur.ver]);
         if (u.v === null || u.v === undefined) {
-          if (row) dels.push(row);
+          if (cur) dels.push(cur.row);
+          vers[u.k] = 0;
           return;
         }
         const vals = [u.k, u.v].concat(u.c || []);
         while (vals.length < width) vals.push('');
         vals.length = width;
-        if (row) sh.getRange(row, 1, 1, width).setValues([vals]);
+        vals.push(String(now));
+        if (cur) sh.getRange(cur.row, 1, 1, w).setValues([vals]);
         else adds.push(vals);
+        vers[u.k] = now;
       });
-      if (adds.length) sh.getRange(sh.getLastRow() + 1, 1, adds.length, width).setValues(adds);
+      if (adds.length) sh.getRange(sh.getLastRow() + 1, 1, adds.length, w).setValues(adds);
       dels.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
     });
-    return { ok: true, api: API_VERSION, n: (list || []).length };
+    if (hist.length) {
+      const hs = sheet_(ss, HIST[0], HIST[1], false);
+      hs.getRange(hs.getLastRow() + 1, 1, hist.length, HIST[1].length).setValues(hist);
+    }
+    return { ok: true, api: API_VERSION, vers: vers, conflicts: conflicts };
   } finally {
     lock.releaseLock();
   }
