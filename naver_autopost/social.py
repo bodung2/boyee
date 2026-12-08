@@ -343,9 +343,27 @@ def _image_rejected(err: Exception) -> bool:
 
 # ---------------------------------------------------------------- 발행
 
+def _not_ready(err: Exception) -> bool:
+    """방금 만든 컨테이너를 Meta가 아직 못 찾을 때(잠시 뒤엔 찾는다). 2026-12-02·12-08 쓰레드 HTTP 400."""
+    text = str(err).lower()
+    return "does not exist" in text or "cannot be loaded due to missing permissions" in text
+
+
+def _request_retry(method: str, url: str, params: dict, tries: int = 4, pause: float = 10) -> dict:
+    for i in range(tries):
+        try:
+            return _request(method, url, params)
+        except SocialError as e:
+            if not _not_ready(e) or i == tries - 1:
+                raise
+            log.warning("Meta가 방금 만든 글을 아직 못 찾았습니다(%.0f초 뒤 다시): %s", pause, e)
+            _sleep(pause)
+    raise AssertionError("unreachable")
+
+
 def _wait(url: str, params: dict, field: str, done: str = "FINISHED", tries: int = 20, pause: float = 6) -> None:
     for _ in range(tries):
-        status = str(_request("GET", url, {**params, "fields": field}).get(field, "")).upper()
+        status = str(_request_retry("GET", url, {**params, "fields": field}).get(field, "")).upper()
         if status in (done, "PUBLISHED"):
             return
         if status in ("ERROR", "EXPIRED"):
@@ -384,9 +402,10 @@ def _publish_threads_once(cfg: Config, social: dict, image_url: str | None) -> s
             raise
         params.pop("topic_tag")
         cid = _request("POST", f"{base}/{acc['id']}/threads", params)["id"]
-    if image_url:
-        _wait(f"{base}/{cid}", {"access_token": acc["token"]}, "status")
-    mid = _request("POST", f"{base}/{acc['id']}/threads_publish", {"creation_id": cid, "access_token": acc["token"]})["id"]
+    _sleep(5)          # Meta 안내: 만든 컨테이너는 잠시 기다렸다가 발행한다(바로 하면 '없는 글'로 나올 때가 있다)
+    _wait(f"{base}/{cid}", {"access_token": acc["token"]}, "status")
+    mid = _request_retry("POST", f"{base}/{acc['id']}/threads_publish",
+                         {"creation_id": cid, "access_token": acc["token"]})["id"]
     try:
         return _request("GET", f"{base}/{mid}", {"fields": "permalink", "access_token": acc["token"]}).get("permalink", mid)
     except SocialError:
@@ -416,7 +435,7 @@ def _publish_instagram_once(cfg: Config, social: dict, image_url: str) -> str:
         "image_url": image_url, "caption": instagram_caption(social), "access_token": acc["token"],
     })["id"]
     _wait(f"{base}/{cid}", {"access_token": acc["token"]}, "status_code")
-    mid = _request("POST", f"{base}/{acc['id']}/media_publish", {"creation_id": cid, "access_token": acc["token"]})["id"]
+    mid = _request_retry("POST", f"{base}/{acc['id']}/media_publish", {"creation_id": cid, "access_token": acc["token"]})["id"]
     try:
         return _request("GET", f"{base}/{mid}", {"fields": "permalink", "access_token": acc["token"]}).get("permalink", mid)
     except SocialError:
