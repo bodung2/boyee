@@ -380,3 +380,24 @@ def test_imgbb_uses_direct_image_url(monkeypatch, cfg, tmp_path):
         "url": "https://i.ibb.co/x/a.jpg", "url_viewer": "https://ibb.co/x",
         "image": {"url": "https://i.ibb.co/x/a.jpg"}}})
     assert social._host_imgbb(cfg, jpg) == "https://i.ibb.co/x/a.jpg"
+
+
+def test_threads_retries_when_new_container_is_not_found_yet(cfg, monkeypatch):
+    """2026-12-08: 만든 직후 컨테이너를 찾지 못해 'does not exist'(HTTP 400)로 실패했다 → 잠시 뒤 다시 시도."""
+    today, out = _published_day(cfg, good_social())
+    meta = FakeMeta()
+    misses = {"n": 0}
+
+    def flaky(method, url, params, timeout=60):
+        if url.endswith("/C1") and params.get("fields") == "status" and misses["n"] < 2:
+            misses["n"] += 1
+            meta.calls.append((method, url, dict(params)))
+            raise social.SocialError(f"{url} → HTTP 400: The requested resource does not exist")
+        return meta(method, url, params, timeout)
+
+    monkeypatch.setattr(social, "_request", flaky)
+    monkeypatch.setattr(social, "_sleep", lambda s: None)
+    assert social.publish(cfg, today) == 0
+    assert misses["n"] == 2
+    state = json.loads((out / "social_state.json").read_text(encoding="utf-8"))
+    assert state["threads"]["url"].startswith("https://www.threads.net")

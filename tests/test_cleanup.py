@@ -48,3 +48,20 @@ def test_daily_runs_once_and_warns_on_low_space(tmp_path, monkeypatch):
     monkeypatch.setattr(cleanup, "free_gb", lambda p: 16.0)
     cleanup.daily(tmp_path / "data", tmp_path / "out", tmp_path / "logs", today="2026-12-01", alert=alerts.append, **kw)
     assert len(alerts) == 1
+
+
+def test_low_space_alert_names_the_biggest_folders(tmp_path, monkeypatch):
+    alerts = []
+    monkeypatch.setattr(cleanup, "free_gb", lambda p: 0.2)
+    home, root = tmp_path / "home", tmp_path / "repo"
+    big = home / ".codex" / "sessions" / "s.jsonl"
+    big.parent.mkdir(parents=True)
+    big.write_bytes(b"x" * 300_000)
+    (root / "output").mkdir(parents=True)
+    (root / "logs").mkdir()
+    (root / "logs" / "a.log").write_bytes(b"x" * 1000)
+    cleanup.daily(tmp_path / "data", root / "output", root / "logs", today="2026-12-08", alert=alerts.append,
+                  codex_home=tmp_path / "c", temp=tmp_path / "t", where={"home": home, "temp": tmp_path / "t"})
+    assert len(alerts) == 1 and "0.2GB" in alerts[0]
+    top = cleanup.biggest(cleanup.suspects(root, home=home, temp=tmp_path / "t"))
+    assert top[0][0].endswith(".codex")

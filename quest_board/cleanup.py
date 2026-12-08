@@ -100,11 +100,59 @@ def clean(output: Path, logs: Path, codex_home: Path | None = None, temp: Path |
     return freed
 
 
+def _dir_size(path: Path, limit_sec: float = 60, start: float | None = None) -> int:
+    """폴더 크기(바이트). 너무 오래 걸리면 그때까지 센 만큼만."""
+    start = start or time.monotonic()
+    total = 0
+    for root, dirs, files in os.walk(path, onerror=lambda e: None):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+        if time.monotonic() - start > limit_sec:
+            break
+    return total
+
+
+def suspects(root: Path, home: Path | None = None, temp: Path | None = None) -> list[Path]:
+    """공간을 크게 먹을 만한 곳: 저장소 폴더들, 사용자 폴더의 숨은 폴더(.codex·.claude 등), 임시 폴더, 앱 캐시."""
+    home = home or Path.home()
+    found = [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".git")] if root.is_dir() else []
+    if home.is_dir():
+        found += [d for d in home.iterdir() if d.is_dir() and d.name.startswith(".")]
+        found += [home / n for n in ("Downloads", "Videos")]
+        local = home / "AppData" / "Local"
+        found += [local / n for n in ("ms-playwright", "pip", "Google", "Microsoft", "npm-cache", "Packages",
+                                      "CrashDumps", "AnthropicClaude", "Temp")]
+        found += [home / "AppData" / "Roaming" / n for n in ("Claude", "npm", "Code")]
+    found.append(temp or Path(tempfile.gettempdir()))
+    seen, out = set(), []
+    for d in found:
+        key = str(d.resolve()).lower() if d.exists() else ""
+        if key and key not in seen and d.is_dir():
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def biggest(dirs: list[Path], top: int = 6, budget_sec: float = 240) -> list[tuple[str, float]]:
+    """큰 순서대로 (경로, GB). 전체 검사 시간은 budget_sec로 묶는다."""
+    start = time.monotonic()
+    sizes = []
+    for d in dirs:
+        if time.monotonic() - start > budget_sec:
+            break
+        sizes.append((str(d), _dir_size(d, limit_sec=budget_sec, start=start) / 1024 ** 3))
+    return sorted(sizes, key=lambda x: -x[1])[:top]
+
+
 def free_gb(path: Path) -> float:
     return shutil.disk_usage(path).free / 1024 ** 3
 
 
-def daily(data: Path, output: Path, logs: Path, today: str | None = None, alert=None, **kw) -> str | None:
+def daily(data: Path, output: Path, logs: Path, today: str | None = None, alert=None, scan=None, where=None,
+          **kw) -> str | None:
     """하루 한 번만 정리하고, 남은 공간이 WARN_FREE_GB보다 적으면 알림을 남긴다(하루 한 번). 요약 한 줄을 돌려준다."""
     today = today or datetime.now().strftime("%Y-%m-%d")
     state_path = data / STATE
@@ -124,6 +172,12 @@ def daily(data: Path, output: Path, logs: Path, today: str | None = None, alert=
     if 0 <= free < WARN_FREE_GB:
         text = (f"[PC 저장 공간 부족] C 드라이브 남은 공간이 {free:.1f}GB예요(자동 정리 뒤). "
                 f"꽉 차면 그날 글쓰기가 모두 실패합니다. 휴지통 비우기·디스크 정리를 해 주세요.")
+        try:   # 어디가 커졌는지(2026-12-08 열흘 만에 16GB → 0.2GB, 원인을 몰랐다)
+            top = (scan or biggest)(suspects(output.parent, **(where or {})))
+            if top:
+                text += " 큰 폴더: " + ", ".join(f"{p} {gb:.1f}GB" for p, gb in top if gb >= 0.1)
+        except Exception as e:  # noqa: BLE001
+            log.warning("큰 폴더 검사 실패: %s", e)
         try:
             if alert:
                 alert(text)
