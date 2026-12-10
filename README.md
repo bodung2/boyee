@@ -114,7 +114,7 @@ notepad .env        # NAVER_BLOG_ID, NAVER_CATEGORY_CHILDHOOD 입력
 
 - `.env`에 `NAVER_BLOG_ID_EDU=flw3148`을 넣습니다. 자동화용 크롬은 `.browser-profile-edu`로 **유아 계정과 따로** 씁니다. 로그인이 섞이지 않고, 두 작업이 동시에 돌아도 됩니다.
 - 최초 1회 로그인: `python -m naver_autopost login --profile edu` (교육 블로그 계정으로, '로그인 상태 유지' 체크)
-- 카테고리는 글 종류로 자동 결정됩니다. 교직 실무(B 레인)는 '교직 꿀팁', 나머지는 '교육 정책 인사이트'입니다.
+- 카테고리는 글 종류로 자동 결정됩니다. 매일 글은 A·C·D·E 갈래만 쓰고, 초·중·고 학부모 정보(D 레인)는 '교육정보', A·C·E는 '교육 정책 인사이트'입니다. 교직 실무(B)는 월·수·금 따로 발행하는 '저경력 교사 필수' 시리즈(`--profile edu_series`, 더 엄격한 팩트체크)로만 쓰고 '교직 꿀팁'에 올립니다. 유아 주제는 유아 블로그가 씁니다('교육정보' 카테고리는 블로그 관리 > 카테고리에서 먼저 만들어 두세요).
 - 예약: `scripts\setup_windows.ps1 -Profile edu` (블로그 06:00, 막힌 날 재시도 11:00, 인스타·쓰레드 20:00)
 
 ## 투자 블로그 '숫자로 까 보는 돈·생활' (세 번째 네이버 계정, `--profile invest`)
@@ -483,3 +483,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_all_schedules.ps1 -Only Q
 - `requirements.txt`가 바뀌었으면 패키지를 다시 설치합니다. 문제가 있을 때만 텔레그램으로 알립니다.
 - 그래서 PR을 병합한 뒤 PC에서 따로 `git pull`을 하지 않아도, 다음 예약 작업부터 새 코드로 돕니다.
 - 기준 브랜치를 바꾸려면 `.env`에 `AUTOPOST_BRANCH=브랜치이름`을 넣습니다.
+
+## 캐릭터 공방 (부스 활동)
+
+아이가 종이 학습지에 그린 캐릭터를 폰으로 찍어 보내면, **집 PC**가 **ChatGPT 구독(Codex)**으로 양모펠트·클레이·2D/3D 애니메이션 등
+8가지 모습으로 바꿔 아이 폰에 보여 줍니다(API 결제 없음). 아이는 완성 그림을 패들렛에 직접 올리고, 부스에서는 셀피 앱으로 인쇄합니다.
+폰 화면·대기열은 구글 Apps Script, 변환은 집 PC의 `scripts\run_booth.bat`. 준비와 당일 운영: [docs/BOOTH_CHARACTER.md](docs/BOOTH_CHARACTER.md).

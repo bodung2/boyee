@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from playwright.sync_api import BrowserContext, Frame, Locator, Page, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .config import Config
 from . import se_markup
@@ -32,6 +33,12 @@ SELECTORS = {
     "body": [".se-component.se-text .se-text-paragraph", ".se-content .se-text-paragraph"],
     "image_button": ["button.se-image-toolbar-button", "button[data-name='image']", "button[data-log='dot.img']"],
     "image_component": [".se-component.se-image"],
+    # 파일 첨부(무료 활동지 PDF): 도구 모음의 '파일' → (뜨면) '내 PC'
+    "file_button": ["button.se-file-toolbar-button", "button[data-name='file']", "button[data-log='dot.file']",
+                    "button[data-log*='file']"],
+    "file_from_pc": ["button:has-text('내 PC')", ".se-popup-button-pc", "li:has-text('내 PC') button"],
+    "file_component": [".se-component.se-file"],
+    "file_popup": [".se-popup-file"],
     "publish_open": ["button[class*='publish_btn']", "button:has-text('발행')"],
     "tag_input": ["input#tag-input", "input[placeholder*='태그']"],
     "category_open": ["button[class*='selectbox_button']", "button[aria-label*='카테고리']"],
@@ -59,7 +66,28 @@ class PublishUncertain(PublishError):
     """발행 버튼을 누른 뒤의 실패. 중복 발행 위험이 있어 재시도하지 않는다."""
 
 
-def _launch(p, cfg: Config, headless: bool) -> BrowserContext:
+# 같은 브라우저 프로필(로그인 세션)을 다른 작업이 쓰고 있으면 크롬이 '기존 브라우저 세션에서 여는 중'이라며
+# 바로 닫힌다(예: 같은 블로그를 쓰는 유아 글·활동지 나눔글 다시 쓰기를 한꺼번에 돌릴 때). 그때는 앞 작업이 끝나길 기다린다.
+PROFILE_WAIT_SEC = 45 * 60
+PROFILE_RETRY_SEC = 60
+
+
+def _profile_busy(err: Exception) -> bool:
+    text = str(err)
+    return "has been closed" in text or "ProcessSingleton" in text or "SingletonLock" in text
+
+
+def _launch_once(p, cfg: Config, kwargs: dict) -> BrowserContext:
+    if cfg.browser_channel:
+        try:
+            return p.chromium.launch_persistent_context(channel=cfg.browser_channel, **kwargs)
+        except Exception as e:  # 크롬 미설치 등 → Playwright 내장 Chromium으로
+            log.warning("브라우저 채널 '%s' 실행 실패(%s). 내장 Chromium을 씁니다.", cfg.browser_channel,
+                        str(e).splitlines()[0] if str(e) else e)
+    return p.chromium.launch_persistent_context(**kwargs)
+
+
+def _launch(p, cfg: Config, headless: bool, wait_sec: float | None = None, sleep=time.sleep) -> BrowserContext:
     cfg.profile_dir.mkdir(parents=True, exist_ok=True)
     kwargs = dict(
         user_data_dir=str(cfg.profile_dir),
@@ -69,12 +97,17 @@ def _launch(p, cfg: Config, headless: bool) -> BrowserContext:
         viewport={"width": 1400, "height": 1000},
         permissions=["clipboard-read", "clipboard-write"],
     )
-    if cfg.browser_channel:
+    waited, limit = 0.0, PROFILE_WAIT_SEC if wait_sec is None else wait_sec
+    while True:
         try:
-            return p.chromium.launch_persistent_context(channel=cfg.browser_channel, **kwargs)
-        except Exception as e:  # 크롬 미설치 등 → Playwright 내장 Chromium으로
-            log.warning("브라우저 채널 '%s' 실행 실패(%s). 내장 Chromium을 씁니다.", cfg.browser_channel, e)
-    return p.chromium.launch_persistent_context(**kwargs)
+            return _launch_once(p, cfg, kwargs)
+        except Exception as e:
+            if waited >= limit or not _profile_busy(e):
+                raise
+            log.info("브라우저 프로필(%s)을 다른 작업이 쓰는 중입니다. %d초 뒤 다시 엽니다(%d분째 기다림).",
+                     cfg.profile_dir.name, PROFILE_RETRY_SEC, waited // 60)
+            sleep(PROFILE_RETRY_SEC)
+            waited += PROFILE_RETRY_SEC
 
 
 def _logged_in(ctx: BrowserContext) -> bool:
@@ -124,6 +157,7 @@ class _Editor:
         self.page = page
         self.cfg = cfg
         self.image_debug: dict | None = None
+        self.file_popup_html: str | None = None
 
     @property
     def scopes(self) -> list[Page | Frame]:
@@ -216,6 +250,91 @@ class _Editor:
         while self.scopes[0].locator(SELECTORS["image_component"][0]).count() <= before:
             if time.time() > deadline:
                 raise PublishError(f"이미지 업로드가 끝나지 않았습니다: {path.name}")
+            time.sleep(1)
+        self.page.wait_for_timeout(1500)
+        self.move_to_end()
+
+    def attach_file(self, path: Path) -> None:
+        """본문 지금 자리에 파일을 첨부한다(무료 활동지 PDF). 네이버 편집기의 '파일' 단추가 바로 파일 창을 열거나,
+        '내 PC'/'MYBOX' 고르는 작은 창을 먼저 띄우는 두 경우를 모두 처리한다."""
+        comp = SELECTORS["file_component"][0]
+        before = self.scopes[0].locator(comp).count()
+        chooser = None
+        try:
+            with self.page.expect_file_chooser(timeout=4_000) as fc:
+                self.find("file_button").first.click()
+            chooser = fc.value
+        except PlaywrightTimeout:
+            chooser = self._choose_from_file_popup(path)
+            if chooser is None:     # 작은 창 안의 파일 입력칸에 바로 넣었다
+                self._wait_attached(comp, before, path)
+                return
+        chooser.set_files(str(path))
+        self._wait_attached(comp, before, path)
+
+    def _file_popup(self) -> Locator | None:
+        for scope in self.scopes:
+            pop = scope.locator(SELECTORS["file_popup"][0])
+            if pop.count() and pop.first.is_visible():
+                return pop.first
+        return None
+
+    def _choose_from_file_popup(self, path: Path):
+        """'파일' 단추가 띄운 작은 창(se-popup-file)에서 내 PC 파일을 고른다. 창 구조를 몰라도 되게
+        ① 알려진 '내 PC' 단추 ② 창 안 파일 입력칸 ③ 창 안 단추를 차례로 눌러 본다. 다 안 되면 창 구조를 남기고 창을 닫는다."""
+        self.page.wait_for_timeout(800)
+        pop = self._file_popup()
+        try:
+            with self.page.expect_file_chooser(timeout=6_000) as fc:
+                self.find("file_from_pc", timeout=3_000).first.click()
+            return fc.value
+        except Exception:  # noqa: BLE001
+            pass
+        if pop is not None:
+            inputs = pop.locator("input[type='file']")
+            if inputs.count():
+                inputs.first.set_input_files(str(path))
+                return None
+            buttons = pop.locator("button:visible")
+            for i in range(min(buttons.count(), 4)):
+                b = buttons.nth(i)
+                label = (b.inner_text(timeout=1_000) or "") + " " + (b.get_attribute("class") or "")
+                if re.search(r"close|cancel|닫기|취소|MYBOX|마이박스", label, re.I):
+                    continue
+                try:
+                    with self.page.expect_file_chooser(timeout=6_000) as fc:
+                        b.click(timeout=3_000)
+                    return fc.value
+                except Exception:  # noqa: BLE001
+                    continue
+            try:
+                self.file_popup_html = pop.evaluate("e => e.outerHTML")[:20000]
+            except Exception:  # noqa: BLE001
+                pass
+        self.close_popups()
+        raise PublishError("파일 첨부 창에서 '내 PC'를 찾지 못했습니다")
+
+    def close_popups(self) -> None:
+        """열린 편집기 작은 창(파일 첨부 등)을 닫는다. 남아 있으면 본문 클릭을 모두 가로막는다."""
+        for _ in range(3):
+            if self._file_popup() is None and not any(
+                    sc.locator(".se-popup-dim:visible").count() for sc in self.scopes):
+                return
+            for scope in self.scopes:
+                btn = scope.locator(".se-popup:visible .se-popup-close-button, .se-popup:visible button[class*='close']")
+                if btn.count():
+                    try:
+                        btn.first.click(timeout=2_000)
+                    except Exception:  # noqa: BLE001
+                        pass
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(500)
+
+    def _wait_attached(self, comp: str, before: int, path: Path) -> None:
+        deadline = time.time() + 90
+        while self.scopes[0].locator(comp).count() <= before:
+            if time.time() > deadline:
+                raise PublishError(f"파일 첨부가 끝나지 않았습니다: {path.name}")
             time.sleep(1)
         self.page.wait_for_timeout(1500)
         self.move_to_end()
@@ -379,6 +498,25 @@ def _publish(page: Page, cfg: Config, post: dict, images: dict[str, Path], dry_r
 
     ed.find("body").last.click()
     def upload(name: str) -> None:
+        if images[name].suffix.lower() == ".pdf":       # 무료 활동지 PDF: 첨부파일로. 안 되면 드라이브 주소를 대신 쓴다
+            try:
+                ed.attach_file(images[name])
+                log.info("PDF 첨부: %s", images[name].name)
+                post["_attached"] = True
+            except Exception as e:  # noqa: BLE001
+                log.warning("PDF 첨부 실패(드라이브 주소로 대신): %s", e)
+                post["_attached"] = False
+                _shot(page, cfg, "attach-failed")
+                if getattr(ed, "file_popup_html", None):
+                    dbg_dir = diag_dir or cfg.log_dir
+                    dbg_dir.mkdir(parents=True, exist_ok=True)
+                    (dbg_dir / "file_popup.html").write_text(ed.file_popup_html, encoding="utf-8")
+                ed.close_popups()
+                if post.get("worksheet_pdf_url"):
+                    ed.move_to_end()
+                    page.keyboard.insert_text(post["worksheet_pdf_url"])
+                    page.keyboard.press("Enter")
+            return
         ed.upload_image(images[name])
         if name not in SMALL_CENTERED:
             return

@@ -18,20 +18,23 @@ Set-Location $Root
 # Hidden: 까만 창 없이 실행(자주 도는 작업용, scripts\run_hidden.vbs로 감싼다)
 $Schedule = @(
     @{ Name = "PerpBotPaper";                  Bat = "run_perp_paper.bat";       Arg = "";                  Times = @("01:05"); Hours = 0.5; Wake = $false; Every = 4; Desc = "무기한 선물 봇 모의투자(4시간마다)" }
-    @{ Name = "BloggerAutoPost";               Bat = "run_blogger_daily.bat";    Arg = "";                  Times = @("03:00"); Hours = 6;   Wake = $true;  Desc = "구글 블로거" }
-    @{ Name = "NaverAutoPost-edu";             Bat = "run_daily.bat";            Arg = "--profile edu";     Times = @("06:00", "11:00"); Hours = 9; Wake = $true; Desc = "네이버 교육 블로그(11:00은 막힌 날 재시도)" }
+    @{ Name = "BloggerAutoPost";               Bat = "run_blogger_daily.bat";    Arg = "";                  Times = @("03:00"); Hours = 6;   Wake = $true;  Desc = "구글 블로거 1편째" }
+    @{ Name = "NaverAutoPost-edu";             Bat = "run_daily.bat";            Arg = "--profile edu";     Times = @("06:00", "11:00"); Hours = 9; Wake = $true; Desc = "네이버 교육 블로그 매일 글(A·C·D·E, 11:00은 막힌 날 재시도)" }
     @{ Name = "NaverAutoPost-invest";          Bat = "run_daily.bat";            Arg = "--profile invest";  Times = @("07:00", "10:00"); Hours = 9; Wake = $true; Desc = "네이버 투자 블로그(10:00은 막힌 날 재시도)" }
     @{ Name = "MarketDashboard";               Bat = "run_market_dashboard.bat"; Arg = "";                  Times = @("07:40"); Hours = 1;   Wake = $false; Days = @("Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"); Desc = "시장 대시보드(화~토)" }
     @{ Name = "TistoryKeepAlive";              Bat = "run_tistory_keepalive.bat"; Arg = "";                 Times = @("07:50", "16:20", "21:50"); Hours = 0.5; Wake = $true; Hidden = $true; Desc = "티스토리 로그인 유지 점검(발행·통계 전, 풀렸으면 스스로 다시 로그인)" }
     @{ Name = "TistoryAutoPost";               Bat = "run_tistory_daily.bat";    Arg = "";                  Times = @("08:30"); Hours = 8;   Wake = $true;  Desc = "티스토리 1편째" }
     @{ Name = "NaverAutoPost-market";          Bat = "run_daily.bat";            Arg = "--profile market";  Times = @("17:30", "19:30"); Hours = 5; Wake = $true; Days = @("Monday", "Tuesday", "Wednesday", "Thursday", "Friday"); Desc = "네이버 투자 블로그 매일 시황(월~금 한국장 마감 뒤, 19:30은 막힌 날 재시도)" }
+    @{ Name = "BloggerAutoPost2";              Bat = "run_blogger_daily.bat";    Arg = "--slot trend";      Times = @("14:10"); Hours = 6;   Wake = $true;  Desc = "구글 블로거 2편째(한국 최신 트렌드)" }
     @{ Name = "NaverAutoPost-childhood";       Bat = "run_daily.bat";            Arg = "--profile childhood"; Times = @("12:00", "15:00"); Hours = 9; Wake = $true; Desc = "네이버 유아 블로그(15:00은 막힌 날 재시도)" }
+    @{ Name = "NaverAutoPost-edu-series";      Bat = "run_daily.bat";            Arg = "--profile edu_series"; Times = @("16:30"); Hours = 6; Wake = $true; Days = @("Monday", "Wednesday", "Friday"); Desc = "교육 블로그 '저경력 교사 필수' 시리즈(월·수·금)" }
+    @{ Name = "NaverAutoPost-worksheet";       Bat = "run_daily.bat";            Arg = "--profile worksheet"; Times = @("16:00"); Hours = 6; Wake = $true; Days = @("Tuesday", "Thursday", "Saturday"); Desc = "유아 블로그 무료 활동지 나눔(화·목·토, 활동지 제작·검수 포함)" }
     @{ Name = "TistoryAutoPost2";              Bat = "run_tistory_daily.bat";    Arg = "--slot 2";          Times = @("17:00"); Hours = 8;   Wake = $true;  Desc = "티스토리 2편째" }
     @{ Name = "NaverAutoPost-place";           Bat = "run_daily.bat";            Arg = "--profile place";   Times = @("18:10"); Hours = 4;   Wake = $true;  Desc = "유아 블로그 '아이와 가볼 곳'(places_inbox에 새 장소 폴더가 있는 날만)" }
     @{ Name = "NaverNeighbors";                Bat = "run_neighbors.bat";        Arg = "";                  Times = @("19:00"); Hours = 2;   Wake = $true;  Desc = "네이버 이웃 후보 추천" }
     @{ Name = "NaverAutoPost-Social-edu";      Bat = "run_social.bat";           Arg = "--profile edu";     Times = @("20:00"); Hours = 2;   Wake = $true;  Desc = "교육 블로그 인스타·쓰레드" }
     @{ Name = "NaverAutoPost-Social-childhood"; Bat = "run_social.bat";          Arg = "--profile childhood"; Times = @("21:00"); Hours = 2; Wake = $true; Desc = "유아 블로그 인스타·쓰레드" }
-    @{ Name = "GrowthLab";                     Bat = "run_growth_lab.bat";       Arg = "";                  Times = @("22:30"); Hours = 3;   Wake = $true;  Desc = "성장 실험실: 투자·티스토리 통계 수집(일요일엔 주간 리뷰)" }
+    @{ Name = "GrowthLab";                     Bat = "run_growth_lab.bat";       Arg = "";                  Times = @("22:30"); Hours = 3;   Wake = $true;  Desc = "성장 실험실: 투자·티스토리·교육·유아 통계 수집(일요일엔 투자·티스토리 주간 리뷰)" }
     @{ Name = "QuestBoard";                    Bat = "run_quest_board.bat";      Arg = "--notify";          Times = @("23:40"); Hours = 0.5; Wake = $false; Desc = "퀘스트 보드: 오늘 작업 결과 정리·텔레그램 요약" }
     @{ Name = "QuestBoardRefresh";             Bat = "run_quest_board_refresh.bat"; Arg = "";             Times = @("00:05"); Hours = 0.25; Wake = $false; Every = 1; Hidden = $true; Desc = "퀘스트 보드 화면 매시간 갱신(창 없이)" }
 )

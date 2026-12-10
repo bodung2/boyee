@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 
 from .profiles import Profile
 
 IMAGE_MARKER = re.compile(r"(?:<p>\s*)?\[\[IMAGE:(\w+)\]\](?:\s*</p>)?")
+ATTACH_NAME = "worksheet_pdf"     # 무료 활동지 나눔글의 PDF 첨부파일 자리(이미지 표시와 같은 모양으로 쓴다)
 
 # 자동 발행 글에 남아 있으면 안 되는 자리표시자·초안용 문구
 FORBIDDEN_PHRASES = [
@@ -18,6 +20,7 @@ MIN_BODY_CHARS = 1500
 MIN_SOURCES = 10
 MIN_PRIMARY_SOURCES = 2
 MIN_CLAIMS = 5
+_AGE = re.compile(r"\d+\s*(?:~\s*\d+\s*)?(?:살|세|개월)")
 MIN_PHOTOS_IN_POST = 2      # 직접 찍은 사진으로 쓰는 글(장소 글)의 본문 사진 최소 장수
 
 
@@ -136,10 +139,11 @@ def fix_card_marker(body_html: str) -> tuple[str, bool]:
 
 def validate(post: dict, profile: Profile | None = None, after_factcheck: bool = False) -> list[str]:
     """발행을 막아야 하는 문제 목록. 비어 있으면 통과.
-    after_factcheck: 팩트체크가 틀린 문장을 지운 뒤라 분량 기준은 기본값(MIN_BODY_CHARS)만 본다
+    after_factcheck: 팩트체크가 틀린 문장을 지운 뒤라 분량 기준은 기본값(MIN_BODY_CHARS)까지만 본다(더 짧은 글 프로필은 그 기준)
     (분량 때문에 검수까지 끝난 글을 버리지 않게)."""
     errors: list[str] = []
-    for key in ("title", "body_html", "tags", "sources", "claims", "thumbnail", "card"):
+    card_on = profile.summary_card if profile else True
+    for key in ("title", "body_html", "tags", "sources", "claims", "thumbnail") + (("card",) if card_on else ()):
         if not post.get(key):
             errors.append(f"필수 항목 없음: {key}")
     if errors:
@@ -150,14 +154,24 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
     if len(title) > max_title:
         errors.append(f"제목이 너무 깁니다({len(title)}자 > {max_title}자). 검색어로 시작하는 짧은 질문으로 줄이세요")
 
+    if profile and profile.off_topic and re.search(profile.off_topic, f"{title} {post.get('topic', '')}"):
+        errors.append(f"이 블로그 주제가 아닙니다: '{title}' — {profile.off_topic_note or profile.off_topic}")
+    if profile and profile.lanes and str(post.get("lane") or "").strip().upper()[:1] not in profile.lanes:
+        errors.append(f"이 글의 갈래({post.get('lane') or '-'})는 여기서 쓰지 않습니다 — {profile.lanes_note or profile.lanes}")
     if profile and profile.title_pattern and not re.search(profile.title_pattern, title):
         errors.append(f"제목 형식이 다릅니다: '{title}' (이 블로그는 '{profile.title_pattern}' 형식으로 시작해야 합니다)")
 
     body = post["body_html"]
     markers = [m.group(1) for m in IMAGE_MARKER.finditer(body)]
-    if markers.count("card") != 1:
+    if card_on and markers.count("card") != 1:
         errors.append(f"[[IMAGE:card]] 표시는 정확히 1번이어야 합니다(현재 {markers.count('card')}번)")
+    if not card_on and markers.count("card"):
+        errors.append("이 글에는 요약 카드([[IMAGE:card]])를 넣지 않습니다")
     illust_names = {i.get("name") for i in post.get("illustrations") or []} | photo_names(post)
+    if profile and profile.worksheet:
+        illust_names |= {ATTACH_NAME}
+        if markers.count(ATTACH_NAME) != 1:
+            errors.append(f"PDF 첨부 자리([[IMAGE:{ATTACH_NAME}]])는 정확히 1번이어야 합니다(현재 {markers.count(ATTACH_NAME)}번)")
     unknown = sorted(set(markers) - {"card", "infographic"} - illust_names)  # 인포그래픽은 발행 직전에 넣는다
     if unknown:
         errors.append(f"알 수 없는 이미지 표시: {unknown}")
@@ -166,14 +180,15 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
         errors.append(f"이미지 표시가 중복됩니다: {dupes}")
 
     text = html_to_text(IMAGE_MARKER.sub("", body))
-    everything = "\n".join([title, text, str(post["thumbnail"]), str(post["card"])])
+    everything = "\n".join([title, text, str(post["thumbnail"]), str(post.get("card", ""))])
     for phrase in FORBIDDEN_PHRASES:
         if phrase in everything:
             errors.append(f"자리표시자/초안 문구가 남아 있습니다: '{phrase}'")
     for phrase in profile.extra_forbidden if profile else ():
         if _affirmative_use(everything, phrase):
             errors.append(f"금지 표현이 있습니다: '{phrase}'")
-    min_body = profile.min_body_chars if profile and not after_factcheck else MIN_BODY_CHARS
+    min_body = (min(profile.min_body_chars, MIN_BODY_CHARS) if after_factcheck else profile.min_body_chars) \
+        if profile else MIN_BODY_CHARS
     if len(text) < min_body:
         errors.append(f"본문이 너무 짧습니다({len(text)}자 < {min_body}자)")
 
@@ -188,13 +203,18 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
     if len(post["claims"]) < min_claims:
         errors.append(f"검증 대상 사실이 {min_claims}개 미만입니다")
     if profile and profile.photos:
+        # 장소 글 제목·썸네일에 우리 아이 나이(4살·2살)를 넣지 않는다: 검색에 도움이 안 되고 글을 좁게 보이게 한다
+        shown = " ".join([title, json.dumps(post["thumbnail"], ensure_ascii=False)])
+        ages = sorted(set(_AGE.findall(shown)))
+        if ages:
+            errors.append(f"제목·썸네일에 아이 나이가 있습니다({', '.join(ages)}). 나이는 본문에만 쓰고 제목·썸네일에서는 빼세요")
         used = [m for m in markers if m in photo_names(post)]
         if len(used) < MIN_PHOTOS_IN_POST:
             errors.append(f"본문에 넣은 사진이 {len(used)}장입니다(최소 {MIN_PHOTOS_IN_POST}장, photos.json의 이름으로 "
                           "<p>[[IMAGE:photo_01]]</p>처럼 넣기)")
 
     thumb = post["thumbnail"]
-    if profile and profile.thumbnail_style in ("childhood", "bold", "photo"):
+    if profile and profile.thumbnail_style in ("childhood", "bold", "photo", "edu_scene"):
         lines = thumb.get("main_lines") or []
         if not 1 <= len(lines) <= 3:
             errors.append(f"썸네일 메인은 1~3줄이어야 합니다(현재 {len(lines)}줄)")
@@ -206,8 +226,8 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
         errors.append(f"썸네일 메인 문구가 깁니다({len(thumb['main'])}자)")
     if len(thumb.get("sub", "")) > 26:
         errors.append(f"썸네일 보조 문구가 깁니다({len(thumb['sub'])}자)")
-    bullets = post["card"].get("bullets") or []
-    if not 3 <= len(bullets) <= 6:
+    bullets = (post.get("card") or {}).get("bullets") or []
+    if card_on and not 3 <= len(bullets) <= 6:
         errors.append(f"카드 요점은 3~6개여야 합니다(현재 {len(bullets)}개)")
     if not post["tags"]:
         errors.append("태그가 없습니다")

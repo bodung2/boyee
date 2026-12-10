@@ -10,6 +10,7 @@
   python -m naver_autopost social-check --profile edu        인스타·쓰레드 토큰·계정 확인
   python -m naver_autopost sheets-auth                       최초 1회 구글 시트 쓰기 승인(이웃 후보 추천용)
   python -m naver_autopost neighbors --profile childhood     이웃 후보 5곳을 콘텐츠 관리 시트에 추가
+  python -m naver_autopost place-redo 글주소                 지운 '아이와 가볼 곳' 글을 다시 쓰게 준비(폴더를 되돌림)
 """
 from __future__ import annotations
 
@@ -52,6 +53,13 @@ def main(argv: list[str] | None = None) -> int:
     run_p = with_profile(sub.add_parser("run"))
     run_p.add_argument("--dry-run", action="store_true", help="발행 버튼은 누르지 않는다")
     run_p.add_argument("--force", action="store_true", help="오늘 이미 발행했어도 한 편 더 발행")
+    run_p.add_argument("--day", help="자정을 넘겨 다시 쓸 때 그날 폴더(YYYY-MM-DD)를 이어서 쓴다")
+    rst = with_profile(sub.add_parser("restyle"))
+    rst.add_argument("--day", required=True, help="다시 다듬을 글 날짜 YYYY-MM-DD(옛 글은 블로그에서 지운 뒤)")
+    rst.add_argument("--no", type=int, help="시리즈 번호(기본: 지난 시리즈 글 수 + 1)")
+    rst.add_argument("--publish", action="store_true", help="고친 뒤 바로 검수·발행까지")
+    rth = with_profile(sub.add_parser("rethumb"))
+    rth.add_argument("--day", required=True, help="썸네일을 다시 그릴 글 날짜 YYYY-MM-DD")
     prev = with_profile(sub.add_parser("preview"))
     prev.add_argument("dir", type=Path)
     rec = with_profile(sub.add_parser("record"))
@@ -61,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     hc = with_profile(sub.add_parser("history-check"))
     hc.add_argument("--days", type=int, default=7, help="최근 며칠을 볼지(기본 7)")
     hc.add_argument("--fix", action="store_true", help="제목으로 찾은 글을 자동 발행 기록으로 바로잡는다")
+    redo = sub.add_parser("place-redo")
+    redo.add_argument("target", help="지운 '아이와 가볼 곳' 글 주소 또는 발행 날짜(YYYY-MM-DD)")
     forget = with_profile(sub.add_parser("forget"))
     forget.add_argument("target", help="지운 글 주소 또는 날짜(YYYY-MM-DD)")
     imp = with_profile(sub.add_parser("import-history"))
@@ -76,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     nb.add_argument("--force", action="store_true", help="오늘 이미 추천했어도 한 번 더")
     sub.add_parser("sheets-auth")
     args = parser.parse_args(argv)
-    cfg = Config.load(getattr(args, "profile", profiles.DEFAULT_PROFILE))
+    cfg = Config.load("place" if args.cmd == "place-redo" else getattr(args, "profile", profiles.DEFAULT_PROFILE))
 
     if args.cmd == "login":
         from .publisher import login
@@ -119,7 +129,21 @@ def main(argv: list[str] | None = None) -> int:
         return _capture_style(cfg, args.url, push=not args.no_push)
     if args.cmd == "run":
         from .pipeline import run
-        return run(cfg, dry_run=args.dry_run, force=args.force)
+        return run(cfg, dry_run=args.dry_run, force=args.force, day=args.day)
+    if args.cmd == "rethumb":
+        from .pipeline import rethumb, setup_logging
+        setup_logging(cfg, f"{cfg.profile.name}-{args.day}")
+        print(rethumb(cfg, args.day))
+        return 0
+    if args.cmd == "restyle":
+        from .pipeline import restyle, run, setup_logging
+        setup_logging(cfg, f"{cfg.profile.name}-{args.day}")
+        lines = restyle(cfg, args.day, args.no)
+        for line in lines:
+            print(line)
+        if lines and lines[0].startswith("이미 새 형식으로 발행"):
+            return 0
+        return run(cfg, day=args.day) if args.publish else 0
     if args.cmd == "preview":
         from . import content
         from .pipeline import render_images
@@ -168,6 +192,17 @@ def main(argv: list[str] | None = None) -> int:
         from . import history
         print(f"  {cfg.blog_id}: {history.sync(cfg.history_file, cfg.blog_id)}")
         print(f"  이력 파일에 있는 글: {len(history.load(cfg.history_file))}편 ({cfg.history_file})")
+        return 0
+    if args.cmd == "place-redo":
+        from .pipeline import redo_place
+        try:
+            for line in redo_place(cfg, args.target):
+                print(f"  {line}")
+        except ValueError as e:
+            print(f"  {e}")
+            return 1
+        print("  → 블로그에서 원래 글을 지웠는지 확인한 뒤 `scripts\\run_daily.bat --profile place`로 다시 쓰세요"
+              "(10분쯤 기다려야 할 수 있습니다). 그냥 두면 오늘 18:10 예약 작업이 다시 씁니다.")
         return 0
     if args.cmd == "forget":
         from . import history

@@ -1,10 +1,11 @@
 """사용법:
   python -m growth_lab daily                 매일: 통계·검색 순위 수집(예약 작업). 리뷰 요일(기본 일요일)이면 주간 리뷰까지
-  python -m growth_lab collect [--blog invest]   수집만
+  python -m growth_lab collect [--blog invest]   수집만(교육·유아는 LAB_WATCH_BLOGS로 조회수만 모은다)
   python -m growth_lab review [--blog invest] [--no-claude]   주간 리뷰를 지금 실행(--no-claude: 판정·장부만)
   python -m growth_lab status [--blog invest]    장부 요약(주제 상태·무덤·탐색 후보·실험·제안)
   python -m growth_lab brief --blog invest       오늘 글쓰기에 넘길 안내문 미리 보기
   python -m growth_lab diagnose --blog invest [--no-push]   통계 화면 구조 진단(조회수를 못 찾을 때)
+  python -m growth_lab export --blog edu [--no-collect]   지금 조회수를 모아 분석 자료를 구글 드라이브(lab_export_edu.md)에 올리기
   python -m growth_lab approve 투3 [--text "고친 문장"]   제안 승인(투=투자, 티=티스토리) / reject 투3: 거절
 
 주간 보고는 diagnostics/growth/<블로그>/weekly.md로 GitHub에 올라간다(글 제목·주소 없이, LAB_PUSH_REPORT=false로 끔).
@@ -16,6 +17,7 @@ import argparse
 import logging
 import os
 import sys
+from contextlib import ExitStack
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -26,7 +28,9 @@ from .config import BLOGS, LabConfig
 log = logging.getLogger("growth_lab")
 WEEKDAYS = {"월": 0, "화": 1, "수": 2, "목": 3, "금": 4, "토": 5, "일": 6}
 # 통계 화면은 발행과 같은 크롬 프로필을 쓴다 → 그 블로그가 발행 중이면 건너뛴다(프로필은 동시에 못 연다).
-BLOG_LOCK = {"invest": ".run-invest.lock", "tistory": ".run-tistory.lock"}
+# 같은 블로그(같은 크롬 프로필)에 올리는 프로필(투자↔시황, 유아↔장소)이 돌고 있어도 건너뛴다.
+BLOG_LOCK = {"invest": (".run-invest.lock", ".run-market.lock"), "tistory": (".run-tistory.lock",),
+             "edu": (".run-edu.lock",), "childhood": (".run-childhood.lock", ".run-place.lock")}
 
 
 def _setup_logging(cfg: LabConfig, today: str) -> None:
@@ -53,7 +57,9 @@ def collect_all(cfg: LabConfig, blogs: list[str], today: str) -> list[str]:
     notes = []
     for blog in blogs:
         try:
-            with _Lock(cfg.log_dir / BLOG_LOCK[blog]):
+            with ExitStack() as locks:
+                for name in BLOG_LOCK.get(blog, (f".run-{blog}.lock",)):
+                    locks.enter_context(_Lock(cfg.log_dir / name))
                 snap = metrics.collect(blog, cfg, today)
             if not snap.get("logged_in", True):
                 notes.append(f"[{BLOGS[blog].label}] 로그인이 풀려 통계를 못 읽었습니다(발행 쪽 login 명령으로 다시 로그인)")
@@ -75,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("proposal", help="제안 번호(예: 투3, 티2)")
         p.add_argument("--text", default="", help="승인하면서 규칙 문장을 고칠 때")
+    exp = sub.add_parser("export")
+    exp.add_argument("--blog", choices=list(BLOGS), required=True)
+    exp.add_argument("--no-collect", action="store_true", help="지금 모으지 않고 이미 모은 자료만 내보낸다")
     for name in ("daily", "collect", "review", "status", "brief", "diagnose"):
         p = sub.add_parser(name)
         p.add_argument("--blog", choices=list(BLOGS), help="한 블로그만(기본: LAB_BLOGS 전체)")
@@ -93,6 +102,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "status":
         return _status(cfg, blogs)
+    if args.cmd == "export":
+        _setup_logging(cfg, today)
+        from . import export
+        if not args.no_collect:
+            for note in collect_all(cfg, [args.blog], today):
+                print(note)
+        path = export.run(args.blog, cfg, today)
+        print(f"분석 자료를 구글 드라이브에 올렸습니다: {export.drive_name(args.blog)} (이 PC: {path})")
+        return 0
     if args.cmd in ("approve", "reject"):
         return _decide(cfg, args.proposal, "승인" if args.cmd == "approve" else "거절", args.text, today)
     _setup_logging(cfg, today)
@@ -114,11 +132,13 @@ def main(argv: list[str] | None = None) -> int:
             notes += _apply_decisions(cfg, blogs, today)
             if args.cmd in ("daily", "collect"):
                 notes += collect_all(cfg, blogs, today)
+                notes += _blogger_index(cfg, today)
+                notes += _export_watch(cfg, today)
             weekday = WEEKDAYS.get(os.environ.get("LAB_REVIEW_WEEKDAY", "일").strip()[:1], 6)
             weekly = args.cmd == "review" or (args.cmd == "daily" and datetime.now(KST).weekday() == weekday)
             if weekly:
                 _pull_telegram(cfg)
-                for blog in blogs:
+                for blog in [b for b in blogs if b not in cfg.watch_only]:   # 조회수만 모으는 블로그는 리뷰하지 않는다
                     review.run(blog, cfg, today, use_claude=not getattr(args, "no_claude", False), idents=_idents())
             if notes:
                 send_text(cfg.telegram_bot_token, cfg.telegram_chat_id, "[성장 실험실]\n" + "\n".join(notes))
@@ -135,6 +155,38 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("성장 실험실 실패")
         send_text(cfg.telegram_bot_token, cfg.telegram_chat_id, f"[성장 실험실 실패] {today}\n{e}")
         return 1
+
+
+def _export_watch(cfg: LabConfig, today: str) -> list[str]:
+    """실험실이 조회수를 모으는 모든 블로그(투자·티스토리·교육·유아)의 분석 자료를 매일 주인 드라이브
+    (lab_export_<블로그>.md)에 올린다.
+    Claude가 대화에서 읽어 분석한다. LAB_EXPORT_DRIVE=false로 끈다."""
+    if os.environ.get("LAB_EXPORT_DRIVE", "true").strip().lower() in ("0", "false", "no", "off"):
+        return []
+    from . import export
+    notes = []
+    for blog in cfg.blogs:
+        try:
+            export.run(blog, cfg, today)
+        except Exception as e:  # noqa: BLE001 - 드라이브에 못 올려도 수집은 그대로
+            log.warning("[%s] 분석 자료 드라이브 업로드 실패: %s", BLOGS[blog].label, e)
+            notes.append(f"[{BLOGS[blog].label}] 분석 자료를 드라이브에 올리지 못했습니다: {str(e)[:150]}")
+    return notes
+
+
+def _blogger_index(cfg: LabConfig, today: str) -> list[str]:
+    """구글 블로거 색인 감시(조회수 실험 전 단계). 블로거를 쓰지 않거나 BLOGGER_INDEX_WATCH=false면 건너뛴다."""
+    if not (cfg.history_dir / "published_blogger.json").exists() or \
+            os.environ.get("BLOGGER_INDEX_WATCH", "true").strip().lower() in ("0", "false", "no", "off"):
+        return []
+    try:
+        from blogger_autopost import index_watch
+        from blogger_autopost.config import BloggerConfig
+        index_watch.run(BloggerConfig.load(), today)
+        return []
+    except Exception as e:  # noqa: BLE001 - 색인 감시가 실패해도 다른 수집은 그대로
+        log.warning("블로거 색인 감시 실패: %s", e)
+        return [f"[구글 블로거] 색인 확인 실패: {str(e)[:200]}"]
 
 
 def _idents() -> list[str]:

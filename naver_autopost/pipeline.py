@@ -211,24 +211,25 @@ def _mark(out_dir: Path, **flags) -> None:
     _save_json(out_dir / "stage.json", {**_stage(out_dir), **flags})
 
 
-def _load_fixed(post_path: Path) -> dict:
+def _load_fixed(post_path: Path, card: bool = True) -> dict:
     post = _load_post(post_path)
-    post["body_html"], moved = content.fix_card_marker(post["body_html"])
-    if moved:
-        log.info("요약 카드 자리([[IMAGE:card]])를 맞췄습니다")
+    if card:
+        post["body_html"], moved = content.fix_card_marker(post["body_html"])
+        if moved:
+            log.info("요약 카드 자리([[IMAGE:card]])를 맞췄습니다")
     _save_json(post_path, post)
     return post
 
 
 def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
     """구조 검사. 떨어지면 글을 버리기 전에 같은 글을 한 번 고치게 한다(출처 부족 같은 형식 문제로 주제를 날리지 않게)."""
-    post = _load_fixed(post_path)
+    post = _load_fixed(post_path, cfg.profile.summary_card)
     errors = content.validate(post, cfg.profile)
     if not errors:
         return post
     log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors))
     generate.repair_post(cfg, out_dir, errors)
-    post = _load_fixed(post_path)
+    post = _load_fixed(post_path, cfg.profile.summary_card)
     errors = content.validate(post, cfg.profile)
     if errors:
         raise Rejected("구조 검증 실패:\n- " + "\n- ".join(errors))
@@ -266,6 +267,21 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
     stage = _stage(out_dir) if resume else {}
     if place is not None and not (out_dir / "photos.json").exists():
         places.prepare(place, out_dir, models_dir=cfg.data_dir / "models")
+    if cfg.profile.worksheet and not stage.get("worksheet"):
+        from worksheets.build import WorksheetRejected, build as build_worksheet, prepared_dir
+        ready_set = prepared_dir(cfg, today)
+        if (ready_set / "worksheet.json").exists() and not feedback:
+            # 전날 밤 미리 만들어 둔 활동지(python -m worksheets prepare): 그대로 가져와 나눔글만 쓴다
+            out_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(ready_set, out_dir, dirs_exist_ok=True)
+            shutil.rmtree(ready_set, ignore_errors=True)
+            log.info("미리 만들어 둔 활동지를 씁니다: %s", ready_set)
+        else:
+            try:
+                build_worksheet(cfg, out_dir, today, feedback)
+            except WorksheetRejected as e:
+                raise Rejected(str(e)) from e
+        _mark(out_dir, worksheet=True)
     if not stage.get("written"):
         try:
             generate.write_post(cfg, out_dir, today, feedback)
@@ -353,7 +369,9 @@ def produce(cfg: Config, today: str, out_dir: Path, place: "places.Folder | None
             return post
 
     feedback = ""
-    resume = _stage(out_dir).get("written") and (out_dir / "post.json").exists()
+    stage0 = _stage(out_dir)
+    # 글을 이미 썼거나, 활동지(무료 활동지 나눔)를 이미 만들어 둔 폴더는 버리지 않고 이어서 한다
+    resume = (stage0.get("written") and (out_dir / "post.json").exists()) or bool(stage0.get("worksheet"))
     deadline = datetime.now(KST) + timedelta(minutes=cfg.limit_wait_max_min)
     for attempt in range(1, cfg.max_attempts + 1):
         if not resume and out_dir.exists() and any(out_dir.iterdir()):
@@ -407,8 +425,10 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
         stem = "".join(ch for ch in str(names.get(key) or default) if ch not in '\\/:*?"<>|').strip() or default
         return out_dir / f"{stem}.png"
 
-    if cfg.profile.thumbnail_style == "bold":
-        tone = images.invest_tone(post.get("lane"))
+    if cfg.profile.thumbnail_style in ("bold", "edu_scene"):
+        # edu_scene: 교육 블로그 시리즈 글(저경력 교사 필수)도 투자 블로그처럼 본문 그림 위에 글씨(색은 교육 레인 색)
+        tone = images.edu_tone(post.get("lane")) if cfg.profile.thumbnail_style == "edu_scene" \
+            else images.invest_tone(post.get("lane"))
         # 홈피드용: 검수를 통과한 첫 일러스트 장면 위에 질문 글씨를 얹는다(새 그림을 만들지 않음). 없으면 단색.
         scene = next((out_dir / f"{i.get('name')}.png" for i in post.get("illustrations") or []
                       if (out_dir / f"{i.get('name')}.png").exists()), None)
@@ -416,7 +436,7 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
         imgs = {
             "thumbnail": (images.make_thumbnail_scene(post["thumbnail"], scene, thumb_out, tone) if scene
                           else images.make_thumbnail_childhood(post["thumbnail"], None, thumb_out, tone=tone)),
-            "card": images.make_card(post["card"], fname("card", "card"), tone=tone),
+            **({"card": images.make_card(post["card"], fname("card", "card"), tone=tone)} if post.get("card") else {}),
         }
     elif cfg.profile.thumbnail_style == "photo":
         # 직접 찍은 대표 사진 위에 질문 글씨를 얹는다(검수를 통과한 사진만). 사진이 없으면 단색.
@@ -427,20 +447,25 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
         imgs = {
             "thumbnail": (images.make_thumbnail_scene(post["thumbnail"], out_dir / f"{cover}.jpg", thumb_out, tone)
                           if cover else images.make_thumbnail_childhood(post["thumbnail"], None, thumb_out, tone=tone)),
-            "card": images.make_card(post["card"], fname("card", "card"), tone=tone),
+            **({"card": images.make_card(post["card"], fname("card", "card"), tone=tone)} if post.get("card") else {}),
         }
     elif cfg.profile.thumbnail_style == "childhood":
         tone = images.childhood_tone(post.get("domain"))
+        # 2026-11-22 블로그 주인 결정: 투자 블로그처럼 검수를 통과한 첫 일러스트 장면 위에 질문 글씨를 얹는다
+        # (홈피드에서 눈에 띄게). 일러스트가 없으면 예전 단색 썸네일.
+        scene = next((out_dir / f"{i.get('name')}.png" for i in post.get("illustrations") or []
+                      if (out_dir / f"{i.get('name')}.png").exists()), None)
+        thumb_out = fname("thumbnail", "thumbnail")
         imgs = {
-            "thumbnail": images.make_thumbnail_childhood(post["thumbnail"], post.get("domain"),
-                                                         fname("thumbnail", "thumbnail")),
-            "card": images.make_card(post["card"], fname("card", "card"), tone=tone),
+            "thumbnail": (images.make_thumbnail_scene(post["thumbnail"], scene, thumb_out, tone) if scene
+                          else images.make_thumbnail_childhood(post["thumbnail"], post.get("domain"), thumb_out)),
+            **({"card": images.make_card(post["card"], fname("card", "card"), tone=tone)} if post.get("card") else {}),
         }
     else:
         tone = images.edu_tone(post.get("lane"))          # 주제 레인마다 다른 색
         imgs = {
             "thumbnail": images.make_thumbnail(post["thumbnail"], fname("thumbnail", "thumbnail"), tone=tone),
-            "card": images.make_card(post["card"], fname("card", "card"), tone=tone),
+            **({"card": images.make_card(post["card"], fname("card", "card"), tone=tone)} if post.get("card") else {}),
         }
     for ill in post.get("illustrations") or []:
         path = out_dir / f"{ill.get('name')}.png"
@@ -460,6 +485,17 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
             named = out_dir / f"{infographic.NAME}_{images.INFOGRAPHIC_WIDTH}.png"
         # 원본(고해상도)은 두고, 올릴 파일만 가로 600px로 줄인다(세로는 비율대로).
         imgs[infographic.NAME] = images.fit_width(info, named, images.INFOGRAPHIC_WIDTH)
+    if not cfg.profile.summary_card:
+        imgs.pop("card", None)
+    if cfg.profile.worksheet:                       # 무료 활동지 PDF는 이미지처럼 자리를 잡아 첨부파일로 올린다
+        try:
+            ws = json.loads((out_dir / "worksheet.json").read_text(encoding="utf-8"))
+            pdf = out_dir / ws.get("pdf_file", "")
+            if ws.get("pdf_file") and pdf.exists():
+                imgs[content.ATTACH_NAME] = pdf
+            post["worksheet_pdf_url"] = ws.get("pdf_url", "")
+        except (OSError, ValueError) as e:
+            log.warning("활동지 정보를 읽지 못했습니다: %s", e)
     # 본문에 표시가 남아 있는데 파일이 없는 이미지는 지운다(발행 중 오류 방지).
     missing = {m.group(1) for m in content.IMAGE_MARKER.finditer(post["body_html"])} - set(imgs)
     post["body_html"] = content.remove_markers(post["body_html"], missing)
@@ -488,6 +524,8 @@ def _preflight(cfg: Config) -> None:
             raise RuntimeError(".env에 GEMINI_API_KEY가 없습니다(Gemini 일러스트 생성에 필요)")
         if cfg.image_backend == "openai" and not cfg.openai_api_key:
             raise RuntimeError(".env에 OPENAI_API_KEY가 없습니다(IMAGE_BACKEND=openai)")
+    if cfg.profile.worksheet and cfg.image_backend == "codex" and not shutil.which(cfg.codex_bin):
+        raise RuntimeError("Codex CLI를 찾지 못했습니다(활동지 원화 생성에 필요)")
     if cfg.gpt_factcheck:
         has_codex = cfg.factcheck_backend == "codex" and shutil.which(cfg.codex_bin)
         if not has_codex and not cfg.openai_api_key:
@@ -533,6 +571,43 @@ def _pick_place(cfg: Config, out_dir: Path) -> "places.Folder | None":
     return folder
 
 
+def redo_place(cfg: Config, target: str) -> list[str]:
+    """블로그에서 지운 장소 글을 다시 쓰게 준비한다(글 주소 또는 발행 날짜).
+    발행 이력에서 빼고, _발행됨으로 옮긴 사진 폴더를 places_inbox로 되돌리고, 그날 만든 글 폴더는 옆으로 치운다
+    (그대로 두면 이미 검수를 통과한 옛 글을 다시 올린다)."""
+    key = target.strip().rstrip("/")
+    entries = [e for e in history.load(cfg.history_file) if e.get("place_folder")
+               and (history._norm_url(e.get("url", "")) == history._norm_url(key) or e.get("date") == key)]
+    if not entries:
+        raise ValueError(f"'{target}'에 해당하는 '아이와 가볼 곳' 발행 이력이 없습니다(주소나 날짜를 확인하세요)")
+    entry = entries[-1]
+    name, day = str(entry["place_folder"]), str(entry.get("date", ""))
+    done_dir = cfg.places_inbox / places.DONE_DIR
+    moved = [d for d in (done_dir / f"{day} {name}", *sorted(done_dir.glob(f"{day} {name} (*)"), reverse=True))
+             if d.is_dir()]
+    back = cfg.places_inbox / name
+    if not moved and not back.is_dir():
+        raise ValueError(f"사진 폴더를 찾지 못했습니다: {done_dir / f'{day} {name}'}")
+    if moved and back.exists():
+        raise ValueError(f"places_inbox에 같은 이름의 폴더가 이미 있습니다: {back}. 이름을 바꾸거나 옮긴 뒤 다시 하세요")
+    lines = []
+    for e in history.remove(cfg.history_file, entry["url"]):
+        lines.append(f"발행 이력에서 뺐습니다: {e.get('date')} {e.get('title')}")
+    for other in sorted(cfg.data_dir.glob("published_*.json")):     # 같은 블로그의 유아 글 이력(내부 링크 후보)에서도
+        if other != cfg.history_file and history.remove(other, entry["url"]):
+            lines.append(f"{other.name}의 내부 링크 후보에서도 뺐습니다")
+    if moved:
+        shutil.move(str(moved[0]), str(back))
+        lines.append(f"사진 폴더를 되돌렸습니다: {back}")
+    out = cfg.output_dir / day
+    if day and out.exists():
+        stamp = datetime.now(KST).strftime("%H%M%S")
+        aside = out.with_name(f"{day}-redo-{stamp}")
+        shutil.move(str(out), str(aside))
+        lines.append(f"그날 만든 글 폴더를 옆으로 치웠습니다: {aside.name}")
+    return lines
+
+
 def _archive_place(cfg: Config, place: "places.Folder", today: str) -> str:
     try:
         moved = places.archive(place.path, cfg.places_inbox, today)
@@ -558,11 +633,66 @@ def retry_note(cfg: Config, now: datetime | None = None) -> str:
     return f"\n→ {cfg.retry_time}에 자동으로 한 번 더 시도합니다(멈춘 단계부터 이어서)."
 
 
-def run(cfg: Config, dry_run: bool = False, force: bool = False) -> int:
+def restyle(cfg: Config, day: str, number: int | None = None) -> list[str]:
+    """이미 발행한 글을 새 형식(제목·도입·썸네일)으로 고쳐 다시 발행할 준비를 한다(블로그 주인이 옛 글을 지움).
+    원문 확인·사실·출처는 그대로 두고 형식만 고치므로 처음부터 쓰는 것보다 훨씬 적게 든다.
+    - 그날 발행 기록을 지운다(다시 발행할 수 있게). 다른 이력 파일에서도 옛 주소를 뺀다.
+    - Claude(글쓰기 스킬 MODE=restyle)가 post.json의 형식만 고친다.
+    - 바뀐 문장만 다시 보도록 Claude 팩트체크 단계만 되돌린다(ChatGPT 교차검증은 이미 통과)."""
+    out_dir = cfg.output_dir / day
+    if not (out_dir / "post.json").exists() or not _stage(out_dir).get("written"):
+        raise ValueError(f"{out_dir}에 다듬을 글(post.json)이 없습니다")
+    done = history.published_on(cfg.history_file, day)
+    if done and cfg.profile.title_pattern and re.search(cfg.profile.title_pattern, str(done.get("title", ""))):
+        return [f"이미 새 형식으로 발행했습니다(다시 하지 않음): {done.get('title')} {done.get('url')}"]
+    lines = []
+    for e in history.remove(cfg.history_file, day):
+        lines.append(f"발행 기록에서 뺐습니다: {e.get('title')} {e.get('url', '')}")
+        for other in sorted(cfg.data_dir.glob("published_*.json")):
+            if e.get("url") and history.remove(other, e["url"]):
+                lines.append(f"{other.name}에서도 옛 주소를 뺐습니다")
+    if number is None:
+        number = 1 + sum(1 for e in history.load(cfg.history_file)
+                         if str(e.get("title", "")).startswith("[저경력 교사 필수") and e.get("date") != day)
+    generate.restyle_post(cfg, out_dir, number)
+    (out_dir / "ready.json").unlink(missing_ok=True)
+    _save_json(out_dir / "stage.json", {**_stage(out_dir), "claude_pass": False})
+    post = _load_post(out_dir / "post.json")
+    lines.append(f"새 형식으로 고쳤습니다: {post.get('title')}")
+    return lines
+
+
+def rethumb(cfg: Config, day: str, upload=None) -> Path:
+    """발행한 글의 썸네일을 지금 규칙(칩 번호를 원문자로)으로 다시 그려 드라이브 thumb_<프로필>_<날짜>.png로 올린다.
+    블로그 주인이 휴대폰에서 받아 글의 대표 이미지를 직접 바꾼다."""
+    out_dir = cfg.output_dir / day
+    post = _load_post(out_dir / "post.json")
+    thumb = dict(post["thumbnail"])
+    thumb["chip"] = re.sub(r"(\d+)\s*$", lambda m: generate.circled(int(m.group(1))), str(thumb.get("chip", "")))
+    title = re.sub(r"(시리즈 )(\d+)(\])", lambda m: m.group(1) + generate.circled(int(m.group(2))) + m.group(3),
+                   post.get("title", ""))
+    scene = next((out_dir / f"{i.get('name')}.png" for i in post.get("illustrations") or []
+                  if (out_dir / f"{i.get('name')}.png").exists()), None)
+    tone = images.edu_tone(post.get("lane")) if cfg.profile.thumbnail_style != "bold" else images.invest_tone(post.get("lane"))
+    path = out_dir / "thumbnail_redo.png"
+    if scene:
+        images.make_thumbnail_scene(thumb, scene, path, tone)
+    else:
+        images.make_thumbnail_childhood(thumb, None, path, tone=tone)
+    if upload is None:
+        from quest_board.drive import put as upload
+    upload(path.read_bytes(), f"thumb_{cfg.profile.name}_{day}.png", "image/png",
+           cfg.data_dir / f"drive_thumb_{cfg.profile.name}.json")
+    log.info("썸네일 다시 그림: 칩 '%s' / 바꿀 제목 '%s' → 드라이브 thumb_%s_%s.png", thumb["chip"], title,
+             cfg.profile.name, day)
+    return path
+
+
+def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None = None) -> int:
     # 브라우저 자동화는 무거우므로 필요할 때만 불러온다.
     from . import publisher
 
-    today = today_kst()
+    today = day or today_kst()
     label = f"{cfg.profile.label}"
     setup_logging(cfg, f"{cfg.profile.name}-{today}")
     try:
@@ -635,6 +765,9 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False) -> int:
                 cat_note += " ⚠️ 이 카테고리를 찾지 못해 기본 카테고리로 들어갔습니다"
             if not info_ok:
                 cat_note += "\n⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인)"
+            if post.get("_attached") is False:
+                cat_note += ("\n⚠️ PDF 첨부가 안 돼 드라이브 주소로 대신 넣었습니다" if post.get("worksheet_pdf_url")
+                             else "\n⚠️ PDF 첨부가 안 됐습니다. 글에 직접 첨부해 주세요(로그·attach-failed 화면 확인)")
             if dry_run:
                 notify.send(cfg, f"[{label} 자동발행 테스트] 최종 발행 직전까지 확인했습니다: {post['title']}\n{cat_note}")
                 return 0

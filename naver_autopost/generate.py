@@ -132,6 +132,15 @@ def _run_claude(cfg: Config, prompt: str, log_file: Path, light: bool = False,
         log.info("Claude 결과: %s", text.strip()[-300:])
 
 
+# 헤드리스 실행에서는 프로젝트 폴더 밖(윈도우 Temp 등)에 파일을 쓰거나 지울 권한이 없다.
+# 거기에 고칠 스크립트를 만들려다 막히면 Claude가 '계획만 세우고' 결과 파일 없이 끝난다(2026-11-11 장소 글 검수).
+FILE_RULES = (
+    "\n\n[파일 규칙] 파일은 OUTPUT_DIR 안에서만 만들고 고친다(Write·Edit 도구). OUTPUT_DIR 밖(윈도우 Temp 같은 임시 폴더)에는 "
+    "쓸 권한이 없어 실패한다. JSON을 고칠 파이썬 스크립트가 필요하면 OUTPUT_DIR 안에 만들어 실행하라. "
+    "파일을 지우는 명령은 쓰지 마라(남겨 둬도 된다). 끝내기 전에 결과 파일을 반드시 저장하라."
+)
+
+
 def _rel(path: Path) -> Path:
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
@@ -182,9 +191,47 @@ def _market_brief(cfg: Config, out_dir: Path, today: str) -> str:
     return f"MARKET_BRIEF={_rel(path)}\nDASHBOARD_URL={site}\n"
 
 
+VIEW_AGE = 7      # 발행 후 이 날수까지의 조회수 합으로 클러스터 성적을 본다
+
+
+def _views_brief(cfg: Config, out_dir: Path, today: str) -> str:
+    """성장 실험실이 모은 글별 일별 조회수(data/lab/daily_<프로필>.json)가 있으면, 발행 이력에 7일 조회수를 붙여
+    OUTPUT_DIR/views.json으로 넘긴다(클러스터를 이어 쓸지·접을지 판단용). 없거나 실패하면 빈 문자열."""
+    daily_path = cfg.data_dir / "lab" / f"daily_{cfg.profile.name}.json"
+    if not daily_path.exists():
+        return ""
+    try:
+        from datetime import date as _date, timedelta as _td
+
+        from . import history
+        daily = json.loads(daily_path.read_text(encoding="utf-8"))
+        fetched, posts = set(daily.get("fetched") or []), daily.get("posts") or {}
+        d0 = _date.fromisoformat(today)
+        rows = []
+        for e in history.load(cfg.history_file):
+            if e.get("source") != "autopost" or not e.get("url"):
+                continue
+            pub = _date.fromisoformat(str(e.get("date", ""))[:10])
+            key = e["url"].split("?")[0].split("#")[0].rstrip("/")
+            by_day = posts.get(key, {})
+            days = [(pub + _td(days=i)).isoformat() for i in range(VIEW_AGE + 1)]
+            v7 = (sum(int(by_day.get(d, 0)) for d in days)
+                  if (pub + _td(days=VIEW_AGE)) < d0 and all(d in fetched for d in days) else None)
+            rows.append({"date": pub.isoformat(), "title": e.get("title", ""), "lane": e.get("lane", ""),
+                         "cluster": e.get("cluster", ""), f"views_{VIEW_AGE}d": v7,
+                         "views_total": sum(int(v) for v in by_day.values())})
+        path = out_dir / "views.json"
+        path.write_text(json.dumps(sorted(rows, key=lambda r: r["date"], reverse=True)[:80], ensure_ascii=False,
+                                   indent=1), encoding="utf-8")
+        return f"VIEWS_FILE={_rel(path)}\n"
+    except Exception as e:  # noqa: BLE001 - 조회수 자료가 없어도 글은 쓴다
+        log.warning("조회수 자료를 넘기지 못했습니다: %s", e)
+        return ""
+
+
 def write_post(cfg: Config, out_dir: Path, today: str, feedback: str = "") -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    market = _market_brief(cfg, out_dir, today)
+    market = _market_brief(cfg, out_dir, today) + _views_brief(cfg, out_dir, today)
     related = [p for p in sorted(cfg.data_dir.glob("published_*.json")) if p != cfg.history_file]
     prompt = (
         f"/{cfg.profile.write_skill}\n\n"
@@ -198,13 +245,17 @@ def write_post(cfg: Config, out_dir: Path, today: str, feedback: str = "") -> Pa
     )
     if cfg.profile.photos:
         prompt = _place_prompt(cfg, out_dir, today, related)
+    if cfg.profile.worksheet:
+        prompt += (f"\nWORKSHEET_FILE={_rel(out_dir / 'worksheet.json')}\n"
+                   "오늘 글은 이미 만들어 둔 무료 활동지(WORKSHEET_FILE, 장 이미지 worksheet_p*.png·미리보기 worksheet_cover.png)의 "
+                   "나눔글이다. 새 활동지를 지어내지 말고 그 활동지를 소개하라. PDF는 [[IMAGE:worksheet_pdf]] 자리에 첨부파일로 들어간다(다운로드 주소를 따로 쓰지 마라).")
     lab = _lab_brief(cfg, today)
     if lab:
         prompt += "\n\n" + lab
     if feedback:
         prompt += (f"\n\n직전 시도는 아래 이유로 발행이 거부되었다. "
                    f"{'같은 장소·같은 사진으로' if cfg.profile.photos else '다른 주제를 고르거나'} 문제를 해결하라:\n{feedback}")
-    _run_claude(cfg, prompt, out_dir / "claude_write.log")
+    _run_claude(cfg, prompt + FILE_RULES, out_dir / "claude_write.log")
     post_path = out_dir / "post.json"
     if not post_path.exists():
         raise NoPostError("post.json이 만들어지지 않았습니다(Claude가 글을 쓰지 않고 끝남)")
@@ -227,6 +278,33 @@ def _place_prompt(cfg: Config, out_dir: Path, today: str, related: list[Path]) -
     )
 
 
+def circled(n: int) -> str:
+    """1→①, 21→㉑, 36→㊱ (50까지). 그 밖은 숫자 그대로."""
+    if 1 <= n <= 20:
+        return chr(0x2460 + n - 1)
+    if 21 <= n <= 35:
+        return chr(0x3251 + n - 21)
+    if 36 <= n <= 50:
+        return chr(0x32B1 + n - 36)
+    return str(n)
+
+
+def restyle_post(cfg: Config, out_dir: Path, number: int) -> None:
+    """발행했던 글을 새 형식으로만 고친다(사실·출처는 그대로). 웹 검색·원문 다시 받기를 하지 않아 가볍다."""
+    prompt = (
+        f"/{cfg.profile.write_skill}\n\n"
+        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=restyle\nSERIES_NO={number} (제목·썸네일에는 원문자 {circled(number)})\n"
+        f"HISTORY_FILE={_rel(cfg.history_file)}\n"
+        f"{_persona_lines(cfg, recent=False)}\n"
+        "OUTPUT_DIR/post.json은 이미 원문 확인과 팩트체크를 통과해 발행했던 글이다. 블로그 주인이 형식을 바꿔 다시 발행한다. "
+        "사실·수치·출처(sources)·claims·본문 챕터 내용은 바꾸지 말고, 스킬의 지금 형식(제목·도입·썸네일 규칙)에 맞춰 "
+        "다음만 고쳐 같은 파일에 저장하라: (1) title과 title_candidates (2) 3줄 요약 다음 도입 첫 문단 "
+        "(3) thumbnail과 series 번호 (4) 본문에 남은 옛 시리즈 번호 표기. "
+        "웹 검색이나 원문 다시 받기는 하지 마라(필요한 원문은 OUTPUT_DIR의 src_*.txt에 있다). 질문하지 말고 끝까지 진행하라."
+    )
+    _run_claude(cfg, prompt + FILE_RULES, out_dir / "claude_restyle.log")
+
+
 def repair_post(cfg: Config, out_dir: Path, errors: list[str]) -> None:
     """구조 검사에서 떨어진 글을 버리지 않고, 같은 주제·내용으로 그 문제만 고치게 한다."""
     prompt = (
@@ -237,7 +315,7 @@ def repair_post(cfg: Config, out_dir: Path, errors: list[str]) -> None:
         "출처가 부족하면 글을 쓰며 실제로 확인한 자료와, 지금 웹에서 새로 열어 본문을 확인한 공식 자료로 sources를 채워라. "
         "열어 보지 않은 출처나 주소를 지어내지 마라. 질문하지 말고 끝까지 진행하라.\n- " + "\n- ".join(errors)
     )
-    _run_claude(cfg, prompt, out_dir / "claude_repair.log")
+    _run_claude(cfg, prompt + FILE_RULES, out_dir / "claude_repair.log")
 
 
 def factcheck(cfg: Config, out_dir: Path) -> dict:
@@ -247,10 +325,18 @@ def factcheck(cfg: Config, out_dir: Path) -> dict:
         "스킬 지침대로 post.json(과 일러스트가 있으면 그 이미지)을 검수하고 factcheck.json을 저장하라. "
         "질문하지 말고 끝까지 진행하라."
     )
-    _run_claude(cfg, prompt, out_dir / "claude_factcheck.log")
     fc_path = out_dir / "factcheck.json"
+    fc_path.unlink(missing_ok=True)          # 지난 시도의 판정을 이번 판정으로 잘못 읽지 않게
+    _run_claude(cfg, prompt + FILE_RULES, out_dir / "claude_factcheck.log")
     if not fc_path.exists():
-        raise GenerationError("factcheck.json이 만들어지지 않았습니다")
+        # 검수는 했는데 저장 단계에서 막혀 끝나는 경우가 있다. 글을 버리기 전에 한 번 더 저장을 요청한다.
+        log.warning("factcheck.json이 없어 검수를 한 번 더 요청합니다")
+        _run_claude(cfg, prompt + FILE_RULES + (
+            "\n\n직전 검수는 factcheck.json을 저장하지 못하고 끝났다. 이번에는 고칠 것은 Edit 도구로 OUTPUT_DIR/post.json에 "
+            "바로 반영하고, 마지막에 Write 도구로 OUTPUT_DIR/factcheck.json을 반드시 저장하라."),
+            out_dir / "claude_factcheck_retry.log")
+    if not fc_path.exists():
+        raise GenerationError("factcheck.json이 만들어지지 않았습니다(검수 기록: claude_factcheck.log, claude_factcheck_retry.log)")
     return json.loads(fc_path.read_text(encoding="utf-8"))
 
 
@@ -264,5 +350,5 @@ def apply_gpt_review(cfg: Config, out_dir: Path, round_no: int) -> dict:
     )
     path = out_dir / "gpt_applied.json"
     path.unlink(missing_ok=True)
-    _run_claude(cfg, prompt, out_dir / f"claude_apply_gpt_{round_no}.log", light=True)
+    _run_claude(cfg, prompt + FILE_RULES, out_dir / f"claude_apply_gpt_{round_no}.log", light=True)
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

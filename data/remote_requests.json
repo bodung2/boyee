@@ -1,0 +1,134 @@
+{
+  "_about": "Claude 대화에서 보낸 '지금 해 줘' 요청. 집 PC가 매시간 퀘스트 보드 갱신 때 한 번씩 실행한다(quest_board/requests.py의 허용 목록만).",
+  "requests": [
+    {
+      "id": "2026-11-22-invest-export",
+      "action": "export",
+      "blog": "invest"
+    },
+    {
+      "id": "2026-11-22-tistory-export",
+      "action": "export",
+      "blog": "tistory"
+    },
+    {
+      "id": "2026-11-22-invest-export-2",
+      "action": "export",
+      "blog": "invest"
+    },
+    {
+      "id": "2026-11-22-tistory-export-2",
+      "action": "export",
+      "blog": "tistory"
+    },
+    {
+      "id": "2026-11-23-edu-series-diag",
+      "action": "diag",
+      "profile": "edu_series",
+      "day": "2026-11-23"
+    },
+    {
+      "id": "2026-11-23-edu-series-rerun",
+      "action": "rerun",
+      "profile": "edu_series"
+    },
+    {
+      "id": "2026-11-23-edu-series-diag-2",
+      "action": "diag",
+      "profile": "edu_series",
+      "day": "2026-11-23"
+    },
+    {
+      "id": "2026-11-23-edu-series-rethumb",
+      "action": "rethumb",
+      "profile": "edu_series",
+      "day": "2026-11-23"
+    },
+    {
+      "id": "2026-11-24-worksheet-prepare",
+      "action": "worksheet_prepare",
+      "day": "2026-11-24"
+    },
+    {
+      "id": "2026-11-24-edu-diag",
+      "action": "diag",
+      "profile": "edu",
+      "day": "2026-11-24"
+    },
+    {
+      "id": "2026-11-24-edu-rerun",
+      "action": "rerun",
+      "profile": "edu"
+    },
+    {
+      "id": "2026-11-24-invest-rerun",
+      "action": "rerun",
+      "profile": "invest"
+    },
+    {
+      "id": "2026-11-24-childhood-rerun",
+      "action": "rerun",
+      "profile": "childhood"
+    },
+    {
+      "id": "2026-11-24-worksheet-rerun",
+      "action": "rerun",
+      "profile": "worksheet"
+    },
+    {
+      "id": "2026-11-24-market-rerun",
+      "action": "rerun",
+      "profile": "market"
+    },
+    {
+      "id": "2026-11-24-invest-diag",
+      "action": "diag",
+      "profile": "invest",
+      "day": "2026-11-24"
+    },
+    {
+      "id": "2026-11-24-worksheet-diag",
+      "action": "diag",
+      "profile": "worksheet",
+      "day": "2026-11-24"
+    },
+    {
+      "id": "2026-11-24-tistory-rerun-1",
+      "action": "tistory_rerun",
+      "slot": 1
+    },
+    {
+      "id": "2026-11-24-invest-rerun-2",
+      "action": "rerun",
+      "profile": "invest"
+    },
+    {
+      "id": "2026-11-24-worksheet-rerun-2",
+      "action": "rerun",
+      "profile": "worksheet"
+    },
+    {
+      "id": "2026-11-24-tistory-rerun-2",
+      "action": "tistory_rerun",
+      "slot": 2
+    },
+    {
+      "id": "2026-11-24-worksheet-diag-2",
+      "action": "diag",
+      "profile": "worksheet",
+      "day": "2026-11-24"
+    },
+    {
+      "id": "2026-11-24-worksheet-rerun-3",
+      "action": "rerun",
+      "profile": "worksheet",
+      "day": "2026-11-24"
+    },
+    {
+      "id": "2026-11-24-worksheet-diag-3",
+      "action": "diag",
+      "profile": "worksheet",
+      "day": "2026-11-24"
+    }
+  ]
+}

@@ -667,3 +667,131 @@ def test_daily_status_page(tmp_path):
     assert "마지막 점검 2026-11-10 21:50 → 실패(kakao_password)" in text
     assert "08:31 [티스토리 자동발행 실패] <BLOG> 로그인이 풀려 있습니다 (주소)" in text
     assert "비밀 제목" not in text and "secretid" not in text and "어제 일" not in text   # 성공 알림·제목·아이디·어제 것은 안 싣는다
+
+
+def test_watch_blogs_collect_only_without_touching_lab_blogs(monkeypatch):
+    """교육·유아는 LAB_BLOGS(.env)를 고치지 않아도 조회수만 모은다. 글쓰기 안내는 켜지지 않는다."""
+    from growth_lab import config as lab_config
+    monkeypatch.setattr(lab_config, "_load_dotenv", lambda *_: None)
+    monkeypatch.setenv("LAB_BLOGS", "invest,tistory")
+    monkeypatch.delenv("LAB_WATCH_BLOGS", raising=False)
+    monkeypatch.delenv("LAB_AUTO_DECIDE", raising=False)
+    c = LabConfig.load()
+    assert c.blogs == ["invest", "tistory", "edu", "childhood"] and c.watch_only == ["edu", "childhood"]
+    assert c.auto_decide == ["invest", "tistory"]
+    assert not lab_config.enabled("edu") and lab_config.enabled("invest")
+    monkeypatch.setenv("LAB_WATCH_BLOGS", "")
+    assert LabConfig.load().blogs == ["invest", "tistory"]
+
+
+def test_auto_decide_approves_and_retires_only_after_trial(cfg):
+    auto = LabConfig(**{**cfg.__dict__, "auto_decide": ["invest"]})
+    store.add_approved_rule(auto, "invest", "제목 앞에 조건형 검색어", "2026-11-01")
+    store.add_approved_rule(auto, "invest", "소제목에 유입 검색어", "2026-11-20")
+    led = store.empty_ledger()
+    led["proposals"].append({"id": 4, "text": "도입 첫 문장에 결론 숫자", "status": "pending"})
+    result = {"retire_rules": [{"rule": "제목 앞에 조건형 검색어", "why": "적용 뒤 점수 1.0→0.8"},
+                               {"rule": "소제목에 유입 검색어", "why": "아직 1주"}]}
+    notes = review.auto_decide("invest", auto, led, result, "2026-11-22")
+    rules = store.approved_rules(store.load_learned(auto, "invest"))
+    assert led["proposals"][0]["status"] == "approved" and led["proposals"][0]["auto"]
+    assert "도입 첫 문장에 결론 숫자" in rules and "소제목에 유입 검색어" in rules
+    assert "제목 앞에 조건형 검색어" not in rules and led["retired_rules"][0]["why"].startswith("적용 뒤")
+    assert any("보류" in n for n in notes)
+    # 거둔 규칙은 다음 주에 다시 제안해도 받지 않는다
+    review.apply_review("invest", auto, led, {"proposals": [{"text": "제목 앞에 조건형 검색어"}]}, "2026-11-29")
+    assert not [p for p in led["proposals"] if p["status"] == "pending"]
+
+
+def test_weekly_report_lists_auto_applied_changes(cfg):
+    auto = LabConfig(**{**cfg.__dict__, "auto_decide": ["invest"]})
+    led = store.empty_ledger()
+    led["proposals"].append({"id": 5, "text": "표를 첫 화면에", "status": "approved", "auto": True, "decided": "2026-11-22"})
+    text = review.write_weekly("invest", auto, led, [], "정상", {}, "2026-11-22", [], []).read_text(encoding="utf-8")
+    assert "자동 적용한 변경" in text and "**투5** 표를 첫 화면에" in text
+
+
+def test_export_builds_per_post_and_lane_tables_and_uploads(cfg):
+    from growth_lab import export
+    cfg.history_dir.mkdir(parents=True, exist_ok=True)
+    entries = [{"date": day(i), "title": f"교육 글 {i}", "url": url(i), "lane": "AB"[i % 2], "category": "교육 정책",
+                "topic": f"주제{i}", "source": "autopost"} for i in range(4)]
+    (cfg.history_dir / "published_edu.json").write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+    store.merge_daily(cfg, "edu", {stats_key(url(i)): {day(i + d): i for d in range(16)} for i in range(4)},
+                      [day(i) for i in range(25)])
+    sent = {}
+    path = export.run("edu", cfg, day(25), upload=lambda data, name, mime, state: sent.update(name=name, text=data.decode()))
+    text = path.read_text(encoding="utf-8")
+    assert sent["name"] == "lab_export_edu.md" and sent["text"] == text
+    assert "## 갈래별 요약" in text and "| A | 2 |" in text and "교육 글 3" in text
+
+
+def stats_key(u: str) -> str:
+    from growth_lab.stats import post_key
+    return post_key(u)
+
+
+def test_export_reads_the_newest_capture_not_the_diagnose_folder(cfg):
+    """폴더 이름순이면 'diagnose-…'가 날짜 폴더보다 뒤라 옛 진단 자료를 읽었다 → 만든 시각 순으로 고른다."""
+    import os
+    from growth_lab import export
+    cfg.history_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.history_dir / "published_invest.json").write_text("[]", encoding="utf-8")
+    for name, when, mark in (("diagnose-2026-10-25", 1_000, "OLD"), ("2026-11-22", 2_000, "NEW")):
+        d = cfg.output_dir / "invest" / name
+        d.mkdir(parents=True)
+        f = d / "capture.json"
+        f.write_text(json.dumps({"responses": [{"url": "https://x/referer/total", "json": {"m": mark}}]}), encoding="utf-8")
+        os.utime(f, (when, when))
+    text = export.build("invest", cfg, "2026-11-22")
+    assert "NEW" in text and "OLD" not in text
+
+
+def test_cooling_caps_same_topic_at_two_posts_a_week(cfg):
+    """같은 주제는 7일에 2편까지: 3편째는 안내에서 빼고, 써 오면 다시 쓰게 한다(사교육비 8연속 방지)."""
+    cfg.history_dir.mkdir(parents=True, exist_ok=True)
+    entries = [{"date": f"2026-11-{d}", "title": f"글{d}", "url": url(d), "lab_topic": "사교육비", "lab_mode": "집중",
+                "source": "autopost"} for d in (20, 21)]
+    (cfg.history_dir / "published_invest.json").write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+    led = store.empty_ledger()
+    led["topics"]["사교육비"] = {"status": "promising", "ratio": 2.9}
+    store.save_ledger(cfg, "invest", led)
+    assert brief.cooling("invest", cfg, entries, "2026-11-22") == {"사교육비": 2}
+    assert brief.cooling("invest", cfg, entries, "2026-11-28") == {}            # 7일이 지나면 다시 쓸 수 있다
+    text = brief._brief("invest", "2026-11-22", 1, cfg)
+    assert "쉬는 주제" in text and "사교육비(2편)" in text and "- 사교육비 | 점수" not in text   # 유망 목록에서도 빠짐
+    assert "최근 7일" in brief.check_post("invest", {"lab_topic": "사교육비"}, cfg, "2026-11-22")
+    assert brief.check_post("invest", {"lab_topic": "직렬별 봉급표"}, cfg, "2026-11-22") == ""
+
+
+def test_demand_by_autocomplete_without_api_key():
+    from growth_lab import demand
+
+    def fetch(u, timeout=8):
+        q = u.split("q=")[1].split("&")[0]
+        if "naver" in u:
+            items = [[["공무원 봉급표 2027"], ["공무원 봉급표 9급"], ["다른 말"]]] if "%EA%B3%B5" in q else [[]]
+            return json.dumps({"items": items}).encode()
+        return json.dumps(["x", ["공무원 봉급표 7급"] if "%EA%B3%B5" in q else []]).encode()
+    assert demand.suggest_score(["공무원 봉급표"], fetch) == 0.3
+    assert demand.suggest_score(["아무도안치는말"], fetch) == 0.0
+    assert demand.suggest_score(["공무원 봉급표"], lambda u, timeout=8: (_ for _ in ()).throw(OSError("x"))) is None
+
+
+def test_collect_also_fills_same_blog_series(cfg):
+    """시황 글은 투자 블로그 통계(날짜별 조회수 순위)에서 함께 뽑아 daily_market.json에 따로 쌓는다."""
+    history.save(cfg.history_file("invest"), [{"date": "2026-10-20", "title": "연봉 5천, 실수령액 얼마일까?",
+                                               "url": url(1), "source": "autopost"}])
+    # 발행 목록 동기화로 들어온 투자 블로그 전체 글(blog-list)은 시황으로 세지 않는다
+    history.save(cfg.history_dir / "published_market.json", [
+        {"date": "2026-10-23", "title": "10월 23일 시황 | 코스피", "url": url(2), "source": "autopost"},
+        {"date": "", "title": "연봉 5천, 실수령액 얼마일까?", "url": url(1), "source": "blog-list"}])
+    store.merge_daily(cfg, "market", {stats.post_key(url(1)): {"2026-10-01": 9}}, ["2026-10-01"])   # 예전에 잘못 쌓인 값
+    rows = [("연봉 5천, 실수령액 얼마일까?", "/myblog/224000000001", 8), ("10월 23일 시황 | 코스피", "/myblog/224000000002", 4)]
+    cap = stats.Capture(daily={"2026-10-23": _rank_json(rows), "2026-10-24": _rank_json(rows[1:])})
+    metrics.collect("invest", cfg, "2026-10-25", capture_fn=lambda: cap, rank_fetch=lambda u: "")
+    market = store.load_daily(cfg, "market")
+    assert market["posts"][stats.post_key(url(2))] == {"2026-10-23": 4, "2026-10-24": 4}
+    assert stats.post_key(url(2)) not in store.load_daily(cfg, "invest")["posts"]
+    assert stats.post_key(url(1)) not in market["posts"]
+    assert sorted(market["fetched"]) == ["2026-10-01", "2026-10-23", "2026-10-24"]
