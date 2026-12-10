@@ -8,6 +8,10 @@
   python -m perp_bot intraday            빗썸 1시간 봉 차트 매매 검증(돌파·과매도·볼린저·급락 반등·시간대)
   python -m perp_bot volume              빗썸 전체 코인 거래량 신호 사건 분석(거래량↑ 가격 그대로 → 이후 수익?)
   python -m perp_bot shortside           빗썸 거래량 신호로 Hyperliquid 숏을 쳤다면(맨숏·손절·BTC 헤지)
+  python -m perp_bot swing               스윙(일봉, 롱·숏) 규칙 3개 검증: 돌파·눌림·추세(IS ~2024 / OOS 2025~)
+  python -m perp_bot swing-scan [--notify]  오늘의 스윙 후보(나만 보기, 텔레그램으로도)
+  python -m perp_bot lab [--notify] [--offline] [--only 키,키]  전략 실험실: 매매법 30여 개를 같은 비용·규칙으로
+                                          다시 검증해 결과 파일에 쌓는다(대시보드 '전략 실험실' 탭). 예약 작업이 매주 실행
 
 1단계(지금): 실제 주문 기능 없음. 실제 주문은 모의 운용 결과를 본 뒤 별도 단계에서 만든다.
 """
@@ -158,6 +162,41 @@ def cmd_shortside() -> int:
     return 0
 
 
+def cmd_swing() -> int:
+    from . import swing
+
+    data, fund = swing.load()
+    majors = swing.load(swing.MAJORS)
+    print(swing.report(swing.run_all(data, fund, majors), data, fund))
+    return 0
+
+
+def cmd_swing_scan(notify: bool) -> int:
+    from . import swing
+
+    data, fund = swing.load(days=200, pause=0.3)
+    text = swing.scan_text(swing.scan(data, fund), data)
+    print(text)
+    if notify:
+        send_text(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip(), text)
+    return 0
+
+
+def cmd_lab(notify: bool, offline: bool, only: str | None, out: str | None) -> int:
+    from pathlib import Path
+
+    from .lab import evaluate, strategies
+
+    res = evaluate.run(strategies.Ctx(refresh=not offline), only=only.split(",") if only else None)
+    path = evaluate.save(res, Path(out) if out else evaluate.OUT)
+    text = evaluate.summary_text(res)
+    print(text)
+    print(f"저장: {path}")
+    if notify:
+        send_text(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip(), text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="perp_bot")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -171,6 +210,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("intraday")
     sub.add_parser("volume")
     sub.add_parser("shortside")
+    sub.add_parser("swing")
+    sc = sub.add_parser("swing-scan")
+    sc.add_argument("--notify", action="store_true")
+    lb = sub.add_parser("lab")
+    lb.add_argument("--notify", action="store_true", help="판정이 바뀐 것·요약을 텔레그램으로")
+    lb.add_argument("--offline", action="store_true", help="받아 둔 데이터(data/lab)로만 계산")
+    lb.add_argument("--only", help="이 매매법만(쉼표로 구분한 키)")
+    lb.add_argument("--out", help="결과 파일 경로(기본: data/lab/results.json)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _load_dotenv(ROOT / ".env")
@@ -190,6 +237,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_volume()
     if args.cmd == "shortside":
         return cmd_shortside()
+    if args.cmd == "swing":
+        return cmd_swing()
+    if args.cmd == "swing-scan":
+        return cmd_swing_scan(args.notify)
+    if args.cmd == "lab":
+        return cmd_lab(args.notify, args.offline, args.only, args.out)
     if args.cmd == "status":
         sim = paper.load(STATE, c)
         try:

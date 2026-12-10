@@ -1,0 +1,185 @@
+"""전략 실험실: 비용·펀딩·손절 계산이 맞는지, 신호가 미래를 안 쓰는지, 결과 화면이 만들어지는지(네트워크 없이)."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from perp_bot.lab import engine as E
+from perp_bot.lab import evaluate as V
+from perp_bot.lab import ind
+from perp_bot.lab import strategies as S
+
+IDX = pd.date_range("2022-06-01", periods=1000, freq="1D", tz="UTC")     # 2024-01-01을 사이에 둔다
+
+
+def _bars(drift=0.0, vol=0.03, seed=0, idx=IDX):
+    rng = np.random.default_rng(seed)
+    close = 100 * np.exp(np.cumsum(rng.normal(drift, vol, len(idx))))
+    open_ = np.r_[close[0], close[:-1]]
+    hi = np.maximum(open_, close) * (1 + abs(rng.normal(0, vol / 3, len(idx))))
+    lo = np.minimum(open_, close) * (1 - abs(rng.normal(0, vol / 3, len(idx))))
+    v = rng.uniform(50, 150, len(idx))
+    return pd.DataFrame({"open": open_, "high": hi, "low": lo, "close": close, "volume": v,
+                         "quote_volume": v * close, "taker_buy_volume": v * rng.uniform(0.3, 0.7, len(idx))}, index=idx)
+
+
+class FakeCtx(S.Ctx):
+    """네트워크 대신 만든 시세를 돌려준다."""
+
+    def __init__(self, n=10, idx=IDX):
+        super().__init__(refresh=False)
+        self.d = {f"C{i}": _bars(0.002 * (i % 3 - 1), seed=i, idx=idx) for i in range(n)}
+        self.d["BTC"] = _bars(0.001, seed=99, idx=idx)
+        f_idx = pd.date_range(idx[0], idx[-1], freq="8h", tz="UTC")
+        self.f = {k: pd.Series(np.random.default_rng(1).normal(1e-4, 1e-4, len(f_idx)), index=f_idx) for k in self.d}
+
+    def universe(self, u):
+        return tuple(self.d) if u in ("broad", "majors", "carry", "bot") else (("BTC",) if u == "btc" else tuple(u))
+
+    def bars(self, tf, u):
+        return {k: self.d[k] for k in self.universe(u) if k in self.d}
+
+    def fund(self, u):
+        return {k: self.f[k] for k in self.universe(u) if k in self.f}
+
+    def hl_fund(self, u):
+        return self.fund(u)
+
+    def spot(self, tf, u):
+        return {k: v * 1.0 for k, v in self.bars(tf, u).items()}
+
+
+def test_costs_and_funding_signs():
+    df = _bars(0.0, seed=1)
+    w = pd.Series(0.0, index=df.index)
+    w.iloc[100:200] = 1.0                     # 100번째 종가에 롱, 199번째 종가에 정리
+    f = pd.Series(0.001, index=df.index)      # 매일 0.1% 펀딩(롱이 낸다)
+    r = E.run_weights({"BTC": df}, {"BTC": w}, {"BTC": f})
+    assert r.cost.sum() == pytest.approx(2 * E.side_cost("BTC"))          # 들어갈 때·나올 때
+    assert r.funding.sum() == pytest.approx(0.001 * 100)                     # 들고 있던 100일
+    ret = df["close"].pct_change()
+    assert r.gross.sum() == pytest.approx(ret.iloc[101:201].sum())          # 다음 봉부터 수익
+    rs = E.run_weights({"BTC": df}, {"BTC": -w}, {"BTC": f})
+    assert rs.funding.sum() == pytest.approx(-0.001 * 100)                   # 숏은 받는다
+    assert len(r.trades) == 1 and r.trades["bars"].iloc[0] == 100
+
+
+def test_bracket_stop_first_and_gap():
+    idx = pd.date_range("2024-01-01", periods=6, freq="1D", tz="UTC")
+    df = pd.DataFrame({"open": [100, 100, 100, 100, 100, 100], "high": [101, 101, 120, 101, 101, 101],
+                       "low": [99, 99, 80, 99, 99, 99], "close": [100] * 6}, index=idx, dtype=float)
+    ent = np.array([True, False, False, False, False, False])
+    side = np.array([1, 0, 0, 0, 0, 0])
+    t = E.bracket(df, ent, side, np.full(6, 90.0), np.full(6, 110.0), 4)
+    assert t[0][5] == "손절" and t[0][4] == 90.0 and t[0][1] == 2       # 같은 봉에 둘 다 닿으면 손절 먼저
+    df2 = df.copy()
+    df2.loc[idx[2], ["open", "low", "high"]] = [85.0, 84.0, 86.0]          # 손절 아래로 갭
+    t2 = E.bracket(df2, ent, side, np.full(6, 90.0), np.full(6, 110.0), 4)
+    assert t2[0][4] == 85.0                                                  # 시가로 체결
+    t3 = E.bracket(df, ent, side, np.full(6, np.nan), np.full(6, np.nan), 2)
+    assert t3[0][5] == "시간 종료" and t3[0][1] == 2
+
+
+def test_fractals_are_known_only_after_confirmation():
+    df = _bars(seed=3)
+    up, dn = ind.fractals(df)
+    bumped = df.copy()
+    bumped.iloc[601:, :4] *= 1.5
+    up2, dn2 = ind.fractals(bumped)
+    assert up.iloc[600] == pytest.approx(up2.iloc[600]) and dn.iloc[600] == pytest.approx(dn2.iloc[600])
+
+
+@pytest.mark.parametrize("key", ["tr_tsmom", "tr_donchian", "mr_rsi2", "sw_pullback", "pt_fractal", "pt_alligator",
+                                 "pt_inside", "fd_xs", "xs_mom", "fd_carry"])
+def test_strategies_do_not_use_future(key):
+    """미래 가격을 크게 바꿔도 그 전날까지의 손익은 그대로여야 한다."""
+    spec = next(s for s in S.SPECS if s.key == key)
+    p = spec.grid[0]
+    a = FakeCtx()
+    b = FakeCtx()
+    cut = 700
+    for k in b.d:
+        b.d[k] = b.d[k].copy()
+        b.d[k].iloc[cut:, :4] *= np.linspace(1, 3, len(b.d[k]) - cut)[:, None]
+    ra, rb = spec.fn(a, **p), spec.fn(b, **p)
+    t = IDX[cut - 2]
+    na, nb = ra.net(1.0), rb.net(1.0)
+    if spec.fn in (S.pt_inside,):          # 거래형은 정리한 날에 손익이 잡히므로 그 전에 끝난 거래만 비교
+        ta, tb = ra.trades, rb.trades
+        ta = ta[ta["exit"] < t]
+        tb = tb[tb["exit"] < t]
+        assert len(ta) == len(tb) and np.allclose(ta["ret"].values, tb["ret"].values)
+    else:
+        assert np.allclose(na[na.index <= t].values, nb[nb.index <= t].values)
+
+
+def test_evaluate_runs_end_to_end_and_page_renders(tmp_path, monkeypatch):
+    from market_dashboard import lab_html
+
+    ctx = FakeCtx()
+    res = V.run(ctx, only=["tr_tsmom", "xs_mom", "fd_carry"])
+    keys = {r["key"] for r in res["strategies"] if r.get("ok")}
+    assert {"tr_tsmom", "xs_mom", "fd_carry"} <= keys
+    for r in res["strategies"]:
+        assert r["status"] in ("good", "watch", "drop") and r["checks"] and r["insights"]
+        assert r["curve"]["t"] and len(r["variants"]) == len(next(s for s in S.SPECS if s.key == r["key"]).grid)
+    path = V.save(res, tmp_path / "results.json")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["log"] and all(x["kind"] == "new" for x in saved["log"])
+    # 두 번째 저장: 같은 판정이면 새 기록 없음, 주간 기록은 날짜별로 하나
+    V.save(V.run(ctx, only=["tr_tsmom", "xs_mom", "fd_carry"]), path)
+    again = json.loads(path.read_text(encoding="utf-8"))
+    assert len(again["log"]) == len(saved["log"]) and len(again["history"]) == 1
+    out = lab_html.build(tmp_path, path)
+    html = out.read_text(encoding="utf-8")
+    assert "전략 실험실" in html and "신호가 아니며" in html
+    assert html.count("</script>") == html.count("<script")     # 결과 글자가 스크립트를 끊지 못한다
+
+
+def test_lab_tab_only_on_private_pages(monkeypatch):
+    from market_dashboard import nav
+    monkeypatch.delenv("MARKET_LAB_TAB", raising=False)
+    assert "lab.html" not in nav.bar("index.html")
+    monkeypatch.setenv("MARKET_LAB_TAB", "1")
+    assert "lab.html" in nav.bar("index.html")
+
+
+def test_verdict_rules():
+    m = {"ok": True, "is": {"sharpe": 1.0}, "oos": {"sharpe": 1.5, "t": 2.5}, "oos_2x": 1.0,
+         "coins": {"n": 10, "pos": 7, "top": "A", "drop_top_sharpe": 1.2}}
+    assert V.verdict(m)[0] == "good"
+    m2 = dict(m, coins={"n": 10, "pos": 7, "top": "A", "drop_top_sharpe": 0.1})
+    assert V.verdict(m2)[0] == "watch"                # 한 코인 덕
+    m3 = dict(m, oos={"sharpe": -0.2, "t": -0.3})
+    assert V.verdict(m3)[0] == "drop"
+    m4 = dict(m, fwd={"days": 120, "sharpe": -1.0})
+    assert V.verdict(m4)[0] == "watch"                # 등록 뒤 성적이 나쁘면 한 단계 내림
+
+
+def test_josa_follows_final_consonant():
+    assert V.josa("펀딩비 매매", "이", "가") == "가"
+    assert V.josa("단타(스캘핑)", "이", "가") == "이"
+
+
+def test_combo_does_not_lever_up_carry_and_joins_late_members():
+    idx = pd.date_range("2021-01-01", "2025-06-30", freq="D", tz="UTC")
+    rng = np.random.default_rng(1)
+    trend = pd.Series(rng.normal(0.001, 0.03, len(idx)), index=idx)
+    trend2 = pd.Series(rng.normal(0.001, 0.03, len(idx)), index=idx)
+    carry = pd.Series(0.0002, index=idx[idx >= pd.Timestamp("2023-05-01", tz="UTC")])  # 거의 안 흔들리는 차익, 늦게 시작
+
+    def row(key, vt):
+        return {"key": key, "name": key, "ok": True, "is": {"sharpe": 1.0}, "oos": {"sharpe": 1.0},
+                "vol_target": vt, "variants": [{"is_trades": 50}]}
+    c = V.combine([row("a", True), row("b", True), row("c", False)], {"a": trend, "b": trend2, "c": carry})
+    assert c["curve"]["t"][0] < "2021-02-01"  # 늦게 시작하는 매매법을 기다리지 않는다
+    assert c["oos"]["cagr"] < 5  # 차익거래를 10배로 키웠다면 터무니없는 수익이 나온다
+
+
+def test_first_run_log_is_one_line():
+    new = {"updated": "2026-12-10 09:00", "strategies": [
+        {"key": k, "name": k, "ok": True, "status": "drop", "status_name": "버림", "oos": {"sharpe": 0}, "chosen": "x"}
+        for k in ("a", "b", "c")]}
+    out = V.merge_history(new, None)
+    assert len(out["log"]) == 1 and "3개" in out["log"][0]["text"]

@@ -85,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     br.add_argument("--out", help="brief.json·history.html을 저장할 폴더(기본: output/market/)")
     br.add_argument("--src", help="dashboard·sectors·kr.json이 있는 폴더(기본: --out)")
     br.add_argument("--no-archive", action="store_true", help="날짜별 기록·블로그 링크를 건드리지 않음")
+    lb = sub.add_parser("lab")
+    lb.add_argument("--out", help="lab.html을 저장할 폴더(기본: output/market/)")
+    lb.add_argument("--src", help="전략 실험실 결과 파일(기본: data/lab/results.json)")
     ks = sub.add_parser("krstocks")
     ks.add_argument("--offline", action="store_true")
     ks.add_argument("--out", help="이 폴더에 kr.html로 저장(기본: output/market/)")
@@ -93,6 +96,18 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _load_dotenv(ROOT / ".env")
+
+    if args.cmd == "lab":
+        from . import lab_html
+
+        out = Path(args.out) if args.out else OUT
+        out.mkdir(parents=True, exist_ok=True)
+        f = lab_html.build(out, Path(args.src) if args.src else lab_html.RESULTS)
+        if f is None:
+            print("전략 실험실 결과 파일이 아직 없습니다. 먼저 python -m perp_bot lab 을 실행하세요.")
+            return 1
+        print(f"[전략 실험실] {f}")
+        return 0
 
     if args.cmd == "indicators":
         from . import indicators, kr_factors
