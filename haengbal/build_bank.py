@@ -298,7 +298,7 @@ def build(sheets, pool=None):
         {"id": "hb", "name": "행동특성 및 종합의견", "limit": 1500, "target": 6, "cats": hb},
         {"id": "ja", "name": "자율활동", "limit": 1500, "target": 3, "cats": column_bank(sheets["자율활동"], "H")},
         {"id": "dg", "name": "동아리활동", "limit": 1500, "target": 2, "cats": column_bank(sheets["동아리"], "B")},
-        {"id": "jr", "name": "진로활동", "limit": 1500, "target": 3, "cats": column_bank(sheets["진로"], "C", header_col="B")},
+        {"id": "jr", "name": "진로활동", "limit": 1500, "target": 2, "cats": column_bank(sheets["진로"], "C", header_col="B")},
         {"id": "gg", "name": "교과발달", "limit": 1500, "target": 3, "cats": subject_bank(sheets["교과발달"])},
     ]
     if pool:
@@ -306,7 +306,51 @@ def build(sheets, pool=None):
         by = {a["id"]: a for a in areas}
         by["ja"]["cats"], by["dg"]["cats"], by["jr"]["cats"], by["gg"]["cats"] = ja, dg, jr, gg
         by["gg"]["units"] = units  # 교과 평가요소(학기·과목·순서) — 평가 입력과 자동 배치가 쓴다
+    extra = HERE / "extra_bank.json"   # 문장 보강분(엑셀에 없는 문장): 묶음별로 덧붙인다
+    if extra.exists():
+        add = json.loads(extra.read_text(encoding="utf-8"))
+        by = {a["id"]: a for a in areas}
+        for aid, cats in add.items():
+            if aid.startswith("_") or aid not in by:
+                continue
+            for cat, items in cats.items():
+                c = next((x for x in by[aid]["cats"] if x["cat"] == cat), None)
+                if c is None:
+                    c = {"cat": cat, "items": []}
+                    by[aid]["cats"].append(c)
+                have = {t for x in by[aid]["cats"] for t in x["items"]}
+                for t in items:
+                    t = clean(t)
+                    if t not in have:
+                        c["items"].append(t)
+                        have.add(t)
     return areas
+
+
+def alt_gg():
+    """다른 계정의 교과 평어(gg3_bank.json: {계정: [평가요소…]}) → {계정: 교과발달 영역}. 그 계정으로 들어가면 BANK의 교과발달을 바꾼다."""
+    p = HERE / "gg3_bank.json"
+    if not p.exists():
+        return {}
+    out = {}
+    for acct, units in json.loads(p.read_text(encoding="utf-8")).items():
+        if acct.startswith("_"):
+            continue
+        cnt, metas, cats = {}, [], []
+        for u in units:
+            k = (u["sem"], u["subj"])
+            cnt[k] = cnt.get(k, 0) + 1
+            i = cnt[k]
+            cat = f"{u['sem']}학기 {u['subj']} {i}. {u['name']}"
+            metas.append({"id": f"{u['sem']}-{u['subj']}-{i}", "sem": u["sem"], "subj": u["subj"], "idx": i,
+                          "area": u["area"], "name": u["name"], "cat": cat})
+            cats.append({"cat": cat, "items": [clean(t) for t in u["items"]]})
+        # 과목별 기본 평어 개수: 평가요소 수(최대 3)
+        defn = {}
+        for (sem, subj), n in cnt.items():
+            defn[subj] = max(defn.get(subj, 0), min(3, n))
+        out[acct] = {"id": "gg", "name": "교과발달", "limit": 1500, "target": 3, "cats": cats, "units": metas, "defn": defn}
+    return out
 
 
 def backup(sheets, year):
@@ -360,9 +404,10 @@ def main():
     html = html_path.read_text(encoding="utf-8")
     a, b = html.index(START), html.index(END)
     blob = json.dumps(areas, ensure_ascii=False, separators=(",", ":"))
+    alt = json.dumps(alt_gg(), ensure_ascii=False, separators=(",", ":"))
     fm = json.dumps(FIXMAP, ensure_ascii=False, separators=(",", ":"))
-    html_path.write_text(html[: a + len(START)] + "\nconst BANK=" + blob + ";\nconst FIXMAP=" + fm + ";\n" + html[b:],
-                         encoding="utf-8")
+    html_path.write_text(html[: a + len(START)] + "\nconst BANK=" + blob + ";\nconst FIXMAP=" + fm + ";\nconst GG_ALT=" + alt
+                         + ";\n" + html[b:], encoding="utf-8")
     print("고친 문장", len(FIXMAP), "개")
     for ar in areas:
         print(ar["name"], len(ar["cats"]), "묶음", sum(len(c["items"]) for c in ar["cats"]), "문장")
