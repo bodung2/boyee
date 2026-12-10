@@ -37,7 +37,7 @@ def entry_side(row: pd.Series, c: BotConfig) -> int:
     return 0
 
 
-def should_exit(side: int, row: pd.Series, c: BotConfig) -> bool:
+def should_exit(side: int, row: pd.Series, c: BotConfig, p=None) -> bool:
     """추세가 0을 지나 반대로 돌면 정리(손절과 별개)."""
     if pd.isna(row["x"]):
         return False

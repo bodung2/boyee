@@ -46,15 +46,18 @@ class Sim:
     kill_pending: bool = False
     killed_at: str | None = None
     last_bar: str | None = None
+    strat: object = None      # 진입·정리 규칙(기본: strategy 모듈 = 4시간 추세 봇). 스윙은 swing.Rule
 
     def __post_init__(self):
+        if self.strat is None:
+            self.strat = strategy
         if not self.cash:
             self.cash = self.c.start_equity
             self.day_start_eq = self.cash
 
     # ---- 상태 저장(모의 운용) ----
     def to_dict(self) -> dict:
-        d = {k: v for k, v in self.__dict__.items() if k not in ("c", "events")}
+        d = {k: v for k, v in self.__dict__.items() if k not in ("c", "events", "strat", "eq_hist")}
         d["pos"] = {k: asdict(p) for k, p in self.pos.items()}
         return d
 
@@ -146,10 +149,11 @@ class Sim:
                 if not math.isnan(row["atr"]):
                     trail = p.best - p.side * c.trail_atr * row["atr"]
                     p.stop = max(p.stop, trail) if p.side > 0 else min(p.stop, trail)
-                if strategy.should_exit(p.side, row, c):
-                    self.pending[k] = ["exit", "추세 반전"]
+                why = self.strat.should_exit(p.side, row, c, p)
+                if why:
+                    self.pending[k] = ["exit", why if isinstance(why, str) else "추세 반전"]
             elif not no_new and k not in self.pending:
-                side = strategy.entry_side(row, c)
+                side = self.strat.entry_side(row, c)
                 if side:
                     sz = strategy.size(side, row["close"], row["atr"], eq, open_notional, c)
                     if sz.notional > 0:
@@ -158,8 +162,9 @@ class Sim:
         return eq
 
 
-def prepare(data: dict[str, pd.DataFrame], fund: dict[str, pd.Series], c: BotConfig):
-    ind = {k: strategy.indicators(df, c) for k, df in data.items()}
+def prepare(data: dict[str, pd.DataFrame], fund: dict[str, pd.Series], c: BotConfig, strat=None):
+    strat = strat or strategy
+    ind = {k: strat.indicators(df, c) for k, df in data.items()}
     idx = pd.DatetimeIndex(sorted(set().union(*[df.index for df in data.values()])))
     fsum = {}
     for k in data:
@@ -169,10 +174,10 @@ def prepare(data: dict[str, pd.DataFrame], fund: dict[str, pd.Series], c: BotCon
     return ind, idx, fsum
 
 
-def run(data: dict[str, pd.DataFrame], fund: dict[str, pd.Series], c: BotConfig) -> Sim:
-    ind, idx, fsum = prepare(data, fund, c)
-    warm = max(max(c.horizons), c.vol_window, c.ema_window) + 2
-    sim = Sim(c)
+def run(data: dict[str, pd.DataFrame], fund: dict[str, pd.Series], c: BotConfig, strat=None) -> Sim:
+    ind, idx, fsum = prepare(data, fund, c, strat)
+    warm = strat.warmup(c) if strat is not None else max(max(c.horizons), c.vol_window, c.ema_window) + 2
+    sim = Sim(c, strat=strat)
     sim.eq_hist = {}
     for i, t in enumerate(idx):
         bars = {k: data[k].loc[t] for k in data if t in data[k].index}

@@ -296,3 +296,87 @@ def test_bithumb_daily_cache_only_fetches_recent(monkeypatch, tmp_path):
     days = pd.date_range("2024-01-01", periods=305, freq="D")   # 5일 지남
     again = bithumb.daily("BTC")
     assert calls[1] == "2024-10-23" and len(again) == 305 and again.index.is_unique
+
+
+# ---------------------------------------------------------------- 스윙(일봉, 롱·숏)
+DIDX = pd.date_range("2023-07-01", periods=900, freq="1D", tz="UTC")   # 2025-01-01을 사이에 둔다
+
+
+def _swing_daily(drift=0.0, vol=0.03, seed=0):
+    rng = np.random.default_rng(seed)
+    close = 100 * np.exp(np.cumsum(rng.normal(drift, vol, len(DIDX))))
+    open_ = np.r_[close[0], close[:-1]]
+    hi = np.maximum(open_, close) * (1 + abs(rng.normal(0, vol / 3, len(DIDX))))
+    lo = np.minimum(open_, close) * (1 - abs(rng.normal(0, vol / 3, len(DIDX))))
+    return pd.DataFrame({"open": open_, "high": hi, "low": lo, "close": close, "volume": 1.0}, index=DIDX)
+
+
+def test_swing_indicators_use_only_past():
+    from perp_bot import swing
+    c = swing.base_config(("A",))
+    df = _swing_daily(0.002)
+    base = swing.RULES[0].indicators(df, c)
+    bumped = df.copy()
+    bumped.iloc[501:] *= 3
+    after = swing.RULES[0].indicators(bumped, c)
+    for col in ("hi20", "lo20", "hi10", "lo10", "x", "ema100", "rsi3", "atr"):
+        assert after[col].iloc[500] == pytest.approx(base[col].iloc[500]), col
+
+
+def test_swing_rules_signal_both_sides():
+    from perp_bot import swing
+    br, pb, tr = swing.RULES
+    c = swing.base_config(("A",))
+    row = pd.Series({"close": 120.0, "hi20": 110.0, "lo20": 90.0, "ema100": 100.0, "atr": 3.0,
+                     "x": 1.0, "ema50": 105.0, "rsi3": 15.0, "hi10": 115.0, "lo10": 95.0})
+    assert br.entry_side(row, c) == 1 and tr.entry_side(row, c) == 1 and pb.entry_side(row, c) == 1
+    down = row.copy()
+    down[["close", "x", "rsi3"]] = [80.0, -1.0, 90.0]
+    down["ema50"] = 95.0
+    assert br.entry_side(down, c) == -1 and tr.entry_side(down, c) == -1 and pb.entry_side(down, c) == -1
+    assert br.entry_side(down, replace(c, allow_short=False)) == 0      # 롱만 모드에선 숏 없음
+    # 정리 규칙
+    assert br.should_exit(1, pd.Series({**row, "close": 94.0}), c) == "10일 저가 이탈"
+    assert tr.should_exit(-1, pd.Series({**row, "x": 0.1}), c) == "추세 반전"
+    assert pb.should_exit(1, pd.Series({**row, "rsi3": 75.0}), c) == "반등 완료(RSI)"
+
+
+def test_swing_backtest_respects_limits_and_time_exit():
+    from perp_bot import swing
+    data = {"A": _swing_daily(0.003, seed=1), "B": _swing_daily(-0.003, seed=2), "C": _swing_daily(0.0, seed=3)}
+    for r in swing.RULES:
+        c = r.config(swing.base_config(tuple(data)))
+        sim = backtest.run(data, {}, c, strat=r)
+        assert all(t["lev"] <= c.max_coin_leverage + 1e-6 for t in sim.trades)
+        if r.key == "trend":
+            sides = {t["side"] for t in sim.trades}
+            assert sides == {"롱", "숏"}                       # 오르는 코인 롱, 내리는 코인 숏
+        if r.key == "pullback":
+            for t in sim.trades:                              # 10일 넘게 들고 있지 않는다(시가 체결 하루 차이 허용)
+                held = pd.Timestamp(t["exit_time"]) - pd.Timestamp(t["entry_time"])
+                assert held <= pd.Timedelta(days=11)
+
+
+def test_swing_fresh_oos_starts_at_split_with_full_equity():
+    from perp_bot import swing
+    data = {"A": _swing_daily(0.003, seed=4), "B": _swing_daily(-0.003, seed=5)}
+    r = swing.RULES[2]
+    c = r.config(swing.base_config(tuple(data)))
+    sim = swing.fresh_oos(data, {}, c, r)
+    assert sim.trades
+    assert min(pd.Timestamp(t["entry_time"]) for t in sim.trades) >= swing.SPLIT
+    seg = swing.segment(sim, start=swing.SPLIT)
+    assert seg["기간"].startswith("2025-01")
+    eq = pd.Series(sim.eq_hist)
+    assert eq[eq.index >= swing.SPLIT].iloc[0] == pytest.approx(c.start_equity, rel=0.02)
+
+
+def test_swing_scan_is_private_reference_with_stop():
+    from perp_bot import swing
+    data = {"A": _swing_daily(0.004, seed=6)}
+    cands = swing.scan(data, {}, rules=(swing.RULES[2],))
+    text = swing.scan_text(cands, data)
+    assert "나만 보기" in text and "매매 지시 아님" in text
+    for cd in cands:
+        assert (cd["stop"] < cd["close"]) == (cd["side"] == "롱")
+        assert 0 < cd["stop_pct"] < 0.5

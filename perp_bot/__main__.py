@@ -8,6 +8,8 @@
   python -m perp_bot intraday            빗썸 1시간 봉 차트 매매 검증(돌파·과매도·볼린저·급락 반등·시간대)
   python -m perp_bot volume              빗썸 전체 코인 거래량 신호 사건 분석(거래량↑ 가격 그대로 → 이후 수익?)
   python -m perp_bot shortside           빗썸 거래량 신호로 Hyperliquid 숏을 쳤다면(맨숏·손절·BTC 헤지)
+  python -m perp_bot swing               스윙(일봉, 롱·숏) 규칙 3개 검증: 돌파·눌림·추세(IS ~2024 / OOS 2025~)
+  python -m perp_bot swing-scan [--notify]  오늘의 스윙 후보(나만 보기, 텔레그램으로도)
 
 1단계(지금): 실제 주문 기능 없음. 실제 주문은 모의 운용 결과를 본 뒤 별도 단계에서 만든다.
 """
@@ -158,6 +160,26 @@ def cmd_shortside() -> int:
     return 0
 
 
+def cmd_swing() -> int:
+    from . import swing
+
+    data, fund = swing.load()
+    majors = swing.load(swing.MAJORS)
+    print(swing.report(swing.run_all(data, fund, majors), data, fund))
+    return 0
+
+
+def cmd_swing_scan(notify: bool) -> int:
+    from . import swing
+
+    data, fund = swing.load(days=200, pause=0.3)
+    text = swing.scan_text(swing.scan(data, fund), data)
+    print(text)
+    if notify:
+        send_text(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip(), text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="perp_bot")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -171,6 +193,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("intraday")
     sub.add_parser("volume")
     sub.add_parser("shortside")
+    sub.add_parser("swing")
+    sc = sub.add_parser("swing-scan")
+    sc.add_argument("--notify", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _load_dotenv(ROOT / ".env")
@@ -190,6 +215,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_volume()
     if args.cmd == "shortside":
         return cmd_shortside()
+    if args.cmd == "swing":
+        return cmd_swing()
+    if args.cmd == "swing-scan":
+        return cmd_swing_scan(args.notify)
     if args.cmd == "status":
         sim = paper.load(STATE, c)
         try:
