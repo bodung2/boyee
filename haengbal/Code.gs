@@ -1,5 +1,10 @@
 /**
- * 행발 기록 도우미 웹앱 (구글 Apps Script, '나만' 접근으로 배포)
+ * 행발 기록 도우미 웹앱 = '학기말 종합 시스템' (구글 Apps Script, '실행: 나 / 액세스: Google 계정이 있는 모든 사용자'로 배포)
+ *
+ * - 계정(API 4): 첫 화면에서 비밀번호를 넣고 계정(상래·보영)을 고른다. 화면은 loadAll·saveUnits에 {acct, pw}를 함께 보내고,
+ *   여기서 비밀번호(SHA-256)를 다시 확인한다. 계정마다 시트가 따로다 — 상래는 예전 시트(HAENGBAL_BOOK_ID) 그대로,
+ *   보영은 '행발 기록 도우미 (데이터) - 보영'(HAENGBAL_BOOK_ID_BOYEONG, 처음 열 때 이 구글 계정 드라이브에 자동 생성).
+ *   비밀번호 원문은 저장소에 두지 않는다(PW_HASH만).
  *
  * - 화면은 같은 프로젝트의 Index.html(= 저장소 haengbal/index.html 내용을 그대로 붙여 넣은 것).
  * - 기록은 이 구글 계정의 비공개 시트 '행발 기록 도우미 (데이터)'에만 저장된다(처음 열 때 자동 생성).
@@ -15,8 +20,13 @@
  * - 시트 위치는 스크립트 속성 HAENGBAL_BOOK_ID(행발 전용). 웹앱 오른쪽 위 '✓ 시트에 자동 저장'을 누르면 열린다.
  * 설치·갱신 방법: haengbal/README.md
  */
-const API_VERSION = 3;
+const API_VERSION = 4;
 const BOOK_NAME = '행발 기록 도우미 (데이터)';
+const PW_HASH = 'ff9982338c8a3319a485b66c436d1dae89ee7b2ae1dc6ffa1e6441d455917439';
+const ACCTS = {
+  '상래': { prop: 'HAENGBAL_BOOK_ID', name: BOOK_NAME },
+  '보영': { prop: 'HAENGBAL_BOOK_ID_BOYEONG', name: BOOK_NAME + ' - 보영' },
+};
 const TABS = {
   Y: ['학년도', ['키', '원본', '학년도', '학생 수', '확정', '확정 시각']],
   R: ['기록', ['키', '원본', '학년도', '영역', '번호', '이름', '최종 문장', '수정 시각']],
@@ -29,14 +39,33 @@ const HIST = ['이전 값', ['저장 시각', '키', '이전 원본', '이전 �
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('행발 기록 도우미')
+    .setTitle('학기말 종합 시스템')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-function book_() {
+/** 화면이 보낸 {acct, pw}를 확인하고 그 계정 정보를 돌려준다. */
+function acct_(auth) {
+  const a = auth && ACCTS[auth.acct];
+  if (!a) throw new Error('계정을 알 수 없습니다. 새로고침한 뒤 계정을 다시 골라 주세요.');
+  const d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(auth.pw || ''), Utilities.Charset.UTF_8);
+  const hex = d.map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('');
+  if (hex !== PW_HASH) throw new Error('비밀번호가 맞지 않습니다. 새로고침한 뒤 다시 들어와 주세요.');
+  return a;
+}
+
+function book_(a) {
+  const props = PropertiesService.getScriptProperties();
+  if (a.prop !== 'HAENGBAL_BOOK_ID') {          // 상래 말고 다른 계정: 자기 시트만 쓴다
+    const id = props.getProperty(a.prop);
+    if (id) {
+      try { return SpreadsheetApp.openById(id); } catch (e) { /* 지워졌으면 새로 만든다 */ }
+    }
+    const ss = SpreadsheetApp.create(a.name);
+    props.setProperty(a.prop, ss.getId());
+    return ss;
+  }
   // 시트 위치는 행발 전용 이름(HAENGBAL_BOOK_ID)으로 저장한다. 예전 'BOOK_ID'는 대시보드 코드와 이름이 같아
   // 다른 프로젝트에서 복사해 만든 경우 대시보드 시트를 같이 쓰는 문제가 있었다 — 행발 시트일 때만 이어 쓴다.
-  const props = PropertiesService.getScriptProperties();
   const id = props.getProperty('HAENGBAL_BOOK_ID');
   if (id) {
     try { return SpreadsheetApp.openById(id); } catch (e) { /* 지워졌으면 새로 만든다 */ }
@@ -76,8 +105,8 @@ function tab_(ss, p) {
 }
 
 /** 화면이 열릴 때: 모든 기록 {키: 원본}과 버전 {키: 번호}. 버전이 없는 예전 줄은 0. */
-function loadAll() {
-  const ss = book_();
+function loadAll(auth) {
+  const ss = book_(acct_(auth));
   const units = {}, vers = {};
   Object.keys(TABS).forEach(p => {
     const sh = tab_(ss, p);
@@ -90,18 +119,19 @@ function loadAll() {
       vers[r[0]] = Number(r[w - 1]) || 0;
     });
   });
-  return { api: API_VERSION, units: units, vers: vers, url: ss.getUrl() };
+  return { api: API_VERSION, units: units, vers: vers, url: ss.getUrl(), app: ScriptApp.getService().getUrl() };
 }
 
 /**
  * 바뀐 것만 저장한다. list = [{k: 키, v: 원본(JSON) 또는 null(지우기), b: 화면이 마지막으로 본 버전, c: [사람이 읽는 칸...]}]
  * 시트의 버전이 b와 다르면(다른 기기가 먼저 저장) 덮어쓰지 않고 conflicts로 시트의 값을 돌려준다.
  */
-function saveUnits(list) {
+function saveUnits(list, auth) {
+  const a = acct_(auth);
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const ss = book_();
+    const ss = book_(a);
     const last = {};
     (list || []).forEach(u => { last[u.k] = u; });   // 같은 키가 두 번 오면 마지막 것만
     const items = Object.keys(last).map(k => last[k]);

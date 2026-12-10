@@ -327,6 +327,32 @@ def build(sheets, pool=None):
     return areas
 
 
+def alt_gg():
+    """다른 계정의 교과 평어(gg3_bank.json: {계정: [평가요소…]}) → {계정: 교과발달 영역}. 그 계정으로 들어가면 BANK의 교과발달을 바꾼다."""
+    p = HERE / "gg3_bank.json"
+    if not p.exists():
+        return {}
+    out = {}
+    for acct, units in json.loads(p.read_text(encoding="utf-8")).items():
+        if acct.startswith("_"):
+            continue
+        cnt, metas, cats = {}, [], []
+        for u in units:
+            k = (u["sem"], u["subj"])
+            cnt[k] = cnt.get(k, 0) + 1
+            i = cnt[k]
+            cat = f"{u['sem']}학기 {u['subj']} {i}. {u['name']}"
+            metas.append({"id": f"{u['sem']}-{u['subj']}-{i}", "sem": u["sem"], "subj": u["subj"], "idx": i,
+                          "area": u["area"], "name": u["name"], "cat": cat})
+            cats.append({"cat": cat, "items": [clean(t) for t in u["items"]]})
+        # 과목별 기본 평어 개수: 평가요소 수(최대 3)
+        defn = {}
+        for (sem, subj), n in cnt.items():
+            defn[subj] = max(defn.get(subj, 0), min(3, n))
+        out[acct] = {"id": "gg", "name": "교과발달", "limit": 1500, "target": 3, "cats": cats, "units": metas, "defn": defn}
+    return out
+
+
 def backup(sheets, year):
     """그 해 학생 명단과 7항목 배치(행발기준 A~G열) + 행발최종 K열부터의 추가 문장."""
     base, final = sheets["행발기준"], sheets["행발최종"]
@@ -378,9 +404,10 @@ def main():
     html = html_path.read_text(encoding="utf-8")
     a, b = html.index(START), html.index(END)
     blob = json.dumps(areas, ensure_ascii=False, separators=(",", ":"))
+    alt = json.dumps(alt_gg(), ensure_ascii=False, separators=(",", ":"))
     fm = json.dumps(FIXMAP, ensure_ascii=False, separators=(",", ":"))
-    html_path.write_text(html[: a + len(START)] + "\nconst BANK=" + blob + ";\nconst FIXMAP=" + fm + ";\n" + html[b:],
-                         encoding="utf-8")
+    html_path.write_text(html[: a + len(START)] + "\nconst BANK=" + blob + ";\nconst FIXMAP=" + fm + ";\nconst GG_ALT=" + alt
+                         + ";\n" + html[b:], encoding="utf-8")
     print("고친 문장", len(FIXMAP), "개")
     for ar in areas:
         print(ar["name"], len(ar["cats"]), "묶음", sum(len(c["items"]) for c in ar["cats"]), "문장")
