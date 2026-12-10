@@ -1,5 +1,11 @@
-"""세 화면(자산군·미국 섹터·한국 종목)을 오가는 위쪽 탭. 각 화면 HTML의 __NAV__ 자리에 넣는다."""
+"""세 화면(자산군·미국 섹터·한국 종목)을 오가는 위쪽 탭. 각 화면 HTML의 __NAV__ 자리에 넣는다.
+
+'전략 실험실' 탭은 집 PC에서 만든 화면에만 붙는다(환경 변수 MARKET_LAB_TAB=1, scripts/run_strategy_lab.bat 등).
+공개 사이트(GitHub Pages)에는 매매 전략 성적을 올리지 않으므로 탭도 없다.
+"""
 from __future__ import annotations
+
+import os
 
 PAGES = [("index.html", "자산군"), ("sectors.html", "미국 섹터"), ("kr.html", "한국 종목"), ("history.html", "시황 기록")]
 
@@ -43,7 +49,15 @@ BRIEF_JS = """<div class="brief" id="briefStrip" hidden></div>
 </script>"""
 
 
+LAB = ("lab.html", "전략 실험실")
+
+
+def pages(active: str = "") -> list[tuple[str, str]]:
+    show = os.environ.get("MARKET_LAB_TAB", "").strip() == "1" or active == LAB[0]
+    return PAGES + [LAB] if show else list(PAGES)
+
+
 def bar(active: str) -> str:
     on = ' class="on" aria-current="page"'
-    links = "".join(f'<a href="{href}"{on if href == active else ""}>{name}</a>' for href, name in PAGES)
+    links = "".join(f'<a href="{href}"{on if href == active else ""}>{name}</a>' for href, name in pages(active))
     return f'{CSS}{SPEED_JS}<nav class="topnav" aria-label="대시보드 탭">{links}</nav>{BRIEF_JS}'

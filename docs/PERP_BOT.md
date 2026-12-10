@@ -66,3 +66,25 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_perp_windows.ps1   # 4시
 
 `python -m perp_bot swing-scan [--notify]`: 마지막 일봉 기준으로 각 규칙의 진입 조건을 만족하는 코인과 손절가를
 보여 준다(텔레그램으로도). **나만 보는 참고용**이며 블로그·사이트에는 올리지 않는다.
+
+## 전략 실험실 — `python -m perp_bot lab`
+
+단타·데이트레이딩·스윙·추세·역추세·패턴·펀딩비·코인 고르기까지 매매 방식 8종류 33개를 **같은 자료·같은 비용·같은 잣대**로
+줄 세우고, 결과·시사점·다음 실험을 대시보드 '전략 실험실' 탭(`output/market/lab.html`)으로 보여 준다.
+
+- 자료: 바이낸스 공개 기록(data.binance.vision)의 선물·현물 봉(5분~일봉)·펀딩비, 하이퍼리퀴드 펀딩비. 2020년부터.
+  `data/lab/`에 받아 두고 다음부터는 새 달만 받는다(GitHub에 안 올라감).
+- 코인: 2021년 초 기준 대형 40개를 고정(이후 사라진 LUNA·FTM 등 포함 — 살아남은 코인만 고르는 착시 방지).
+- 평가: 2023년까지(고르는 기간)로 숫자를 고르고 2024년부터(평가 기간)는 채점만 한다. 비용 = 수수료 0.045% + 미끄러짐, 펀딩비 실제값.
+- 판정: 유망(평가 기간 t ≥ 2, 비용 2배에도 플러스, 한 코인 덕이 아님) / 관찰 / 버림. 등록 뒤 90일이 지나 성적이 나쁘면 한 단계 내린다.
+- 매매법은 `perp_bot/lab/strategies.py`의 `SPECS`, 사람이 쓴 해석·다음 실험은 `perp_bot/lab/notes.py`에 적는다.
+  자동 문장(비용·쏠림·변형 안정성 등)은 매번 숫자에서 새로 만든다. 판정이 바뀌면 '업데이트 기록'에 남는다.
+
+```powershell
+.venv\Scripts\python.exe -m perp_bot lab              # 자료 받기 → 33개 검증 → data\lab\results.json
+.venv\Scripts\python.exe -m perp_bot lab --only fd_xs  # 하나만 다시
+.venv\Scripts\python.exe -m market_dashboard lab       # 결과 → output\market\lab.html
+```
+
+예약 작업 `StrategyLab`(일요일 02:10, `scripts\run_strategy_lab.bat`)이 매주 다시 돌리고 텔레그램으로 요약을 보낸다.
+실험실 탭은 **집 PC 화면에만** 붙는다(`MARKET_LAB_TAB=1`). 공개 사이트에는 전략 성적을 올리지 않는다.

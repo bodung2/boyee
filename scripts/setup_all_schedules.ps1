@@ -18,6 +18,7 @@ Set-Location $Root
 # Hidden: 까만 창 없이 실행(자주 도는 작업용, scripts\run_hidden.vbs로 감싼다)
 $Schedule = @(
     @{ Name = "PerpBotPaper";                  Bat = "run_perp_paper.bat";       Arg = "";                  Times = @("01:05"); Hours = 0.5; Wake = $false; Every = 4; Desc = "무기한 선물 봇 모의투자(4시간마다)" }
+    @{ Name = "StrategyLab";                   Bat = "run_strategy_lab.bat";     Arg = "";                  Times = @("02:10"); Hours = 2;   Wake = $false; Days = @("Sunday"); Desc = "전략 실험실: 매매 방식별 백테스트 다시 돌리고 대시보드 실험실 탭 갱신(일요일)" }
     @{ Name = "BloggerAutoPost";               Bat = "run_blogger_daily.bat";    Arg = "";                  Times = @("03:00"); Hours = 6;   Wake = $true;  Desc = "구글 블로거 1편째" }
     @{ Name = "NaverAutoPost-edu";             Bat = "run_daily.bat";            Arg = "--profile edu";     Times = @("06:00", "11:00"); Hours = 9; Wake = $true; Desc = "네이버 교육 블로그 매일 글(A·C·D·E, 11:00은 막힌 날 재시도)" }
     @{ Name = "NaverAutoPost-invest";          Bat = "run_daily.bat";            Arg = "--profile invest";  Times = @("07:00", "10:00"); Hours = 9; Wake = $true; Desc = "네이버 투자 블로그(10:00은 막힌 날 재시도)" }
