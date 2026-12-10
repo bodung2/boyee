@@ -22,7 +22,7 @@
  */
 const API_VERSION = 4;
 const BOOK_NAME = '행발 기록 도우미 (데이터)';
-const PW_HASH = 'ff9982338c8a3319a485b66c436d1dae89ee7b2ae1dc6ffa1e6441d455917439';
+const PW_HASH = 'd809cb681a4b350d2197d01cb65b8226b9348d9ddf32c8041271a067b1eabcdd';
 const ACCTS = {
   '상래': { prop: 'HAENGBAL_BOOK_ID', name: BOOK_NAME },
   '보영': { prop: 'HAENGBAL_BOOK_ID_BOYEONG', name: BOOK_NAME + ' - 보영' },

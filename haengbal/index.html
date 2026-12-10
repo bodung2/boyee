@@ -530,7 +530,7 @@ td.nm{font-weight:700;white-space:nowrap}
    비밀번호는 저장소에 원문 대신 SHA-256 값만 둔다. 서버(Code.gs)도 같은 값으로 다시 확인하고 계정마다 다른 시트를 쓴다.
    이 창(탭)을 닫기 전까지는 다시 묻지 않는다(sessionStorage). 본 화면 스크립트(#mainjs)는 계정을 고른 뒤에 실행한다. */
 (function(){
-  const PW_HASH='ff9982338c8a3319a485b66c436d1dae89ee7b2ae1dc6ffa1e6441d455917439', GK='haengbal.gate', ACCTS=['상래','보영'];
+  const PW_HASH='d809cb681a4b350d2197d01cb65b8226b9348d9ddf32c8041271a067b1eabcdd', GK='haengbal.gate', ACCTS=['상래','보영'];
   function sha256(str){ // crypto.subtle이 없는 환경(파일로 열기 등)도 되도록 직접 계산
     const K=[],H=[];let n=2;const isP=x=>{for(let i=2;i*i<=x;i++)if(x%i===0)return false;return true},fr=x=>(x-Math.floor(x))*4294967296|0;
     for(let c=0;c<64;n++)if(isP(n)){if(c<8)H[c]=fr(Math.pow(n,1/2));K[c++]=fr(Math.pow(n,1/3))}
