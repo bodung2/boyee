@@ -308,6 +308,10 @@ padding:10px 12px 10px 16px;border-radius:14px;background:#111827;color:#fff;fon
 .tk-undo span{flex:1}
 .tk-undo[hidden]{display:none}
 .tk-undo button{white-space:nowrap;flex:none;border:0;border-radius:9px;background:#facc15;color:#111;font-weight:900;padding:7px 12px;cursor:pointer}
+.ask{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.ask-p{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:18px;width:min(420px,100%);box-shadow:var(--shadow);font-size:15.5px;line-height:1.6}
+.ask-p p{margin:0 0 10px}.ask-p input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:16px;background:var(--bg);color:var(--ink)}
+.ask-b{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 </style>
 </head>
 <body>
@@ -438,6 +442,21 @@ const SERIES = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6"];
 let DATA = null, VIEW = "summary", RANGE = "3M", busy = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+// 확인·입력 창: 브라우저 팝업(confirm·prompt)은 앱 속 브라우저에서 막히면 곧바로 '취소'가 돼 버튼이 말없이 안 눌린다 → 화면 안의 창으로
+function askBox(msg, input) {
+  return new Promise(res => {
+    const w = document.createElement("div"); w.className = "ask";
+    w.innerHTML = `<div class="ask-p" role="dialog"><p>${esc(msg).replace(/\n/g, "<br>")}</p>${input != null ? `<input value="${esc(input)}">` : ""}
+      <div class="ask-b"><button type="button" class="btn" data-a="no">취소</button><button type="button" class="btn primary" data-a="ok">확인</button></div></div>`;
+    document.body.appendChild(w);
+    const i = w.querySelector("input"); if (i) { i.focus(); i.select(); }
+    const done = v => { w.remove(); res(v); };
+    w.addEventListener("click", e => { const b = e.target.closest("[data-a]");
+      if (b) done(b.dataset.a === "ok" ? (i ? i.value : true) : (i ? null : false)); else if (e.target === w) done(i ? null : false); });
+    if (i) i.addEventListener("keydown", e => { if (e.key === "Enter") done(i.value); });
+  });
+}
+const askConfirm = m => askBox(m, null), askPrompt = (m, d) => askBox(m, d == null ? "" : String(d));
 const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 저장 못 해도 동작 */ } }};
 
@@ -459,9 +478,9 @@ async function api(fn, ...args) {
 }
 // 빠른 반영: 화면(DATA)은 먼저 바꾸고, 서버 저장은 뒤에서 차례로 한다(버튼이 저장·새로 불러오기 4~8초를 기다리지 않게).
 // 저장이 다 끝나면 잠시 뒤 한 번만 조용히 새로 불러와 서버와 맞춘다. 실패하면 알리고 바로 새로 불러와 화면을 서버 상태로 되돌린다.
-const BG = {q: Promise.resolve(), n: 0, t: 0, ids: {}};
+const BG = {q: Promise.resolve(), n: 0, t: 0, ids: {}, gen: 0};       // gen: 화면에서 고칠 때마다 1씩(불러오기 도중 고쳤는지 알아보는 데 씀)
 function bgSave(task, what) {
-  BG.n++; syncBadge(); clearTimeout(BG.t);
+  BG.gen++; BG.n++; syncBadge(); clearTimeout(BG.t);
   BG.q = BG.q.then(task).catch(e => { toast(`${what || "저장"}하지 못했습니다: ${e.message} — 서버 기록으로 다시 맞출게요`, true); BG.fail = true; })
     .finally(() => { BG.n--; syncBadge(); if (!BG.n) BG.t = setTimeout(() => { if (!BG.n) { BG.fail = false; loadAssets(true); } }, BG.fail ? 0 : 2500); });
   return BG.q;
@@ -599,8 +618,10 @@ function fit(f) {
 // ---------------------------------------------------------------- 자산 데이터
 async function loadAssets(quiet) {
   try {
+    const gen = BG.gen;
     const [ver, data] = await Promise.all([api("apiVersion"), api("getData")]);     // 두 요청을 동시에
-    if (BG.n) return;                 // 저장이 아직 남아 있으면 덮어쓰지 않는다(다 끝난 뒤 다시 불러옴)
+    // 저장이 남아 있거나, 불러오는 사이에 화면에서 고쳤으면(예: ■ 끝) 받은 데이터는 그보다 옛것 → 덮어쓰지 않는다(저장이 끝나면 다시 불러옴)
+    if (BG.n || gen !== BG.gen || (typeof habRunning !== "undefined" && habRunning)) return;
     DATA = data;
     DATA.oldApi = ver < NEED_API;
     render();
@@ -904,7 +925,7 @@ async function incomeAct(kind, id) {
       if (d > DATA.today) return toast("앞으로의 날짜는 적을 수 없어요");
       busy = true; await api("saveItem", {category: "pipeincome", name: `${keep.name || "파이프라인"} 수익`, date: d, f: {pipe: keep.id, amount: amt}});
     } else {
-      if (!confirm("이 수익 기록을 지울까요?")) return;
+      if (!(await askConfirm("이 수익 기록을 지울까요?"))) return;
       busy = true; await api("deleteItem", id);
     }
     busy = false; await loadAssets(true); EDIT = keep; drawForm(); toast(kind === "add" ? "수익을 기록했어요" : "지웠어요");
@@ -952,7 +973,7 @@ async function save(e) {
   busy = false;
 }
 async function remove() {
-  if (!confirm(`'${EDIT.name}'을(를) 지울까요? 되돌릴 수 없습니다.`)) return;
+  if (!(await askConfirm(`'${EDIT.name}'을(를) 지울까요? 되돌릴 수 없습니다.`))) return;
   busy = true;
   try { await api("deleteItem", EDIT.id); $("#sheet").hidden = true; busy = false; await loadAssets(true); toast("지웠습니다"); }
   catch (err) { toast("지우지 못했습니다: " + err.message, true); }
@@ -2004,7 +2025,7 @@ function renderGrowth() {
 }
 
 // 화면 버전: 폰이 새 화면을 받았는지 성장 탭 맨 아래에서 확인할 수 있게(바꿀 때마다 올린다)
-const APP_BUILD = "2026.11.27-e";
+const APP_BUILD = "2026.12.10-a";
 // 카드 하나를 그리다 오류가 나도 나머지 화면은 그대로 보이게, 오류 내용은 그 자리에 보여 준다
 function safeCard(name, fn) {
   try { return fn(); }
@@ -2468,7 +2489,7 @@ document.addEventListener("click", async e => {
   if (a === "rivalsmore") { RIVAL_SHOW += 20; showRivals(true); }
   if (a === "cmpreset") saveCmp(true);
   if (a === "dellog") {
-    const l = DATA.items.find(i => sameId(i, b.dataset.id)); if (!l || !confirm(`'${l.name}' 기록을 지울까요?`)) return;
+    const l = DATA.items.find(i => sameId(i, b.dataset.id)); if (!l || !(await askConfirm(`'${l.name}' 기록을 지울까요?`))) return;
     DATA.items = DATA.items.filter(i => i.id !== l.id); redrawLive(); toast("지웠습니다");
     if (!$("#sheet").hidden && $("#form").dataset.mode === "detail") showGoalDetail(DETAIL);
     bgSave(() => api("deleteItem", realId(l.id)), "지우기");
@@ -2576,7 +2597,7 @@ const HAB_PENDING = {}, HAB_QUEUE = [];
 let habRunning = false;
 function habitLog(k) {
   const h = HABIT[k]; if (!h) return;
-  HAB_PENDING[k] = (HAB_PENDING[k] || 0) + 1; HAB_QUEUE.push(k);
+  HAB_PENDING[k] = (HAB_PENDING[k] || 0) + 1; HAB_QUEUE.push(k); BG.gen++;
   const c = gLogs().filter(l => l.f.type === "habit" && l.f.field === k && l.date === DATA.today).reduce((a, l) => a + (num(l.f.count) || 1), 0) + HAB_PENDING[k];
   toast(`${h[1]} 오늘 ${c}/${h[2]}${c >= h[2] ? " · 오늘 목표 달성!" : ""}`);
   try { navigator.vibrate && navigator.vibrate(20); } catch (e) {}
@@ -2650,7 +2671,7 @@ async function timerAct(kind, id) {
     } else if (kind === "end" && run) {
       let minutes = Math.max(1, Math.round((Date.now() - num(run.f.start)) / 6e4));
       if (minutes > 300) {          // 끝 누르기를 잊은 경우
-        const v = prompt(`${Math.floor(minutes / 60)}시간 넘게 켜져 있었어요. 실제로 한 시간은 몇 분인가요?`, "60");
+        const v = await askPrompt(`${Math.floor(minutes / 60)}시간 넘게 켜져 있었어요(끝 누르기를 잊으셨나 봐요).\n실제로 한 시간은 몇 분인가요?`, "60");
         if (v == null) return;
         minutes = Math.max(1, Math.round(num(v) || 0)); if (!minutes) return;
       }
@@ -2664,7 +2685,7 @@ async function timerAct(kind, id) {
       redrawLive(); toast(`${goalIcon(run.f.goal)} ${minutes}분 기록했어요 · 성장에 반영됨`);
     } else if (kind === "del") {
       const l = gLogs().find(x => sameId(x, id)); if (!l) return; id = l.id;
-      if (!confirm(`'${l.name}' 기록을 지울까요?`)) return;
+      if (!(await askConfirm(`'${l.name}' 기록을 지울까요?`))) return;
       DATA.items = DATA.items.filter(i => i.id !== id); $("#sheet").hidden = true; redrawLive(); toast("지웠어요");
       bgSave(() => api("deleteItem", realId(id)), "지우기");
     }
@@ -2813,10 +2834,10 @@ document.addEventListener("click", async e => {
   else if (c === "open") { const t = tools().find(x => x.id === id); if (t) { openTool(id); window.open(t.f.url, "_blank", "noopener"); } }
   else if (c === "embed") embedTool(id);
   else if (c === "qr") showQr(id);
-  else if (c === "copy") { const t = tools().find(x => x.id === id); try { await navigator.clipboard.writeText(t.f.url); toast("주소를 복사했어요"); } catch (err) { prompt("주소를 복사하세요", t.f.url); } }
+  else if (c === "copy") { const t = tools().find(x => x.id === id); try { await navigator.clipboard.writeText(t.f.url); toast("주소를 복사했어요"); } catch (err) { askPrompt("주소를 길게 눌러 복사하세요", t.f.url); } }
   else if (c === "pin") { const t = tools().find(x => x.id === id); busy = true;
     try { await api("saveItem", {id, category: "tool", name: t.name, date: t.date, f: {...t.f, pin: t.f.pin ? "" : "1"}}); $("#sheet").hidden = true; busy = false; await loadAssets(true); } catch (err) { toast(err.message, true); } busy = false; }
-  else if (c === "del") { if (!confirm(`'${CEDIT.name}' 도구를 지울까요?`)) return; busy = true;
+  else if (c === "del") { if (!(await askConfirm(`'${CEDIT.name}' 도구를 지울까요?`))) return; busy = true;
     try { await api("deleteItem", CEDIT.id); $("#sheet").hidden = true; busy = false; await loadAssets(true); toast("지웠어요"); } catch (err) { toast(err.message, true); } busy = false; }
 });
 document.addEventListener("input", e => { if (e.target.id === "campq") { CAMP_Q = e.target.value; const pos = e.target.selectionStart; renderCamp(); const q = $("#campq"); q.focus(); try { q.setSelectionRange(pos, pos); } catch (err) {} } });
