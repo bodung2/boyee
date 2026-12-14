@@ -1045,6 +1045,15 @@ def _verify_published(page: Page, cfg: TistoryConfig, post: dict, out_dir: Path)
     return url
 
 
+def _published_anyway(page: Page, cfg: TistoryConfig, post: dict, tries: int = 6) -> bool:
+    """발행 뒤 화면이 그대로여도 글이 올라갔는지 RSS로 확인한다(1분쯤)."""
+    for _ in range(tries):
+        if rss_item(cfg, post["title"]):
+            return True
+        page.wait_for_timeout(10_000)
+    return False
+
+
 def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False,
             images: list[tuple[str, Path]] | None = None) -> str:
     """글을 발행하고 주소를 돌려준다. images는 [(그림 이름, 파일)] 순서. dry_run이면 마지막 '공개 발행' 직전에 멈춘다."""
@@ -1063,13 +1072,15 @@ def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False
                 log.info("테스트 실행: 공개 발행 직전에 멈춥니다. 스크린샷: %s", out_dir)
                 page.wait_for_timeout(5000 if cfg.headless else 20_000)
                 return ""
-            try:
-                confirm.click()
-                page.wait_for_url(lambda u: "/manage/newpost" not in u, timeout=30_000)
+            confirm.click()
+            try:   # 주소만 바뀌면 된다('load'까지 기다리면 광고·스크립트 때문에 30초를 넘길 때가 있다, 12/13·12/14)
+                page.wait_for_url(lambda u: "/manage/newpost" not in u, timeout=60_000, wait_until="commit")
                 page.wait_for_timeout(2000)
             except Exception as e:
                 _shot(page, out_dir, "after_publish_error")
-                raise PublishUncertain(f"발행 버튼을 누른 뒤 확인하지 못했습니다(블로그에서 직접 확인하세요): {e}") from e
+                if not _published_anyway(page, cfg, post):
+                    raise PublishUncertain(f"발행 버튼을 누른 뒤 확인하지 못했습니다(블로그에서 직접 확인하세요): {e}") from e
+                log.warning("발행 뒤 화면이 넘어가지 않았지만 글은 올라가 있습니다: %s", e)
             return _verify_published(page, cfg, post, out_dir)
         finally:
             _close(ctx, cfg)

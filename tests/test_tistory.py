@@ -1505,3 +1505,20 @@ def test_radar_cools_down_ai_tool_versions_and_ranks_them_lower(tmp_path):
                            cooldown=radar.ai_tools_on_cooldown(hist, "2026-11-22"))
     assert [s.title for s in ranked] == ["anthropics/claude-code 2.1.330"]
     assert radar.KIND_WEIGHT["ai_tool"] < radar.KIND_WEIGHT["game"]
+
+
+def test_published_anyway_checks_rss_until_the_post_shows_up(monkeypatch):
+    """2026-12-13·14: 발행 뒤 화면이 30초 안에 넘어가지 않아 '확인 못 함'으로 끝났다 → RSS로 다시 확인."""
+    from tistory_autopost import publisher
+    seen = iter([None, None, {"url": "https://myblog.tistory.com/9"}])
+    monkeypatch.setattr(publisher, "rss_item", lambda c, t: next(seen))
+
+    class Page:
+        waits = 0
+
+        def wait_for_timeout(self, ms):
+            Page.waits += 1
+
+    assert publisher._published_anyway(Page(), None, {"title": "t"}) is True and Page.waits == 2
+    monkeypatch.setattr(publisher, "rss_item", lambda c, t: None)
+    assert publisher._published_anyway(Page(), None, {"title": "t"}, tries=2) is False
