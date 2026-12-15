@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import persona
+from . import content, persona
 from .config import ROOT, Config
 
 log = logging.getLogger(__name__)
@@ -337,7 +337,7 @@ def factcheck(cfg: Config, out_dir: Path) -> dict:
             out_dir / "claude_factcheck_retry.log")
     if not fc_path.exists():
         raise GenerationError("factcheck.json이 만들어지지 않았습니다(검수 기록: claude_factcheck.log, claude_factcheck_retry.log)")
-    return json.loads(fc_path.read_text(encoding="utf-8"))
+    return content.load_json_file(fc_path)
 
 
 def apply_gpt_review(cfg: Config, out_dir: Path, round_no: int) -> dict:

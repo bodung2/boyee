@@ -7,6 +7,48 @@ import re
 
 from .profiles import Profile
 
+
+def _drop_trailing_commas(text: str) -> str:
+    """문자열 밖의 `,]`·`,}`에서 쉼표를 뺀다(문자열 안 내용은 그대로)."""
+    out, i, in_str, n = [], 0, False, len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j >= n or text[j] not in "]}":
+                out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def load_json_file(path) -> dict:
+    """Claude가 저장한 JSON을 읽는다. 배열·객체 끝의 쉼표(2026-12-15 투자 글 실패)는 고쳐서 파일에도 다시 저장한다."""
+    raw = path.read_text(encoding="utf-8")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as first:
+        fixed = _drop_trailing_commas(raw)
+        try:
+            data = json.loads(fixed)
+        except json.JSONDecodeError:
+            raise first from None
+        path.write_text(fixed, encoding="utf-8")
+        return data
+
 IMAGE_MARKER = re.compile(r"(?:<p>\s*)?\[\[IMAGE:(\w+)\]\](?:\s*</p>)?")
 ATTACH_NAME = "worksheet_pdf"     # 무료 활동지 나눔글의 PDF 첨부파일 자리(이미지 표시와 같은 모양으로 쓴다)
 
