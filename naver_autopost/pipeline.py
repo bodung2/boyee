@@ -102,7 +102,7 @@ class _PublishLock:
 
 
 def _load_post(path: Path) -> dict:
-    return content.normalize(json.loads(path.read_text(encoding="utf-8")))
+    return content.normalize(content.load_json_file(path))
 
 
 def _save_json(path: Path, data: dict) -> None:
@@ -243,7 +243,7 @@ def _lab_check(cfg: Config, post_path: Path) -> str:
         from growth_lab import brief, config as lab_config
         if not lab_config.enabled(cfg.profile.name):
             return ""
-        return brief.check_post(cfg.profile.name, json.loads(post_path.read_text(encoding="utf-8")))
+        return brief.check_post(cfg.profile.name, content.load_json_file(post_path))
     except Exception as e:  # noqa: BLE001
         log.warning("성장 실험실 확인 실패(통과로 봅니다): %s", e)
         return ""

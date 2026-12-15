@@ -606,3 +606,12 @@ def test_short_share_post_passes_after_factcheck_too():
     assert content.validate(post, prof) == []
     assert n < content.MIN_BODY_CHARS
     assert content.validate(post, prof, after_factcheck=True) == []
+
+
+def test_claude_json_with_trailing_comma_is_repaired(tmp_path):
+    """2026-12-15 투자 글: post.json 배열 끝 쉼표 하나로 그날 발행이 두 번 다 실패했다."""
+    from naver_autopost import content
+    p = tmp_path / "post.json"
+    p.write_text('{"tags": ["a", "b",\n  ],\n "body": "쉼표, ] 그대로", }', encoding="utf-8")
+    assert content.load_json_file(p) == {"tags": ["a", "b"], "body": "쉼표, ] 그대로"}
+    assert content.load_json_file(p)["tags"] == ["a", "b"]

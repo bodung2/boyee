@@ -1045,6 +1045,30 @@ def _verify_published(page: Page, cfg: TistoryConfig, post: dict, out_dir: Path)
     return url
 
 
+_SCREEN_JS = """() => {
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const pick = sel => [...document.querySelectorAll(sel)].filter(vis)
+      .map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+  return {layers: pick('[role=dialog], [role=alert], .layer, [class*=layer], [class*=toast], [class*=alert], [class*=modal]')
+                  .slice(0, 6),
+          buttons: pick('button').slice(0, 40)};
+}"""
+
+
+def _screen_note(page: Page, out_dir: Path) -> str:
+    """발행 뒤 멈춘 화면에 뜬 창·안내 문구를 짧게 적고 after_publish_screen.json/html로도 남긴다(원인 찾기용)."""
+    try:
+        info = page.evaluate(_SCREEN_JS)
+        info["url"] = page.url
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "after_publish_screen.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out_dir / "after_publish.html").write_text(page.content(), encoding="utf-8")
+        layers = " / ".join(info.get("layers") or []) or "(뜬 창 없음)"
+        return f"{page.url.split('?')[0].rsplit('/', 2)[-1]} · {layers[:220]}"
+    except Exception as e:  # noqa: BLE001
+        return f"(화면을 읽지 못함: {e})"
+
+
 def _published_anyway(page: Page, cfg: TistoryConfig, post: dict, tries: int = 6) -> bool:
     """발행 뒤 화면이 그대로여도 글이 올라갔는지 RSS로 확인한다(1분쯤)."""
     for _ in range(tries):
@@ -1079,7 +1103,9 @@ def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False
             except Exception as e:
                 _shot(page, out_dir, "after_publish_error")
                 if not _published_anyway(page, cfg, post):
-                    raise PublishUncertain(f"발행 버튼을 누른 뒤 확인하지 못했습니다(블로그에서 직접 확인하세요): {e}") from e
+                    seen = _screen_note(page, out_dir)
+                    raise PublishUncertain(f"발행 버튼을 누른 뒤 확인하지 못했습니다(블로그에서 직접 확인하세요). "
+                                           f"화면: {seen} · {str(e)[:80]}") from e
                 log.warning("발행 뒤 화면이 넘어가지 않았지만 글은 올라가 있습니다: %s", e)
             return _verify_published(page, cfg, post, out_dir)
         finally:
