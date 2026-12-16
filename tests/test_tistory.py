@@ -1522,3 +1522,29 @@ def test_published_anyway_checks_rss_until_the_post_shows_up(monkeypatch):
     assert publisher._published_anyway(Page(), None, {"title": "t"}) is True and Page.waits == 2
     monkeypatch.setattr(publisher, "rss_item", lambda c, t: None)
     assert publisher._published_anyway(Page(), None, {"title": "t"}, tries=2) is False
+
+
+def test_publish_retries_without_images_when_upload_hangs(monkeypatch, tmp_path):
+    """2026-12-16: 발행 창이 '0개의 파일을 업로드 중입니다'·'저장중'에서 멈췄다 → 그림을 빼고 한 번 더."""
+    from tistory_autopost import publisher
+    calls = []
+
+    def once(cfg, post, out_dir, dry_run, images):
+        calls.append(list(images or []))
+        if images:
+            raise publisher.PublishUncertain("발행 버튼을 누른 뒤 확인하지 못했습니다. 화면: · 0개의 파일을 업로드 중입니다.")
+        return "https://myblog.tistory.com/5"
+
+    monkeypatch.setattr(publisher, "_publish_once", once)
+    monkeypatch.setattr(publisher, "find_post_url", lambda c, t: None)
+    post = {"title": "t"}
+    imgs = [("illust_a", tmp_path / "a.png")]
+    assert publisher.publish(None, post, tmp_path, images=imgs) == "https://myblog.tistory.com/5"
+    assert calls == [imgs, []] and post["_images_dropped"] == 1
+
+    def other(cfg, post, out_dir, dry_run, images):
+        raise publisher.PublishUncertain("다른 이유")
+    monkeypatch.setattr(publisher, "_publish_once", other)
+    import pytest
+    with pytest.raises(publisher.PublishUncertain):
+        publisher.publish(None, {"title": "t"}, tmp_path, images=imgs)

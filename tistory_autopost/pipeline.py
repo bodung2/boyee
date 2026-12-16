@@ -370,6 +370,8 @@ def run(cfg: TistoryConfig, dry_run: bool = False, force: bool = False, slot: in
             imgs = image_files(post, out_dir)
             url = publisher.publish(cfg, post, out_dir, dry_run=dry_run, images=imgs)
             cat_note = f"그림 {post.get('_images_ok', 0)}/{len(imgs)}장 · 카테고리: {cfg.category or '(없음)'}"
+            if post.get("_images_dropped"):
+                cat_note += " · ⚠️ 발행 창이 '파일 업로드 중'에서 멈춰 그림을 빼고 올렸습니다"
             if post.get("_category_ok") is False:
                 cat_note += " ⚠️ 카테고리를 찾지 못해 카테고리 없이 올렸습니다"
                 seen = post.get("_category_seen") or []
