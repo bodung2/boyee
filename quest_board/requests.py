@@ -29,7 +29,7 @@ def command(req: dict) -> list[str] | None:
     if req.get("action") == "blogger_index":
         return [sys.executable, "-m", "blogger_autopost", "index"]
     # 실패 원인 보기: 그날 로그·Claude 마지막 답을 드라이브 diag_<프로필>.md로
-    if req.get("action") == "diag" and req.get("profile") in PROFILES and _is_day(req.get("day")):
+    if req.get("action") == "diag" and req.get("profile") in PROFILES | {"tistory"} and _is_day(req.get("day")):
         return [sys.executable, "-m", "quest_board.diag", "--profile", req["profile"], "--day", req["day"]]
     # 원인을 고친 뒤 오늘 글을 바로 다시 쓰기(이미 발행했으면 아무것도 안 함)
     # 발행했던 글을 새 형식으로만 고쳐 다시 발행(블로그 주인이 옛 글을 지운 뒤)
