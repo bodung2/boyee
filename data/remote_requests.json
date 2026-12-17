@@ -129,6 +129,12 @@
       "action": "diag",
       "profile": "worksheet",
       "day": "2026-11-24"
+    },
+    {
+      "id": "2026-12-17-tistory-diag-1",
+      "action": "diag",
+      "profile": "tistory",
+      "day": "2026-12-17"
     }
   ]
 }
