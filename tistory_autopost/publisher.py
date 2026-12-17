@@ -1086,23 +1086,6 @@ def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False
         if same:
             log.warning("같은 제목의 글이 이미 블로그에 있어 새로 올리지 않습니다: %s", same)
             return same
-    try:
-        return _publish_once(cfg, post, out_dir, dry_run, images)
-    except PublishUncertain as e:
-        # 12/13 오후부터 발행 창이 '저장중'에서 멈추고 '0개의 파일을 업로드 중입니다'가 떠 있다.
-        # 본문의 외부(드라이브) 그림을 티스토리가 가져가다 막히는 것으로 보여, 그림을 빼고 한 번 더 올린다.
-        if dry_run or not images or "업로드 중" not in str(e):
-            raise
-        same = find_post_url(cfg, post["title"])
-        if same:
-            return same
-        log.warning("발행이 '파일 업로드 중'에서 멈춰 그림을 빼고 다시 올립니다: %s", str(e)[:200])
-        post["_images_dropped"] = len(images)
-        return _publish_once(cfg, post, out_dir, dry_run, [])
-
-
-def _publish_once(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool,
-                  images: list[tuple[str, Path]] | None) -> str:
     with sync_playwright() as p:
         ctx = _open(p, cfg, headless=cfg.headless)
         try:
