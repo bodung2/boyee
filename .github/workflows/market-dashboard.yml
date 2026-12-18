@@ -28,6 +28,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # 인생 대시보드 웹앱 주소(Settings → Secrets and variables → Actions → Variables). 있으면 탭에 '전략 실험실 🔒'이
+      # 붙고 웹앱의 ?page=lab으로 간다(주인 구글 계정으로만 열림). 없으면 탭이 없다.
+      MARKET_LAB_URL: ${{ vars.MARKET_LAB_URL }}
     steps:
       - uses: actions/checkout@v4
 

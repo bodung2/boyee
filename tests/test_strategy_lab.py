@@ -1,5 +1,6 @@
 """전략 실험실: 비용·펀딩·손절 계산이 맞는지, 신호가 미래를 안 쓰는지, 결과 화면이 만들어지는지(네트워크 없이)."""
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -137,12 +138,40 @@ def test_evaluate_runs_end_to_end_and_page_renders(tmp_path, monkeypatch):
     assert html.count("</script>") == html.count("<script")     # 결과 글자가 스크립트를 끊지 못한다
 
 
-def test_lab_tab_only_on_private_pages(monkeypatch):
+def test_lab_tab_private_or_locked(monkeypatch):
     from market_dashboard import nav
     monkeypatch.delenv("MARKET_LAB_TAB", raising=False)
-    assert "lab.html" not in nav.bar("index.html")
+    monkeypatch.delenv("MARKET_LAB_URL", raising=False)
+    assert "lab.html" not in nav.bar("index.html") and "전략 실험실" not in nav.bar("index.html")
     monkeypatch.setenv("MARKET_LAB_TAB", "1")
-    assert "lab.html" in nav.bar("index.html")
+    assert 'href="lab.html"' in nav.bar("index.html")
+    # 공개 사이트: 결과 파일 대신 '나만' 웹앱 주소로만 간다
+    monkeypatch.delenv("MARKET_LAB_TAB")
+    monkeypatch.setenv("MARKET_LAB_URL", "https://script.google.com/macros/s/abc/exec")
+    bar = nav.bar("index.html")
+    assert 'href="https://script.google.com/macros/s/abc/exec?page=lab"' in bar and "lab.html" not in bar
+    monkeypatch.setenv("MARKET_LAB_URL", "https://example.com/x")  # 구글 웹앱 주소가 아니면 무시
+    assert "전략 실험실" not in nav.bar("index.html")
+
+
+def test_lab_page_for_webapp_links_to_public_site_and_uploads(tmp_path, monkeypatch):
+    from market_dashboard import lab_html, nav
+    monkeypatch.delenv("MARKET_LAB_TAB", raising=False)
+    monkeypatch.delenv("MARKET_LAB_URL", raising=False)
+    html = lab_html.render({"strategies": []}, base=nav.PUBLIC_URL)
+    assert f'href="{nav.PUBLIC_URL}index.html" target="_top"' in html
+    assert 'href="#" target="_top" class="on"' in html
+    src = tmp_path / "results.json"
+    src.write_text(json.dumps({"strategies": []}), encoding="utf-8")
+    sent = []
+
+    def send(url, body, ctype, method, token):
+        sent.append((url, method, body))
+        return {"id": "F1"}
+    assert lab_html.upload(src, tmp_path / "drive.json", token="T", send=send) == "F1"
+    assert b"strategy_lab.html" in sent[0][2] and b'target="_top"' in sent[0][2]
+    gs = (Path(__file__).resolve().parents[1] / "webapp" / "Code.gs").read_text(encoding="utf-8")
+    assert f"const LAB_FILE = '{lab_html.DRIVE_FILE}';" in gs and "page === 'lab'" in gs
 
 
 def test_verdict_rules():

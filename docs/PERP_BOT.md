@@ -87,4 +87,6 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_perp_windows.ps1   # 4시
 ```
 
 예약 작업 `StrategyLab`(일요일 02:10, `scripts\run_strategy_lab.bat`)이 매주 다시 돌리고 텔레그램으로 요약을 보낸다.
-실험실 탭은 **집 PC 화면에만** 붙는다(`MARKET_LAB_TAB=1`). 공개 사이트에는 전략 성적을 올리지 않는다.
+PC 화면(`MARKET_LAB_TAB=1`)에서는 같은 폴더의 lab.html로, 공개 사이트에서는 '전략 실험실 🔒' 탭이 인생 대시보드 웹앱의 `?page=lab`으로 간다.
+웹앱이 '나만'으로 배포돼 있어 주인 구글 계정으로만 열린다. 화면 파일은 PC가 내 드라이브(`strategy_lab.html`, 공유 안 함)에 올리고
+(`python -m market_dashboard lab --upload`), 결과 자체는 공개 사이트·저장소에 올리지 않는다. 설정: `docs/QUEST_BOARD_WEBAPP.md` 7번.

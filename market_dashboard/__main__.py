@@ -1,4 +1,5 @@
 """사용법:
+  python -m market_dashboard lab [--upload]    전략 실험실 화면(--upload: 내 드라이브에 올려 웹앱 ?page=lab으로 보기)
   python -m market_dashboard run              시세·거시 데이터 받기 → 백테스트 → output/market/dashboard.html
   python -m market_dashboard run --notify     위 작업 + 오늘의 답을 텔레그램으로(TELEGRAM_BOT_TOKEN·CHAT_ID)
   python -m market_dashboard run --offline    받아 둔 데이터(data/market/)로만 다시 계산
@@ -88,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     lb = sub.add_parser("lab")
     lb.add_argument("--out", help="lab.html을 저장할 폴더(기본: output/market/)")
     lb.add_argument("--src", help="전략 실험실 결과 파일(기본: data/lab/results.json)")
+    lb.add_argument("--upload", action="store_true",
+                    help="웹앱(나만 보기)용 화면을 내 구글 드라이브 strategy_lab.html로도 올린다(docs/QUEST_BOARD_WEBAPP.md)")
     ks = sub.add_parser("krstocks")
     ks.add_argument("--offline", action="store_true")
     ks.add_argument("--out", help="이 폴더에 kr.html로 저장(기본: output/market/)")
@@ -107,6 +110,13 @@ def main(argv: list[str] | None = None) -> int:
             print("전략 실험실 결과 파일이 아직 없습니다. 먼저 python -m perp_bot lab 을 실행하세요.")
             return 1
         print(f"[전략 실험실] {f}")
+        if args.upload:
+            try:
+                lab_html.upload(Path(args.src) if args.src else lab_html.RESULTS)
+                print("[전략 실험실] 드라이브에 올렸습니다(strategy_lab.html, 나만 보기) → 웹앱 주소 뒤 ?page=lab")
+            except Exception as e:  # noqa: BLE001  (화면 파일은 이미 만들었으니 올리기 실패만 알린다)
+                print(f"[전략 실험실] 드라이브 올리기 실패: {e}")
+                return 1
         return 0
 
     if args.cmd == "indicators":
