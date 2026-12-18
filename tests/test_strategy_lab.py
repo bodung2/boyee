@@ -212,3 +212,26 @@ def test_first_run_log_is_one_line():
         for k in ("a", "b", "c")]}
     out = V.merge_history(new, None)
     assert len(out["log"]) == 1 and "3개" in out["log"][0]["text"]
+
+
+def test_hl_xs_longs_low_funding_and_collects_it():
+    """하이퍼리퀴드 재검증: 펀딩 낮은 코인 롱·높은 코인 숏, 가격이 그대로면 펀딩만 받고 비용만 낸다. 상장 폐지는 정리."""
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import hl_xs as H
+    idx = pd.date_range("2024-01-01", periods=120, freq="D", tz="UTC")
+    coins = [f"C{i}" for i in range(12)]
+    close = pd.DataFrame(100.0, index=idx, columns=coins)
+    close.loc[idx[90]:, "C11"] = np.nan                       # 가장 펀딩 높은 코인이 중간에 상장 폐지
+    fund = pd.DataFrame({c: (i - 5.5) * 1e-4 for i, c in enumerate(coins)}, index=idx)
+    P = {"close": close, "fund": fund, "ntl30": pd.DataFrame(1e9, index=idx, columns=coins),
+         "age": pd.DataFrame(np.arange(120)[:, None].repeat(12, 1) + 100, index=idx, columns=coins)}
+    p = H.Params(look=3, frac=0.2, fee=0.0, max_lev=1.0, target_vol=10.0)
+    W = H.targets(P, p)
+    assert (W.index.dayofweek == 0).all()
+    first = W.iloc[0]
+    assert set(first[first > 0].index) == {"C0", "C1"} and set(first[first < 0].index) == {"C10", "C11"}
+    res = H.simulate(P, p)
+    rep = H.report(res)
+    assert rep["price_usd"] == 0 and rep["funding_usd"] > 0 and 0 < rep["cost_usd"] < 5
+    assert any(why == "폐지 정리" and c == "C11" for _, c, why, _ in res["trades"])
