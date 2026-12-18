@@ -1,6 +1,9 @@
 /**
  * 인생 대시보드 웹앱 (구글 Apps Script, '나만' 접근으로 배포)
  *
+ * ?page=lab: 전략 실험실. 집 PC가 매주 드라이브에 올리는 strategy_lab.html(보기 전용). 공개 시장 대시보드의 '전략 실험실 🔒' 탭이 이리로 온다.
+ * 탭 🤖 봇: 집 PC의 코인 선물 봇 상태 보기·조작(새 진입 멈춤·다시 시작·전부 정리·위험 크기 줄이기만). getBot / botCommand.
+ *        명령은 드라이브 bot_control.json에 적고 PC가 1분 안에 읽어 처리한다. 배율 상한·잔고 하한·키·출금은 여기서 못 바꾼다.
  * 탭 1. 퀘스트 보드: 집 PC가 매시간 드라이브에 올리는 quest_board.html(보기 전용)
  * 탭 4. 스케줄 보드: 포스트잇 캔버스. 내 드라이브 '스케줄보드_데이터/board.json' 하나에 저장(예전 단독 '내 스케줄 보드' 앱과 같은 파일).
  *        저장할 때마다 판(rev)을 올려 두 기기가 동시에 고치면 충돌로 알리고, 빈 판으로 덮어쓰기를 막고, 한 시간에 한 번 백업한다.
@@ -16,9 +19,14 @@
  *   이 코드를 다시 붙여 넣을 필요가 없다. 이 코드가 바뀌면 API_VERSION이 올라가고 화면이 '새로 붙여 넣기'를 알린다.
  * 설치·갱신 방법: docs/QUEST_BOARD_WEBAPP.md
  */
-const API_VERSION = 4;
+const API_VERSION = 6;
 const QUEST_FILE = 'quest_board.html';
 const APP_FILE = 'life_dashboard_app.html';
+const LAB_FILE = 'strategy_lab.html';
+const BOT_CMD_FILE = 'bot_control.json';     // 집 PC 봇 관리자(perp_bot/control.py)가 만든 파일. 여기서 명령을 적는다
+const BOT_STATUS_FILE = 'bot_status.json';   // 봇 관리자가 1분마다 쓰는 상태
+const BOT_COMMANDS = {pause: 1, resume: 1, closeall: 1, risk: 1};
+const BOT_RISKS = [1, 0.5, 0.25];
 const BOOK_NAME = '인생 자산 대시보드 (웹앱 데이터)';
 const TZ = 'Asia/Seoul';
 const SNAPSHOT_HOUR = 16;
@@ -30,7 +38,14 @@ const HIST_HEAD = ['날짜', '순자산', '금융', '부동산', '대출', '상�
 
 // ---------------------------------------------------------------- 화면
 
-function doGet() {
+function doGet(e) {
+  if (e && e.parameter && e.parameter.page === 'lab') {
+    // 이 웹앱은 '나만'으로 배포했으므로 이 페이지도 주인 구글 계정으로만 열린다
+    const lab = latestFile_(LAB_FILE);
+    return HtmlService.createHtmlOutput(lab ? lab.getBlob().getDataAsString('UTF-8') : notice_('아직 집 PC가 전략 실험실 화면을 올리지 않았습니다. ' +
+      'PC에서 scripts\\run_strategy_lab.bat 을 한 번 실행해 주세요.'))
+      .setTitle('전략 실험실').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   const app = latestFile_(APP_FILE);
   if (!app) {
     // 화면 파일이 아직 없으면(집 PC가 올리기 전) 예전처럼 퀘스트 보드만 보여 준다
@@ -64,6 +79,43 @@ function apiVersion() {
 function getQuestBoard() {
   const f = latestFile_(QUEST_FILE);
   return f ? f.getBlob().getDataAsString('UTF-8') : '';
+}
+
+// ---------------------------------------------------------------- 🤖 봇
+
+function readJson_(name) {
+  const f = latestFile_(name);
+  if (!f) return null;
+  try { return JSON.parse(f.getBlob().getDataAsString('UTF-8')); } catch (e) { return null; }
+}
+
+function getBot() {
+  const ctl = readJson_(BOT_CMD_FILE);
+  return {status: readJson_(BOT_STATUS_FILE), commands: ctl ? (ctl.commands || []).slice(-10) : null, now: Date.now()};
+}
+
+function botCommand(type, arg) {
+  type = String(type || '');
+  if (!BOT_COMMANDS[type]) throw new Error('모르는 명령입니다');
+  if (type === 'risk') {
+    arg = Number(arg);
+    if (BOT_RISKS.indexOf(arg) < 0) throw new Error('위험 크기는 100·50·25%만 고를 수 있습니다');
+  } else arg = null;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const f = latestFile_(BOT_CMD_FILE);
+    if (!f) throw new Error('집 PC의 봇 관리자가 아직 연결 파일을 만들지 않았습니다(PC에서 scripts\\run_perp_control.bat 실행)');
+    let data = {};
+    try { data = JSON.parse(f.getBlob().getDataAsString('UTF-8')) || {}; } catch (e) { data = {}; }
+    const list = (data.commands || []).slice(-29);
+    const cmd = {id: 'w' + Date.now() + Math.random().toString(36).slice(2, 6), type: type, arg: arg, at: Date.now()};
+    list.push(cmd);
+    f.setContent(JSON.stringify({commands: list}));
+    return cmd;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ---------------------------------------------------------------- 시트

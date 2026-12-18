@@ -1,7 +1,10 @@
-"""세 화면(자산군·미국 섹터·한국 종목)을 오가는 위쪽 탭. 각 화면 HTML의 __NAV__ 자리에 넣는다.
+"""화면(자산군·미국 섹터·한국 종목·시황 기록)을 오가는 위쪽 탭. 각 화면 HTML의 __NAV__ 자리에 넣는다.
 
-'전략 실험실' 탭은 집 PC에서 만든 화면에만 붙는다(환경 변수 MARKET_LAB_TAB=1, scripts/run_strategy_lab.bat 등).
-공개 사이트(GitHub Pages)에는 매매 전략 성적을 올리지 않으므로 탭도 없다.
+'전략 실험실' 탭:
+- 집 PC 화면(MARKET_LAB_TAB=1): 같은 폴더의 lab.html로.
+- 공개 사이트(GitHub Pages, MARKET_LAB_URL = 인생 대시보드 웹앱 주소): '전략 실험실 🔒' → 웹앱의 ?page=lab.
+  웹앱이 '나만'으로 배포돼 있어 주인 구글 계정으로만 열린다. 실험 결과 자체는 공개 사이트·저장소에 올리지 않는다.
+- 둘 다 없으면 탭이 없다.
 """
 from __future__ import annotations
 
@@ -52,12 +55,33 @@ BRIEF_JS = """<div class="brief" id="briefStrip" hidden></div>
 LAB = ("lab.html", "전략 실험실")
 
 
+PUBLIC_URL = "https://bodung2.github.io/boyee/"
+
+
+def lab_url() -> str:
+    """공개 사이트에서 실험실 탭이 가리킬 웹앱 주소(없으면 빈 문자열)."""
+    url = os.environ.get("MARKET_LAB_URL", "").strip()
+    if not url.startswith("https://script.google.com/"):
+        return ""
+    return url if "page=" in url else url + ("&" if "?" in url else "?") + "page=lab"
+
+
 def pages(active: str = "") -> list[tuple[str, str]]:
-    show = os.environ.get("MARKET_LAB_TAB", "").strip() == "1" or active == LAB[0]
-    return PAGES + [LAB] if show else list(PAGES)
+    if os.environ.get("MARKET_LAB_TAB", "").strip() == "1" or active == LAB[0]:
+        return PAGES + [LAB]
+    url = lab_url()
+    return PAGES + [(url, LAB[1] + " 🔒")] if url else list(PAGES)
 
 
-def bar(active: str) -> str:
+def bar(active: str, base: str = "") -> str:
+    """base를 주면(웹앱 안에서 보는 실험실 화면) 다른 탭은 공개 사이트 주소로, 창 전체를 바꿔 연다."""
     on = ' class="on" aria-current="page"'
-    links = "".join(f'<a href="{href}"{on if href == active else ""}>{name}</a>' for href, name in pages(active))
+
+    def link(href: str, name: str) -> str:
+        cur = on if href == active else ""
+        if base:
+            href = "#" if cur else (href if href.startswith("http") else base + href)
+            return f'<a href="{href}" target="_top"{cur}>{name}</a>'
+        return f'<a href="{href}"{cur}>{name}</a>'
+    links = "".join(link(href, name) for href, name in pages(active))
     return f'{CSS}{SPEED_JS}<nav class="topnav" aria-label="대시보드 탭">{links}</nav>{BRIEF_JS}'

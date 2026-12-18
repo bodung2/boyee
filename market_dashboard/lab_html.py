@@ -13,9 +13,14 @@ from . import nav
 RESULTS = Path(__file__).resolve().parents[1] / "data" / "lab" / "results.json"
 
 
-def render(res: dict) -> str:
+DRIVE_FILE = "strategy_lab.html"   # webapp/Code.gs의 LAB_FILE과 같은 이름
+DRIVE_STATE = RESULTS.parent / "drive.json"
+
+
+def render(res: dict, base: str = "") -> str:
+    """base = 웹앱(구글 로그인) 안에서 볼 화면이면 공개 사이트 주소. 다른 탭이 그 사이트로 가게 한다."""
     blob = json.dumps(res, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    return TEMPLATE.replace("__NAV__", nav.bar("lab.html")).replace("__DATA__", blob)
+    return TEMPLATE.replace("__NAV__", nav.bar("lab.html", base)).replace("__DATA__", blob)
 
 
 def build(out_dir: Path, path: Path = RESULTS) -> Path | None:
@@ -25,6 +30,16 @@ def build(out_dir: Path, path: Path = RESULTS) -> Path | None:
     out = Path(out_dir) / "lab.html"
     out.write_text(render(res), encoding="utf-8")
     return out
+
+
+def upload(path: Path = RESULTS, state: Path = DRIVE_STATE, **kw) -> str | None:
+    """웹앱용 화면을 주인만 보는 드라이브 파일(strategy_lab.html)로 올린다. 공유 설정은 건드리지 않는다."""
+    if not path.exists():
+        return None
+    from quest_board import drive
+    res = json.loads(path.read_text(encoding="utf-8"))
+    html = render(res, base=nav.PUBLIC_URL)
+    return drive.put(html.encode("utf-8"), DRIVE_FILE, "text/html", state, **kw)
 
 
 TEMPLATE = r"""<!doctype html>

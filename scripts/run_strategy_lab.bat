@@ -8,6 +8,6 @@ set MARKET_LAB_TAB=1
 cd /d "%~dp0.."
 ".venv\Scripts\python.exe" scripts\self_update.py
 ".venv\Scripts\python.exe" -m perp_bot lab --notify %*
-".venv\Scripts\python.exe" -m market_dashboard lab
+".venv\Scripts\python.exe" -m market_dashboard lab --upload
 exit /b
 )
