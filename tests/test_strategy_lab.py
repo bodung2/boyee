@@ -235,3 +235,17 @@ def test_hl_xs_longs_low_funding_and_collects_it():
     rep = H.report(res)
     assert rep["price_usd"] == 0 and rep["funding_usd"] > 0 and 0 < rep["cost_usd"] < 5
     assert any(why == "폐지 정리" and c == "C11" for _, c, why, _ in res["trades"])
+
+
+def test_hl_xs_momentum_longs_recent_winners():
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import hl_xs as H
+    idx = pd.date_range("2024-01-01", periods=60, freq="D", tz="UTC")
+    coins = [f"C{i}" for i in range(10)]
+    close = pd.DataFrame({c: 100 * (1 + 0.002 * (i - 4.5)) ** np.arange(60) for i, c in enumerate(coins)}, index=idx)
+    P = {"close": close, "fund": pd.DataFrame(0.0, index=idx, columns=coins),
+         "ntl30": pd.DataFrame(1e9, index=idx, columns=coins),
+         "age": pd.DataFrame(100, index=idx, columns=coins)}
+    first = H.targets(P, H.Params(signal="mom", look=14)).iloc[0]
+    assert set(first[first > 0].index) == {"C8", "C9"} and set(first[first < 0].index) == {"C0", "C1"}
