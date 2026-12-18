@@ -135,6 +135,11 @@
       "action": "diag",
       "profile": "tistory",
       "day": "2026-12-17"
+    },
+    {
+      "id": "2026-12-18-tistory-rerun-after-login",
+      "action": "tistory_rerun",
+      "slot": 1
     }
   ]
 }
