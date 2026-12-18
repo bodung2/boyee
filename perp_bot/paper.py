@@ -27,9 +27,17 @@ def save(path: Path, sim: Sim) -> None:
     tmp.replace(path)
 
 
+def _drop_entries(sim: Sim) -> list[str]:
+    gone = [k for k, o in sim.pending.items() if o[0] == "enter"]
+    for k in gone:
+        sim.pending.pop(k)
+    return gone
+
+
 def tick(path: Path, c: BotConfig, data: dict[str, pd.DataFrame] | None = None,
-         fund: dict[str, pd.Series] | None = None) -> tuple[Sim, list[str]]:
-    """아직 처리하지 않은 확정 봉을 모두 처리한다. 반환: (상태, 알림 문장들)."""
+         fund: dict[str, pd.Series] | None = None, allow_entries: bool = True) -> tuple[Sim, list[str]]:
+    """아직 처리하지 않은 확정 봉을 모두 처리한다. 반환: (상태, 알림 문장들).
+    allow_entries=False(봇 조작판에서 '새 진입 멈춤')면 새 진입 주문만 버리고, 손절·정리는 그대로 한다."""
     sim = load(path, c)
     if sim.killed_at:
         return sim, [f"운용 종료 상태({sim.killed_at}). 다시 시작하려면 상태 파일을 직접 지워야 한다."]
@@ -42,13 +50,20 @@ def tick(path: Path, c: BotConfig, data: dict[str, pd.DataFrame] | None = None,
     if last is None:
         new = new[-1:]  # 처음 시작: 가장 최근 봉 하나만으로 판단(과거를 소급해 매매하지 않음)
     msgs = []
+    skipped: list[str] = []
     for t in new:
+        if not allow_entries:
+            skipped += _drop_entries(sim)
         bars = {k: data[k].loc[t] for k in data if t in data[k].index}
         rows = {k: ind[k].loc[t] for k in data if t in ind[k].index}
         sim.on_bar(t, bars, rows, {k: fsum[k].loc[t] for k in data})
         msgs += [f"[{t:%m-%d %H:%M}] {e}" for e in sim.events]
         if sim.killed_at:
             break
+    if not allow_entries:
+        skipped += _drop_entries(sim)
+        if skipped:
+            msgs.append(f"새 진입 멈춤 중이라 진입 신호를 건너뜀: {', '.join(dict.fromkeys(skipped))}")
     save(path, sim)
     return sim, msgs
 

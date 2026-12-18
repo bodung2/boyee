@@ -54,6 +54,22 @@ def _send(url: str, body: bytes, content_type: str, method: str, token: str) -> 
         raise DriveError(f"드라이브 업로드 실패(HTTP {e.code}): {detail}") from e
 
 
+def read(file_id: str, token: str | None = None, fetch=None) -> bytes:
+    """이 앱이 만든 드라이브 파일의 내용을 읽는다(없으면 FileNotFoundError)."""
+    token = token or _token()
+    if fetch is not None:
+        return fetch(file_id, token)
+    req = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media",
+                                 headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise FileNotFoundError(file_id) from e
+        raise DriveError(f"드라이브 읽기 실패(HTTP {e.code})") from e
+
+
 def upload(html_text: str, state_file: Path, token: str | None = None, send=_send) -> str:
     """드라이브의 quest_board.html을 새 내용으로 바꾸고 파일 id를 돌려준다(처음이면 만든다)."""
     return put(html_text.encode("utf-8"), FILE_NAME, "text/html", state_file, token, send)

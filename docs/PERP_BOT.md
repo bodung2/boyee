@@ -35,6 +35,17 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_perp_windows.ps1   # 4시
 
 모의 운용 상태는 `data\perp\paper_state.json`(git에 올라가지 않음). 진입·정리가 있을 때만 텔레그램으로 알린다.
 
+## 봇 조작(휴대폰 웹앱 🤖 봇 탭 · 텔레그램) — `python -m perp_bot control`
+
+집 PC의 봇 관리자(`perp_bot/control.py`, 예약 작업 `PerpBotControl`이 매시간 58분씩 창 없이 실행)가 1분마다:
+- 인생 대시보드 웹앱(🤖 봇 탭, 내 구글 계정만)이 드라이브 `bot_control.json`에 적은 명령과 매매 전용 텔레그램 봇 명령을 받아 적용하고,
+- 잔고·포지션·모드를 드라이브 `bot_status.json`(공유 안 함)에 올린다.
+
+명령은 **줄이는 쪽만**: 새 진입 멈춤 · 다시 시작 · 전부 정리하고 멈춤 · 위험 크기 100/50/25%.
+4시간 봇(`paper`)은 멈춤이면 진입 신호만 건너뛰고(손절·정리는 계속), 위험 크기만큼 한 번에 거는 위험·배율 상한을 줄인다.
+두 프로그램이 상태 파일을 동시에 고치지 않게 잠금(`data/perp/state.lock`)을 쓴다. PC에서 바로: `python -m perp_bot control --do pause`.
+자세한 설정: `docs/QUEST_BOARD_WEBAPP.md` 8번.
+
 ## 2단계(실주문)로 넘어가기 전 조건
 
 - 모의 운용 4~8주 결과가 백테스트와 크게 다르지 않을 것

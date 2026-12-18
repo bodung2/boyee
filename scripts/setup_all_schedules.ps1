@@ -17,6 +17,7 @@ Set-Location $Root
 # Hours: 최대 실행 시간 / Wake: 절전 중이면 깨워서 실행 / Days: 요일 지정(비우면 매일) / Every: 반복 간격(시간)
 # Hidden: 까만 창 없이 실행(자주 도는 작업용, scripts\run_hidden.vbs로 감싼다)
 $Schedule = @(
+    @{ Name = "PerpBotControl";                Bat = "run_perp_control.bat";     Arg = "";                  Times = @("00:03"); Hours = 1;   Wake = $false; Every = 1; Hidden = $true; Desc = "코인 선물 봇 관리자: 휴대폰 웹앱(🤖 봇 탭)·텔레그램 명령 받기와 상태 올리기(매시간 58분씩, 창 없이)" }
     @{ Name = "PerpBotPaper";                  Bat = "run_perp_paper.bat";       Arg = "";                  Times = @("01:05"); Hours = 0.5; Wake = $false; Every = 4; Desc = "무기한 선물 봇 모의투자(4시간마다)" }
     @{ Name = "StrategyLab";                   Bat = "run_strategy_lab.bat";     Arg = "";                  Times = @("02:10"); Hours = 2;   Wake = $false; Days = @("Sunday"); Desc = "전략 실험실: 매매 방식별 백테스트 다시 돌리고 대시보드 실험실 탭 갱신(일요일)" }
     @{ Name = "BloggerAutoPost";               Bat = "run_blogger_daily.bat";    Arg = "";                  Times = @("03:00"); Hours = 6;   Wake = $true;  Desc = "구글 블로거 1편째" }

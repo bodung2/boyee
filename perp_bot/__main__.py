@@ -1,5 +1,6 @@
 """사용법:
   python -m perp_bot backtest            Hyperliquid 4시간 봉(약 2.5년)으로 백테스트, 위험 설정별 비교
+  python -m perp_bot control [--loop] [--do pause|resume|closeall|risk50]  봇 조작(웹앱 🤖 봇 탭·텔레그램 명령 받기)
   python -m perp_bot paper [--notify]    모의 운용 한 번(새로 확정된 봉 처리). 예약 작업이 4시간마다 실행
   python -m perp_bot status              모의 운용 상태
   python -m perp_bot research            Yahoo 일봉(2014~)으로 여러 매매 방법론 비교(IS ~2020 / OOS 2021~)
@@ -204,6 +205,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("paper")
     p.add_argument("--notify", action="store_true")
     sub.add_parser("status")
+    ct = sub.add_parser("control")
+    ct.add_argument("--loop", action="store_true", help="계속 돌며 1분마다 명령 확인·상태 올리기")
+    ct.add_argument("--minutes", type=float, default=58, help="--loop로 몇 분 돌지(기본 58, 예약 작업이 매시간 다시 띄움)")
+    ct.add_argument("--do", dest="do", help="이 PC에서 바로 명령(pause·resume·closeall·risk50 등)")
     sub.add_parser("research")
     sub.add_parser("xsmom")
     sub.add_parser("bithumb")
@@ -243,6 +248,24 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_swing_scan(args.notify)
     if args.cmd == "lab":
         return cmd_lab(args.notify, args.offline, args.only, args.out)
+    if args.cmd == "control":
+        from . import control
+        notify = (lambda t: send_text(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
+                                      os.environ.get("TELEGRAM_CHAT_ID", "").strip(), t))
+        if args.loop:
+            return control.loop(STATE, c, minutes=args.minutes, notify=notify)
+        if args.do:
+            cmd = control.parse_text(args.do.replace("risk", "risk ").replace("  ", " "))
+            if not cmd:
+                print(control.HELP)
+                return 1
+            st = control.load_state()
+            for _, msg in control.handle([dict(cmd, **{"from": "PC"})], st, STATE, c):
+                if msg:
+                    print(msg)
+            control.save_state(st)
+        print(control.status_line(control.status(control.load_state(), STATE, c)))
+        return 0
     if args.cmd == "status":
         sim = paper.load(STATE, c)
         try:
@@ -251,7 +274,12 @@ def main(argv: list[str] | None = None) -> int:
             prices = None
         print(paper.status_text(sim, prices, c))
         return 0
-    sim, msgs = paper.tick(STATE, c)
+    from . import control
+    st = control.load_state()
+    with control.state_lock():
+        sim, msgs = paper.tick(STATE, control.effective(c, st), allow_entries=control.allow_entries(st))
+    if st["mode"] != "run" or st["risk"] < 1:
+        msgs = [f"(조작판: {control.MODES[st['mode']]}, 위험 {st['risk'] * 100:.0f}%)"] + msgs if msgs else msgs
     text = "\n".join(msgs) if msgs else "새 봉 처리, 변동 없음"
     summary = text + "\n" + paper.status_text(sim, None, c)
     print(summary)

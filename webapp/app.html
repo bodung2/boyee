@@ -312,6 +312,14 @@ padding:10px 12px 10px 16px;border-radius:14px;background:#111827;color:#fff;fon
 .ask-p{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:18px;width:min(420px,100%);box-shadow:var(--shadow);font-size:15.5px;line-height:1.6}
 .ask-p p{margin:0 0 10px}.ask-p input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:16px;background:var(--bg);color:var(--ink)}
 .ask-b{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.bot-st{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.bot-dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.bot-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.bot-g .card{padding:10px 12px}.bot-g .card b{display:block;font-size:20px;margin-top:2px}
+.bot-btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:10px}
+.bot-btns button{min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:15px;font-weight:700;cursor:pointer}
+.bot-btns button.on{outline:3px solid var(--accent);outline-offset:-3px}.bot-btns button.stop{background:#dc2626;border-color:#dc2626;color:#fff}
+.bot-btns button:disabled{opacity:.5;cursor:wait}
+.bot-t{width:100%;border-collapse:collapse;font-size:13px}.bot-t td,.bot-t th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right}.bot-t td:first-child,.bot-t th:first-child{text-align:left}
 </style>
 </head>
 <body>
@@ -322,6 +330,7 @@ padding:10px 12px 10px 16px;border-radius:14px;background:#111827;color:#fff;fon
   <button role="tab" data-tab="assets" aria-selected="false">내 자산</button>
   <button role="tab" data-tab="board" aria-selected="false">📌 보드</button>
   <button role="tab" data-tab="camp" aria-selected="false">🏕 베이스캠프</button>
+  <button role="tab" data-tab="bot" aria-selected="false">🤖 봇</button>
   <button type="button" id="themeBtn" aria-label="화면 모드 바꾸기" title="화면 모드">🌙</button>
 </div>
 <div id="ko" hidden></div>
@@ -339,6 +348,7 @@ padding:10px 12px 10px 16px;border-radius:14px;background:#111827;color:#fff;fon
 <div class="tk-undo" id="tkUndo" hidden><span></span><button type="button" data-tk="undo">되돌리기</button></div>
 <input type="file" id="tkFile" hidden>
 </section>
+<section id="bot" hidden><main id="botmain"><p class="empty">불러오는 중…</p></main></section>
 <section id="camp" hidden><main id="cmain"><p class="empty">불러오는 중…</p></main></section>
 <section id="timer" hidden><main id="tmain"><p class="empty">불러오는 중…</p></main></section>
 <section id="growth" hidden><main id="gmain"><p class="empty">불러오는 중…</p></main></section>
@@ -351,7 +361,7 @@ padding:10px 12px 10px 16px;border-radius:14px;background:#111827;color:#fff;fon
 <div id="syncdot" hidden aria-live="polite">☁️ 저장 중…</div>
 <script>
 "use strict";
-const NEED_API = 5;
+const NEED_API = 6;
 const CATS = {
   finance: {icon: "💰", label: "금융", name: "이름", nameHint: "예: 삼성전자, 비상금 통장", date: "매수일(선택)"},
   pipeline: {icon: "💵", label: "파이프라인", name: "이름", nameHint: "예: 교육 블로그 애드포스트", date: "시작일"},
@@ -469,7 +479,7 @@ function api1(fn, args) {
 // 폰 데이터(LTE)가 잠깐 끊기면 google.script.run이 'NetworkError: … HTTP 0'으로 실패한다.
 // 읽기만 하는 요청은 두 번까지 조금 기다렸다 다시 묻는다(저장은 두 번 들어갈 수 있어 다시 보내지 않음)
 const NET_ERR = /NetworkError|HTTP 0|network|연결 실패|Failed to fetch/i;
-const READ_ONLY = new Set(["apiVersion", "getData", "getQuestBoard", "loadBoard", "checkLinks"]);
+const READ_ONLY = new Set(["apiVersion", "getData", "getQuestBoard", "loadBoard", "checkLinks", "getBot"]);
 async function api(fn, ...args) {
   for (let i = 0; ; i++) {
     try { return await api1(fn, args); }
@@ -563,7 +573,7 @@ function cycleTheme() {
 try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themeMode() === "auto") applyTheme(); }); } catch (e) {}
 function showTab(name) {
   document.querySelectorAll(".tabs button[data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
-  $("#quest").hidden = name !== "quest"; $("#assets").hidden = name !== "assets"; $("#growth").hidden = name !== "growth"; $("#timer").hidden = name !== "timer"; $("#camp").hidden = name !== "camp";
+  $("#quest").hidden = name !== "quest"; $("#assets").hidden = name !== "assets"; $("#growth").hidden = name !== "growth"; $("#timer").hidden = name !== "timer"; $("#camp").hidden = name !== "camp"; $("#bot").hidden = name !== "bot"; if (typeof BOTUI !== "undefined") BOTUI.toggle(name === "bot");
   $("#board").hidden = name !== "board";
   store.set("tab", name);
   if (name === "board") {             // 보드 코드는 맨 아래 <script>에 있다 — 처음 열 때 아직 안 읽혔으면 잠시 뒤에
@@ -1007,9 +1017,9 @@ $("#form").addEventListener("change", e => {
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") $("#sheet").hidden = true; });
 VIEW = VIEWS.some(([k]) => k === store.get("view")) ? store.get("view") : "summary";
 applyTheme();
-showTab(["assets", "growth", "timer", "camp", "board"].includes(store.get("tab")) ? store.get("tab") : "quest");
+showTab(["assets", "growth", "timer", "camp", "board", "bot"].includes(store.get("tab")) ? store.get("tab") : "quest");
 // 주소 끝에 ?tab=timer 를 붙여 홈 화면에 두면 바로 ⏱ 기록 화면으로 열린다
-try { google.script.url.getLocation(loc => { const t = loc && loc.parameter && loc.parameter.tab; if (["timer", "growth", "assets", "quest", "camp"].includes(t)) showTab(t); }); } catch (e) {}
+try { google.script.url.getLocation(loc => { const t = loc && loc.parameter && loc.parameter.tab; if (["timer", "growth", "assets", "quest", "camp", "bot"].includes(t)) showTab(t); }); } catch (e) {}
 </script>
 <script>
 "use strict";
@@ -3271,6 +3281,78 @@ const BOARD = (() => {
   }
   function show() { if (!started) init(); else { checkRemote(); render(); } }
   return {show, flush: () => flush(), state: () => S, merge, fromData};
+})();
+</script>
+<script>
+// 🤖 봇 탭: 집 PC 봇 관리자(perp_bot/control.py)가 1분마다 올리는 상태를 보여 주고, 버튼 명령을 드라이브에 적는다(PC가 1분 안에 처리).
+// 할 수 있는 건 줄이는 쪽뿐: 새 진입 멈춤·다시 시작·전부 정리·위험 크기 100/50/25%. 배율 상한·잔고 하한·키·출금은 못 바꾼다.
+const BOTUI = (() => {
+  let B = null, timer = 0, busy = false, err = "";
+  const fmt = (n, d = 2) => n == null || !isFinite(n) ? "–" : Number(n).toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d});
+  const sgn = n => n == null ? "" : n > 0 ? "up" : n < 0 ? "down" : "";
+  const ago = iso => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "방금" : m < 60 ? m + "분 전" : Math.round(m / 60) + "시간 전"; };
+  async function load() {
+    try { B = await api("getBot"); err = ""; } catch (e) { err = e.message; }
+    draw();
+  }
+  function toggle(on) { clearInterval(timer); if (on) { load(); timer = setInterval(() => { if (!document.hidden) load(); }, 20000); } }
+  function draw() {
+    const el = document.getElementById("botmain"); if (!el) return;
+    if (DATA && DATA.oldApi) { el.innerHTML = `<div class="card">웹앱 코드(Code.gs)가 예전 버전이라 봇 탭을 쓸 수 없어요. docs/QUEST_BOARD_WEBAPP.md의 2-B로 새 코드를 붙여 넣어 주세요.</div>`; return; }
+    if (err) { el.innerHTML = `<div class="card">불러오지 못했어요: ${esc(err)} <button class="btn" data-bot="reload">다시</button></div>`; return; }
+    if (!B) { el.innerHTML = `<p class="empty">불러오는 중…</p>`; return; }
+    const s = B.status;
+    if (!s) { el.innerHTML = `<div class="card"><b>아직 집 PC의 봇 관리자가 연결되지 않았어요.</b><p class="muted">PC에서 scripts\\run_perp_control.bat 을 한 번 실행하면(이후엔 예약 작업이 매시간 자동) 1분 안에 여기에 상태가 나타납니다.</p></div>`; return; }
+    const age = (Date.now() - new Date(s.at).getTime()) / 60000, live = age < 5;
+    const waiting = (B.commands || []).filter(c => !(s.log || []).some(l => l.id === c.id) && Date.now() - c.at < 10 * 60000);
+    const pos = s.positions || [];
+    const pnl = pos.reduce((a, p) => a + (p.pnl || 0), 0);
+    const lab = {pause: "새 진입 멈춤", resume: "다시 시작", closeall: "전부 정리", risk: "위험 크기"};
+    el.innerHTML = `
+    <div class="card">
+      <div class="bot-st"><span class="bot-dot" style="background:${live ? "#22c55e" : "#ef4444"}"></span>
+        <b style="font-size:17px">${esc(s.bot)}${s.paper ? " · 모의투자" : ""}</b></div>
+      <div class="muted" style="margin-top:4px">PC 응답 ${esc(ago(s.at))}${live ? "" : " — <b style='color:#ef4444'>PC가 꺼졌거나 관리자가 멈췄어요. 버튼은 PC가 다시 켜질 때(10분 안 명령만) 처리됩니다</b>"}${s.telegram ? " · 텔레그램 명령 켜짐" : ""}</div>
+      ${s.killed ? `<p style="color:#ef4444;font-weight:700">잔고 하한으로 운용 종료(${esc(s.killed)})</p>` : ""}
+      <div class="bot-g">
+        <div class="card"><span class="muted">상태</span><b>${s.mode === "run" ? "▶ 운용 중" : "⏸ 새 진입 멈춤"}</b></div>
+        <div class="card"><span class="muted">위험 크기</span><b>${Math.round(s.risk * 100)}%</b></div>
+        <div class="card"><span class="muted">평가 잔고</span><b>${fmt(s.equity)}$</b><span class="muted">시작 ${fmt(s.start, 0)}$ · 하한 ${fmt(s.floor, 0)}$</span></div>
+        <div class="card"><span class="muted">보유 손익</span><b class="${sgn(pnl)}">${pos.length ? (pnl > 0 ? "+" : "") + fmt(pnl) + "$" : "–"}</b></div>
+      </div>
+    </div>
+    <h2>조작</h2>
+    <div class="bot-btns">
+      ${s.mode === "run" ? `<button data-bot="pause">⏸ 새 진입 멈춤</button>` : `<button data-bot="resume" ${s.killed ? "disabled" : ""}>▶ 다시 시작</button>`}
+      <button data-bot="closeall" class="stop">⏹ 전부 정리하고 멈춤</button>
+    </div>
+    <div class="bot-btns">${[1, 0.5, 0.25].map(r => `<button data-bot="risk" data-arg="${r}" class="${s.risk === r ? "on" : ""}">위험 ${r * 100}%</button>`).join("")}</div>
+    <p class="muted">'새 진입 멈춤'이어도 들고 있는 포지션은 손절·정리 규칙대로 계속 관리합니다. 위험 크기를 줄이면 한 번에 거는 위험·배율 상한이 같은 비율로 줄어요(늘리는 버튼은 없습니다).</p>
+    ${waiting.length ? `<div class="card" style="margin-top:8px">⏳ PC가 처리 기다리는 중: ${waiting.map(c => esc(lab[c.type] + (c.type === "risk" ? " " + c.arg * 100 + "%" : ""))).join(", ")}</div>` : ""}
+    <h2>포지션</h2>
+    ${pos.length ? `<div class="card"><table class="bot-t"><tr><th>코인</th><th>방향</th><th>진입</th><th>지금</th><th>손익</th><th>손절</th></tr>
+      ${pos.map(p => `<tr><td>${esc(p.coin)}</td><td>${esc(p.side)}</td><td>${fmt(p.entry)}</td><td>${fmt(p.price)}</td><td class="${sgn(p.pnl)}">${p.pnl == null ? "–" : (p.pnl > 0 ? "+" : "") + fmt(p.pnl)}</td><td>${fmt(p.stop)}</td></tr>`).join("")}</table></div>`
+      : `<p class="empty">보유 포지션 없음${(s.pending || []).length ? " · 다음 봉 예정: " + s.pending.map(p => esc(p.coin + " " + p.kind)).join(", ") : ""}</p>`}
+    <h2>최근 조작</h2>
+    ${(s.log || []).length ? `<div class="card">${s.log.map(l => `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">${esc(l.at.slice(5, 16).replace("T", " "))} · ${esc(l.from || "")}</span><br>${esc(l.result)}</div>`).join("")}</div>` : `<p class="empty">아직 없음</p>`}
+    <h2>최근 거래</h2>
+    ${(s.trades || []).length ? `<div class="card"><table class="bot-t"><tr><th>코인</th><th>방향</th><th>정리</th><th>손익</th><th>이유</th></tr>${s.trades.map(t => `<tr><td>${esc(t.coin)}</td><td>${esc(t.side)}</td><td>${esc(String(t.exit_time || "").slice(5, 16))}</td><td class="${sgn(t.pnl)}">${t.pnl > 0 ? "+" : ""}${fmt(t.pnl)}</td><td>${esc(t.reason || "")}</td></tr>`).join("")}</table></div>` : `<p class="empty">아직 없음</p>`}`;
+  }
+  async function send(type, arg) {
+    if (busy) return;
+    if (type === "closeall" && !confirm("모든 포지션을 지금 시세로 정리하고 새 진입을 멈출까요?")) return;
+    busy = true; document.querySelectorAll("[data-bot]").forEach(b => b.disabled = true);
+    try { await api("botCommand", type, arg == null ? null : Number(arg)); toast("보냈어요. PC가 1분 안에 처리합니다"); }
+    catch (e) { toast("보내지 못했어요: " + e.message, true); }
+    busy = false; load();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-bot]"); if (!b) return;
+    if (b.dataset.bot === "reload") return load();
+    send(b.dataset.bot, b.dataset.arg);
+  });
+  if (!document.getElementById("bot").hidden) toggle(true);
+  return {toggle, load};
 })();
 </script>
 </body>
