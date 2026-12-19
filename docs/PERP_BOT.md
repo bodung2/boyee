@@ -145,3 +145,5 @@ PC 화면(`MARKET_LAB_TAB=1`)에서는 같은 폴더의 lab.html로, 공개 사�
 - `python -m perp_bot.lab.contra` — 역발상·달력 효과 10종.
 - `python -m perp_bot.lab.patterns` — 프랙탈·차트 꼴·닮은 꼴 찾기 14종. 하이퍼리퀴드 200개 코인(2023~2024 고르기 → 2025~2026 시험)에
   바이낸스 40개 코인(2020~2022·2023~2026)을 한 번 더 시험대로 쓴다. `python -m perp_bot.lab.patterns hurst analog`처럼 몇 개만도 된다.
+- `python -m perp_bot.lab.models` — 수학 모델로 가격 예측 9종(자기회귀·능형 회귀·칼만 필터·PCA 잔차 평균회귀·숨은 마르코프·GARCH·푸리에·
+  순열 엔트로피·BTC 선행). 같은 두 시험대에 더해 '맞히는 힘(IC: 예측 순위와 실제 수익 순위의 상관)'을 따로 본다. 결과: `perp_bot/lab/notes.py`의 `MODELS`.
