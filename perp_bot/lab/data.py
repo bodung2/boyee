@@ -206,13 +206,37 @@ def load_funding(syms) -> dict[str, pd.Series]:
     return out
 
 
-def hl_funding(coin: str, refresh: bool = True) -> pd.Series:
+def hl_daily(coin: str, refresh: bool = True, days: int = 1400) -> pd.DataFrame:
+    """하이퍼리퀴드 일봉(종가 확정분만). 코인별 캐시 뒤로만 더 받는다. 실험실 전체 묶음(all_1d.pkl)이 있으면 거기서 시작."""
+    from .. import hl
+    p = ROOT / "hl" / "candles" / f"{coin}_1d.pkl"
+    if p.exists():
+        old = pd.read_pickle(p)
+    else:
+        allp = ROOT / "hl" / "candles" / "all_1d.pkl"
+        old = pd.read_pickle(allp).get(coin, pd.DataFrame()) if allp.exists() else pd.DataFrame()
+    if refresh or not len(old):
+        need = days if not len(old) else max(3, (pd.Timestamp.now(tz="UTC") - old.index[-1]).days + 3)
+        try:
+            new = hl.candles(coin, "1d", days=need)
+        except Exception as e:  # noqa: BLE001
+            log.warning("하이퍼리퀴드 일봉 %s 실패: %s", coin, e)
+            new = pd.DataFrame()
+        if len(new):
+            old = pd.concat([old, new]) if len(old) else new
+            old = old[~old.index.duplicated(keep="last")].sort_index()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            old.to_pickle(p)
+    return old
+
+
+def hl_funding(coin: str, refresh: bool = True, days: int = 1400) -> pd.Series:
     """하이퍼리퀴드 펀딩비(1시간마다, 2023-05~). 받아 둔 것 뒤로만 더 받는다."""
     from .. import hl
     p = ROOT / "hl" / f"{coin}_funding.pkl"
     old = pd.read_pickle(p) if p.exists() else pd.Series(dtype=float)
     if refresh or not len(old):
-        days = 1400 if not len(old) else max(2, (pd.Timestamp.now(tz="UTC") - old.index[-1]).days + 2)
+        days = days if not len(old) else max(2, (pd.Timestamp.now(tz="UTC") - old.index[-1]).days + 2)
         try:
             new = hl.funding(coin, days=days)
         except Exception as e:  # noqa: BLE001

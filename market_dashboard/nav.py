@@ -2,7 +2,7 @@
 
 '전략 실험실' 탭:
 - 집 PC 화면(MARKET_LAB_TAB=1): 같은 폴더의 lab.html로.
-- 공개 사이트(GitHub Pages, MARKET_LAB_URL = 인생 대시보드 웹앱 주소): '전략 실험실 🔒' → 웹앱의 ?page=lab.
+- 공개 사이트(GitHub Pages, MARKET_LAB_URL = 투자 대시보드 웹앱 주소, webapp/invest/): '전략 실험실 🔒' → 웹앱의 ?page=lab(실험실 탭).
   웹앱이 '나만'으로 배포돼 있어 주인 구글 계정으로만 열린다. 실험 결과 자체는 공개 사이트·저장소에 올리지 않는다.
 - 둘 다 없으면 탭이 없다.
 """
@@ -81,6 +81,8 @@ def bar(active: str, base: str = "") -> str:
         cur = on if href == active else ""
         if base:
             href = "#" if cur else (href if href.startswith("http") else base + href)
+            return f'<a href="{href}" target="_top"{cur}>{name}</a>'
+        if href.startswith("http"):   # 웹앱(실험실 🔒)은 창 전체로 연다(투자 대시보드 안에서 보면 틀 안에 못 뜨므로)
             return f'<a href="{href}" target="_top"{cur}>{name}</a>'
         return f'<a href="{href}"{cur}>{name}</a>'
     links = "".join(link(href, name) for href, name in pages(active))

@@ -212,3 +212,83 @@ def test_first_run_log_is_one_line():
         for k in ("a", "b", "c")]}
     out = V.merge_history(new, None)
     assert len(out["log"]) == 1 and "3개" in out["log"][0]["text"]
+
+
+def test_hl_xs_longs_low_funding_and_collects_it():
+    """하이퍼리퀴드 재검증: 펀딩 낮은 코인 롱·높은 코인 숏, 가격이 그대로면 펀딩만 받고 비용만 낸다. 상장 폐지는 정리."""
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import hl_xs as H
+    idx = pd.date_range("2024-01-01", periods=120, freq="D", tz="UTC")
+    coins = [f"C{i}" for i in range(12)]
+    close = pd.DataFrame(100.0, index=idx, columns=coins)
+    close.loc[idx[90]:, "C11"] = np.nan                       # 가장 펀딩 높은 코인이 중간에 상장 폐지
+    fund = pd.DataFrame({c: (i - 5.5) * 1e-4 for i, c in enumerate(coins)}, index=idx)
+    P = {"close": close, "fund": fund, "ntl30": pd.DataFrame(1e9, index=idx, columns=coins),
+         "age": pd.DataFrame(np.arange(120)[:, None].repeat(12, 1) + 100, index=idx, columns=coins)}
+    p = H.Params(look=3, frac=0.2, fee=0.0, max_lev=1.0, target_vol=10.0)
+    W = H.targets(P, p)
+    assert (W.index.dayofweek == 0).all()
+    first = W.iloc[0]
+    assert set(first[first > 0].index) == {"C0", "C1"} and set(first[first < 0].index) == {"C10", "C11"}
+    res = H.simulate(P, p)
+    rep = H.report(res)
+    assert rep["price_usd"] == 0 and rep["funding_usd"] > 0 and 0 < rep["cost_usd"] < 5
+    assert any(why == "폐지 정리" and c == "C11" for _, c, why, _ in res["trades"])
+
+
+def test_hl_xs_momentum_longs_recent_winners():
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import hl_xs as H
+    idx = pd.date_range("2024-01-01", periods=60, freq="D", tz="UTC")
+    coins = [f"C{i}" for i in range(10)]
+    close = pd.DataFrame({c: 100 * (1 + 0.002 * (i - 4.5)) ** np.arange(60) for i, c in enumerate(coins)}, index=idx)
+    P = {"close": close, "fund": pd.DataFrame(0.0, index=idx, columns=coins),
+         "ntl30": pd.DataFrame(1e9, index=idx, columns=coins),
+         "age": pd.DataFrame(100, index=idx, columns=coins)}
+    first = H.targets(P, H.Params(signal="mom", look=14)).iloc[0]
+    assert set(first[first > 0].index) == {"C8", "C9"} and set(first[first < 0].index) == {"C0", "C1"}
+
+
+def test_hl_ctx_maps_names_and_combos_use_only_past():
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import hl_check
+    from perp_bot.lab.hl_ctx import HLCtx
+    idx = pd.date_range("2023-01-01", periods=400, freq="D", tz="UTC")
+    df = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=idx)
+    ctx = HLCtx(candles={"BTC": df, "POL": df, "kPEPE": df.iloc[:100]})
+    got = ctx.bars("1d", ["BTC", "MATIC", "PEPE", "LUNA"])
+    assert set(got) == {"BTC", "MATIC"}            # 이름 맞춤, 200봉 미만·없는 코인은 뺀다
+    assert ctx.bars("4h", ["BTC"]) == {}
+    # 섞기: 마지막 날 수익을 바꿔도 그 전 날들의 결과는 그대로(미래를 안 본다)
+    rng = np.random.default_rng(0)
+    R = pd.DataFrame(rng.normal(0.001, 0.02, (400, len(hl_check.CHOSEN))), index=idx, columns=list(hl_check.CHOSEN))
+    btc = pd.Series(np.linspace(100, 200, 400), index=idx)
+    a = hl_check.combos(R, btc)
+    R2 = R.copy()
+    R2.iloc[-1] = 0.5
+    b = hl_check.combos(R2, btc)
+    for k in a:
+        pd.testing.assert_series_equal(a[k].iloc[:-1], b[k].iloc[:-1])
+
+
+def test_contra_runner_costs_funding_and_no_lookahead():
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import contra as K
+    idx = pd.date_range("2024-01-01", periods=100, freq="D", tz="UTC")
+    close = pd.DataFrame({"A": np.linspace(100, 200, 100), "B": 100.0}, index=idx)
+    P = {"close": close, "fund": pd.DataFrame({"A": 0.001, "B": 0.0}, index=idx),
+         "ntl30": pd.DataFrame(1e9, index=idx, columns=["A", "B"]), "age": pd.DataFrame(500, index=idx, columns=["A", "B"])}
+    W = pd.DataFrame(0.0, index=idx, columns=["A", "B"])
+    W.loc[idx[10]:, "A"] = 1.0
+    d = K.run(P, W)
+    assert d["net"].iloc[10] == 0 and d["cost"].iloc[11] == pytest.approx(1.0 * (K.H.TAKER + 0.0001))
+    assert d["fund"].iloc[12] == pytest.approx(-0.001) and d["price"].iloc[12] > 0     # 롱은 양수 펀딩을 낸다
+    # 이벤트형: 신호 다음 날부터 hold일
+    sig = pd.DataFrame(False, index=idx, columns=["A", "B"])
+    sig.iloc[5, 0] = True
+    e = K.event(sig, 3, -1.0, max_coins=1)
+    assert list(e["A"].iloc[4:9]) == [0, -1, -1, -1, 0]

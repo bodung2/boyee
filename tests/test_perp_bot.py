@@ -28,7 +28,7 @@ def test_config_cannot_be_loosened(monkeypatch):
     monkeypatch.setenv("PERP_RISK_PER_TRADE", "0.2")
     monkeypatch.setenv("PERP_STOP_EQUITY", "100")
     c = BotConfig.load()
-    assert c.max_leverage == HARD_MAX_LEVERAGE and c.risk_per_trade == 0.02 and c.stop_equity == HARD_STOP_EQUITY
+    assert c.max_leverage == HARD_MAX_LEVERAGE and c.risk_per_trade == 0.01 and c.stop_equity == HARD_STOP_EQUITY
 
 
 def test_indicators_use_only_past():
@@ -44,8 +44,8 @@ def test_indicators_use_only_past():
 def test_sizing_respects_risk_and_leverage():
     c = BotConfig()
     s = strategy.size(1, price=100, atr=2, equity=600, open_notional=0, c=c)
-    # 손절 거리 5% → 잔고 2%(12$) 손실이 되도록 240$
-    assert s.notional == pytest.approx(240) and s.stop == pytest.approx(95)
+    # 손절 거리 5% → 잔고 1%(6$) 손실이 되도록 120$
+    assert s.notional == pytest.approx(120) and s.stop == pytest.approx(95)
     tight = strategy.size(1, price=100, atr=0.01, equity=600, open_notional=0, c=c)
     assert tight.notional <= 600 * c.max_coin_leverage + 1e-6
     full = strategy.size(1, price=100, atr=0.01, equity=600, open_notional=600 * 10, c=c)

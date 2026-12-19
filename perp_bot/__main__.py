@@ -1,6 +1,8 @@
 """사용법:
   python -m perp_bot backtest            Hyperliquid 4시간 봉(약 2.5년)으로 백테스트, 위험 설정별 비교
-  python -m perp_bot control [--loop] [--do pause|resume|closeall|risk50]  봇 조작(웹앱 🤖 봇 탭·텔레그램 명령 받기)
+  python -m perp_bot control [--loop] [--do pause|resume|closeall|risk50|"strategies regime,mom_long"]
+                                          봇 조작(웹앱 🤖 탭·텔레그램 명령 받기). --loop가 전략 운용도 하루 한 번 맞춘다
+  python -m perp_bot live [--plan|--status|--unkill]  전략 운용(하루 한 번 목표 비중, 실거래는 .env PERP_LIVE=1일 때만)
   python -m perp_bot paper [--notify]    모의 운용 한 번(새로 확정된 봉 처리). 예약 작업이 4시간마다 실행
   python -m perp_bot status              모의 운용 상태
   python -m perp_bot research            Yahoo 일봉(2014~)으로 여러 매매 방법론 비교(IS ~2020 / OOS 2021~)
@@ -14,7 +16,8 @@
   python -m perp_bot lab [--notify] [--offline] [--only 키,키]  전략 실험실: 매매법 30여 개를 같은 비용·규칙으로
                                           다시 검증해 결과 파일에 쌓는다(대시보드 '전략 실험실' 탭). 예약 작업이 매주 실행
 
-1단계(지금): 실제 주문 기능 없음. 실제 주문은 모의 운용 결과를 본 뒤 별도 단계에서 만든다.
+실제 주문은 전략 운용(perp_bot/live.py)에만 있고, .env에 PERP_LIVE=1·HL_ACCOUNT_ADDRESS·HL_API_PRIVATE_KEY(API 지갑)가
+모두 있을 때만 보낸다. 없으면 연습 장부로만 움직인다. 4시간 추세 봇(paper)은 모의투자 그대로.
 """
 from __future__ import annotations
 
@@ -48,6 +51,37 @@ def _fmt(m: dict) -> str:
     return " · ".join(out)
 
 
+def cmd_live(args) -> int:
+    import json as _json
+
+    from . import live, multi
+    from .lab.hl_ctx import HLCtx
+    st = live.load_state()
+    if args.plan:
+        plan = multi.targets(st.get("selected", []), HLCtx(refresh=True, fund_days=400))
+        print(f"기준일 {plan['asof']} · {'BTC 상승장' if plan['btc_up'] else 'BTC 하락장'} · 고른 전략 {st.get('selected')}")
+        for k, v in plan["strats"].items():
+            print(f"  {v['name']}: {_json.dumps(v['stats'], ensure_ascii=False)}")
+        w = sorted(plan["weights"].items(), key=lambda x: -abs(x[1]))
+        print(f"목표 비중(계좌 대비, 합계 {sum(abs(x) for _, x in w):.2f}배):")
+        for cn, x in w:
+            print(f"  {cn:6s} {x:+.3f}")
+        return 0
+    if args.unkill:
+        if not st.get("killed"):
+            print("멈춘 상태가 아닙니다.")
+            return 0
+        if input("잔고 하한으로 멈춘 전략 운용을 다시 풉니다. 처음 잔고를 지금 잔고로 다시 잡습니다. 계속하려면 '풀기' 입력: ") != "풀기":
+            return 1
+        st.pop("killed", None)
+        st.pop("start_equity", None)
+        live.save_state(st)
+        print("풀었습니다. 다음 다시 맞추기부터 운용합니다.")
+        return 0
+    print(_json.dumps(live.status(st, live.broker()), ensure_ascii=False, indent=1))
+    return 0
+
+
 def cmd_backtest(c: BotConfig) -> int:
     data = {k: hl.candles(k, c.interval, days=900) for k in c.coins}
     fund = {}
@@ -59,8 +93,8 @@ def cmd_backtest(c: BotConfig) -> int:
     for k, df in data.items():
         print(f"{k}: {len(df)}개 봉 {df.index[0]:%Y-%m-%d} ~ {df.index[-1]:%Y-%m-%d}, 펀딩 {len(fund.get(k, []))}건")
     variants = [
-        ("기본: 손실 2%/거래, 최대 10배, 진입 0.5", c),
-        ("보수: 손실 1%/거래", replace(c, risk_per_trade=0.01)),
+        ("기본: 손실 1%/거래, 최대 10배, 진입 0.5", c),
+        ("예전 기본: 손실 2%/거래", replace(c, risk_per_trade=0.02)),
         ("롱만", replace(c, allow_short=False)),
         ("진입 기준 0(약한 추세도 진입)", replace(c, entry_x=0.0)),
         ("공격: 손실 5%/거래(비교용·사용 금지)", replace(c, risk_per_trade=0.05)),
@@ -209,6 +243,10 @@ def main(argv: list[str] | None = None) -> int:
     ct.add_argument("--loop", action="store_true", help="계속 돌며 1분마다 명령 확인·상태 올리기")
     ct.add_argument("--minutes", type=float, default=58, help="--loop로 몇 분 돌지(기본 58, 예약 작업이 매시간 다시 띄움)")
     ct.add_argument("--do", dest="do", help="이 PC에서 바로 명령(pause·resume·closeall·risk50 등)")
+    lv = sub.add_parser("live")
+    lv.add_argument("--plan", action="store_true", help="오늘 목표 비중·전략별 지난 성적만 보기(주문 안 함)")
+    lv.add_argument("--status", action="store_true", help="잔고·포지션·모드")
+    lv.add_argument("--unkill", action="store_true", help="잔고 하한으로 멈춘 것을 손으로 풀기(처음 잔고를 지금 잔고로)")
     sub.add_parser("research")
     sub.add_parser("xsmom")
     sub.add_parser("bithumb")
@@ -260,12 +298,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(control.HELP)
                 return 1
             st = control.load_state()
-            for _, msg in control.handle([dict(cmd, **{"from": "PC"})], st, STATE, c):
+            broker = None
+            if cmd.get("type") == "closeall":
+                from . import live as lv_
+                broker = lv_.broker()
+            for _, msg in control.handle([dict(cmd, **{"from": "PC"})], st, STATE, c, broker=broker):
                 if msg:
                     print(msg)
             control.save_state(st)
         print(control.status_line(control.status(control.load_state(), STATE, c)))
         return 0
+    if args.cmd == "live":
+        return cmd_live(args)
     if args.cmd == "status":
         sim = paper.load(STATE, c)
         try:

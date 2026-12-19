@@ -1,4 +1,4 @@
-"""펀딩 낮은 코인 롱 · 높은 코인 숏을 하이퍼리퀴드 자료로 다시 검증한다(모의투자 전 1단계).
+"""코인 고르기 매매(펀딩 낮은 코인 롱·높은 코인 숏, 상대 강도)를 하이퍼리퀴드 자료로 다시 검증한다(모의투자 전 1단계).
 
 바이낸스 검증(perp_bot/lab, fd_xs)에서 고른 숫자를 그대로 쓴다: 최근 3일 평균 펀딩으로 줄 세워
 가장 낮은 20%는 롱, 가장 높은 20%는 숏(같은 금액), 매주 월요일(UTC 0시 = 한국 오전 9시) 다시 맞춤.
@@ -41,6 +41,7 @@ class Params:
     start_equity: float = 600.0
     coin_cap: float = 1.0    # 한 코인 비중 상한(한쪽 금액 대비 배수, 1 = 균등과 같음)
     short_stop: float | None = None  # 숏 코인이 주중 이만큼 오르면 그 주는 정리(예: 0.5 = +50%)
+    signal: str = "funding"  # funding = 펀딩 낮은 코인 롱(fd_xs) · mom = 지난 look일 많이 오른 코인 롱(xs_mom)
     label: str = "기본"
     extra: dict = field(default_factory=dict)
 
@@ -86,7 +87,10 @@ def panel(data: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
 def targets(P: dict[str, pd.DataFrame], p: Params) -> pd.DataFrame:
     """월요일마다 정한 목표 비중(롱 +, 숏 −, 한쪽 합 0.5). 그날 시가(=전날 종가)에 들어간다고 본다."""
     close, fund, ntl, age = P["close"], P["fund"], P["ntl30"], P["age"]
-    sig = fund.rolling(p.look, min_periods=p.look).mean().shift(1)  # 그 전날까지의 펀딩
+    if p.signal == "mom":   # 오른 코인이 롱이 되도록 부호를 뒤집어 '낮은 값 = 롱' 규칙을 같이 쓴다
+        sig = -close.pct_change(p.look, fill_method=None).shift(1)       # 그 전날 종가까지의 수익
+    else:
+        sig = fund.rolling(p.look, min_periods=p.look).mean().shift(1)  # 그 전날까지의 펀딩
     ok = (ntl.shift(1) >= p.min_vol) & (age.shift(1) >= p.min_age) & close.shift(1).notna() & close.notna()
     W = pd.DataFrame(0.0, index=close.index, columns=close.columns)
     mondays = close.index[close.index.dayofweek == 0]

@@ -432,6 +432,8 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_all_schedules.ps1 -Skip P
 주식·코인 시세와 매일 16시 순자산 기록이 구글 서버에서 돌아갑니다(데이터는 내 비공개 시트에만). 설정: [docs/QUEST_BOARD_WEBAPP.md](docs/QUEST_BOARD_WEBAPP.md).
 (저장소가 공개라 여러 블로그 주소가 모인 보드는 GitHub Pages에 올리지 않습니다.)
 
+**투자 대시보드 웹앱(나만):** 공개 시장 대시보드 + 🧪 전략 실험실 + 🤖 자동 투자(코인 선물 봇 보기·멈춤·정리) 세 탭만 있는 별도 웹앱. 설정: [docs/INVEST_WEBAPP.md](docs/INVEST_WEBAPP.md).
+
 `scripts\quest_board.bat`으로 열면(주소 `http://127.0.0.1:8765/`, 이 PC 안에서만 열림) 카드마다 **버튼**이 붙습니다.
 
 | 버튼 | 하는 일 |
