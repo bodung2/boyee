@@ -292,3 +292,57 @@ def test_contra_runner_costs_funding_and_no_lookahead():
     sig.iloc[5, 0] = True
     e = K.event(sig, 3, -1.0, max_coins=1)
     assert list(e["A"].iloc[4:9]) == [0, -1, -1, -1, 0]
+
+
+def _pat_panel(n=200, seed=0):
+    import numpy as np
+    import pandas as pd
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2023-01-01", periods=n, freq="D", tz="UTC")
+    cols = [f"C{i}" for i in range(12)]
+    close = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.03, (n, 12)), axis=0)), index=idx, columns=cols)
+    op = close.shift(1).fillna(close)
+    hi = np.maximum(op, close) * (1 + rng.uniform(0, 0.02, (n, 12)))
+    lo = np.minimum(op, close) * (1 - rng.uniform(0, 0.02, (n, 12)))
+    one = pd.DataFrame(1.0, index=idx, columns=cols)
+    return {"open": op, "high": hi, "low": lo, "close": close, "volume": one * 1e6, "ntl1": one * 1e8,
+            "ntl30": one * 1e8, "fund": one * 0.0, "age": one * 500}
+
+
+def test_patterns_no_lookahead_and_weight_limits():
+    """프랙탈·패턴 매매: 미래 값을 바꿔도 그 전날까지의 비중은 그대로, 한쪽 합 ≤ 1."""
+    import numpy as np
+    from perp_bot.lab import patterns as PT
+    P = _pat_panel()
+    cut = 150
+    P2 = {k: v.copy() for k, v in P.items()}
+    for k in ("open", "high", "low", "close"):
+        P2[k].iloc[cut:] = P2[k].iloc[cut:] * 3.0           # 뒤쪽 값을 크게 바꾼다
+    for key, (_, fn, grid) in PT.STRATS.items():
+        p = dict(grid[0])
+        if key == "analog":
+            continue                                          # 도서관이 2000개를 넘어야 해서 아래에서 따로
+        a, b = fn(P, **p), fn(P2, **p)
+        assert np.allclose(a.iloc[:cut].fillna(0).to_numpy(), b.iloc[:cut].fillna(0).to_numpy()), key
+        assert (a.clip(lower=0).sum(axis=1) <= 1 + 1e-9).all() and (a.clip(upper=0).sum(axis=1) >= -1 - 1e-9).all(), key
+
+
+def test_fractal_levels_confirm_late():
+    import pandas as pd
+    from perp_bot.lab import patterns as PT
+    idx = pd.date_range("2024-01-01", periods=9, freq="D", tz="UTC")
+    h = pd.DataFrame({"A": [1, 2, 3, 9, 3, 2, 1, 1, 1.0]}, index=idx)
+    up, _ = PT.fractal_levels({"high": h, "low": h}, 2)
+    assert up["A"].iloc[4] != 9 and up["A"].iloc[5] == 9       # 3번째 날 고점은 2봉 뒤(5번째)에야 알려진다
+
+
+def test_analog_uses_only_finished_outcomes():
+    import numpy as np
+    from perp_bot.lab import patterns as PT
+    P = _pat_panel(n=700, seed=1)
+    cut = 600
+    P2 = {k: v.copy() for k, v in P.items()}
+    P2["close"].iloc[cut:] = P2["close"].iloc[cut:] * 2.0
+    a, b = PT.analog(P, K=20, min_lib=200), PT.analog(P2, K=20, min_lib=200)
+    assert (a.abs().sum(axis=1) > 0).any()
+    assert np.allclose(a.iloc[:cut].to_numpy(), b.iloc[:cut].to_numpy())
