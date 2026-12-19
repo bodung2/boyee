@@ -72,7 +72,12 @@ def test_rebalance_once_a_day_respects_pause_risk_and_kill(paths, monkeypatch):
     st["last_day"] = ""
     b.sent.clear()
     live.rebalance(st, b, {"mode": "pause", "risk": 1.0}, ctx=object())
-    assert b.sent == [] and "쉼" in st["log"][-1]["text"]
+    assert b.sent == [] and "미룸" in st["log"][-1]["text"]
+    n = len(st["log"])
+    live.rebalance(st, b, {"mode": "pause", "risk": 1.0}, ctx=object())
+    assert len(st["log"]) == n and live.due(st)                # 알림은 한 번, 오늘 차례는 남아 있음
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert b.sent and not live.due(st) and "paused_day" not in st   # 풀면 그날 바로 다시 맞춤
     # 잔고가 처음의 2/3 아래 → 전부 정리, 영구 정지
     b._mids = {"BTC": 1.0, "ETH": 80.0}
     st["last_day"] = ""
