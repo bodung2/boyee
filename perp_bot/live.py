@@ -41,13 +41,36 @@ def now() -> datetime:
 
 
 # ---------------------------------------------------------------- 상태
+def account_key() -> str:
+    """지금 .env가 가리키는 장부: 연습 / 테스트넷 지갑 / 실전 지갑."""
+    ok, _ = live_ready()
+    if not ok:
+        return "paper"
+    addr = os.environ.get("HL_ACCOUNT_ADDRESS", "").strip().lower()
+    return ("testnet:" if os.environ.get("HL_TESTNET", "").strip() == "1" else "main:") + addr
+
+
 def load_state(path: Path | None = None) -> dict:
     path = path or STATE
     st = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     st.setdefault("selected", list(multi.DEFAULT))
     st.setdefault("last_day", "")
     st.setdefault("log", [])
+    key = account_key()
+    if st.get("account", "paper") != key:
+        # 연습 → 실전처럼 장부가 바뀌면 시작 잔고·하한·정지·오늘 다시 맞추기를 새 계좌 기준으로 다시 잡는다
+        # (예전 장부의 시작 잔고가 남으면 하한이 엉뚱해져 바로 전부 정리되거나 보호가 약해진다). 고른 전략은 그대로.
+        old = st.get("account", "paper")
+        for k in ("start_equity", "floor", "killed", "last_day", "targets", "asof", "btc_up"):
+            st.pop(k, None)
+        st["last_day"] = ""
+        st["account"] = key
+        note(st, f"장부가 바뀜({_label(old)} → {_label(key)}): 시작 잔고·잔고 하한을 새 계좌로 다시 잡음")
     return st
+
+
+def _label(key: str) -> str:
+    return "연습" if key == "paper" else ("테스트넷" if key.startswith("testnet:") else "실전") + " " + key.split(":", 1)[1][:6] + "…"
 
 
 def save_state(st: dict, path: Path | None = None) -> None:

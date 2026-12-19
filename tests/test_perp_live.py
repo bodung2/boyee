@@ -113,3 +113,23 @@ def test_plan_uses_only_known_values():
         pd.testing.assert_frame_equal(a["target"].iloc[:-1], b["target"].iloc[:-1])
         assert (a["target"].abs().sum(axis=1) <= multi.MAX_GROSS + 1e-9).all()
         assert (a["target"].abs() <= multi.MAX_COIN + 1e-9).all().all()
+
+
+def test_switching_paper_to_live_resets_floor(paths, monkeypatch):
+    """연습 장부의 시작 잔고(600달러)가 실전 계좌로 넘어가면 하한이 엉뚱해진다 → 장부가 바뀌면 새로 잡는다."""
+    st = live.load_state()
+    st.update(start_equity=600.0, floor=400.0, last_day="2026-12-19", targets={"BTC": 0.5})
+    live.save_state(st)
+    assert live.load_state()["start_equity"] == 600.0          # 같은 장부면 그대로
+    monkeypatch.setenv("PERP_LIVE", "1")
+    monkeypatch.setenv("HL_ACCOUNT_ADDRESS", "0xAbC123")
+    monkeypatch.setenv("HL_API_PRIVATE_KEY", "0x" + "1" * 64)
+    st = live.load_state()
+    assert "start_equity" not in st and "floor" not in st and st["last_day"] == "" and "targets" not in st
+    assert st["account"] == "main:0xabc123" and st["selected"] == ["regime"] and "실전" in st["log"][-1]["text"]
+    live.save_state(st)
+    st = live.load_state()
+    live.kill_check(st, FakeBroker(paths / "q.json", {"BTC": 1.0}), 1500.0)
+    assert st["start_equity"] == 1500.0 and st["floor"] == 1000.0
+    live.save_state(st)
+    assert live.load_state()["start_equity"] == 1500.0         # 다시 읽어도 유지
