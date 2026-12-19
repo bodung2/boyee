@@ -59,8 +59,8 @@ def cmd_backtest(c: BotConfig) -> int:
     for k, df in data.items():
         print(f"{k}: {len(df)}개 봉 {df.index[0]:%Y-%m-%d} ~ {df.index[-1]:%Y-%m-%d}, 펀딩 {len(fund.get(k, []))}건")
     variants = [
-        ("기본: 손실 2%/거래, 최대 10배, 진입 0.5", c),
-        ("보수: 손실 1%/거래", replace(c, risk_per_trade=0.01)),
+        ("기본: 손실 1%/거래, 최대 10배, 진입 0.5", c),
+        ("예전 기본: 손실 2%/거래", replace(c, risk_per_trade=0.02)),
         ("롱만", replace(c, allow_short=False)),
         ("진입 기준 0(약한 추세도 진입)", replace(c, entry_x=0.0)),
         ("공격: 손실 5%/거래(비교용·사용 금지)", replace(c, risk_per_trade=0.05)),

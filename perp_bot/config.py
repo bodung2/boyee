@@ -26,7 +26,8 @@ class BotConfig:
     stop_atr: float = 2.5         # 처음 손절 = 진입가 ∓ 2.5×ATR(거래소에 미리 걸어 둘 주문)
     trail_atr: float = 3.0        # 추적 손절 = 진입 뒤 최고(최저) 종가 ∓ 3×ATR
     # 위험
-    risk_per_trade: float = 0.02  # 손절에 걸리면 잃는 돈 = 잔고의 2%
+    # 손절에 걸리면 잃는 돈 = 잔고의 1%. 2026-12 하이퍼리퀴드 백테스트에서 2%는 2025-11 잔고 하한에 걸려 멈췄다(1%는 +22%, 낙폭 −21%).
+    risk_per_trade: float = 0.01
     max_leverage: float = HARD_MAX_LEVERAGE   # 전체 포지션 합계 / 잔고 상한
     max_coin_leverage: float = 5.0            # 코인 하나당 상한
     daily_loss_limit: float = 0.06            # 하루 6% 넘게 잃으면 그날 새 진입 금지
@@ -42,7 +43,7 @@ class BotConfig:
         env = os.environ.get
         c = cls()
         lev = min(float(env("PERP_MAX_LEVERAGE", c.max_leverage)), HARD_MAX_LEVERAGE)
-        risk = min(float(env("PERP_RISK_PER_TRADE", c.risk_per_trade)), 0.02)
+        risk = min(float(env("PERP_RISK_PER_TRADE", c.risk_per_trade)), c.risk_per_trade)
         stop_eq = max(float(env("PERP_STOP_EQUITY", c.stop_equity)), HARD_STOP_EQUITY)
         return replace(c, max_leverage=lev, risk_per_trade=risk, stop_equity=stop_eq,
                        max_coin_leverage=min(c.max_coin_leverage, lev))

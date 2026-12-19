@@ -249,3 +249,26 @@ def test_hl_xs_momentum_longs_recent_winners():
          "age": pd.DataFrame(100, index=idx, columns=coins)}
     first = H.targets(P, H.Params(signal="mom", look=14)).iloc[0]
     assert set(first[first > 0].index) == {"C8", "C9"} and set(first[first < 0].index) == {"C0", "C1"}
+
+
+def test_hl_ctx_maps_names_and_combos_use_only_past():
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import hl_check
+    from perp_bot.lab.hl_ctx import HLCtx
+    idx = pd.date_range("2023-01-01", periods=400, freq="D", tz="UTC")
+    df = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=idx)
+    ctx = HLCtx(candles={"BTC": df, "POL": df, "kPEPE": df.iloc[:100]})
+    got = ctx.bars("1d", ["BTC", "MATIC", "PEPE", "LUNA"])
+    assert set(got) == {"BTC", "MATIC"}            # 이름 맞춤, 200봉 미만·없는 코인은 뺀다
+    assert ctx.bars("4h", ["BTC"]) == {}
+    # 섞기: 마지막 날 수익을 바꿔도 그 전 날들의 결과는 그대로(미래를 안 본다)
+    rng = np.random.default_rng(0)
+    R = pd.DataFrame(rng.normal(0.001, 0.02, (400, len(hl_check.CHOSEN))), index=idx, columns=list(hl_check.CHOSEN))
+    btc = pd.Series(np.linspace(100, 200, 400), index=idx)
+    a = hl_check.combos(R, btc)
+    R2 = R.copy()
+    R2.iloc[-1] = 0.5
+    b = hl_check.combos(R2, btc)
+    for k in a:
+        pd.testing.assert_series_equal(a[k].iloc[:-1], b[k].iloc[:-1])
