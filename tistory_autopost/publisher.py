@@ -1055,6 +1055,60 @@ _SCREEN_JS = """() => {
 }"""
 
 
+def _watch_network(page: Page) -> dict:
+    """발행 버튼을 누른 뒤 티스토리로 보낸 요청·응답과 콘솔 오류를 모은다(12/13부터 '저장중'에서 멈춤, 원인 찾기용)."""
+    net: dict = {"requests": [], "console": []}
+
+    def on_request(req):
+        if "tistory" in req.url and req.resource_type in ("xhr", "fetch", "document"):
+            net["requests"].append({"method": req.method, "url": req.url.split("?")[0], "status": None})
+
+    def on_response(resp):
+        url = resp.url.split("?")[0]
+        for r in reversed(net["requests"]):
+            if r["url"] == url and r["status"] is None:
+                r["status"] = resp.status
+                if resp.status >= 400 or "post" in url.lower():
+                    try:
+                        r["body"] = resp.text()[:300]
+                    except Exception:  # noqa: BLE001
+                        pass
+                break
+
+    def on_failed(req):
+        for r in reversed(net["requests"]):
+            if r["url"] == req.url.split("?")[0] and r["status"] is None:
+                r["status"] = f"failed: {req.failure}"
+                break
+
+    def on_console(msg):
+        if msg.type in ("error", "warning"):
+            net["console"].append(msg.text[:200])
+
+    try:
+        page.on("request", on_request)
+        page.on("response", on_response)
+        page.on("requestfailed", on_failed)
+        page.on("console", on_console)
+    except Exception as e:  # noqa: BLE001
+        log.warning("요청 기록을 켜지 못했습니다: %s", e)
+    return net
+
+
+def _net_note(net: dict, out_dir: Path) -> str:
+    """모은 요청을 after_publish_network.json에 남기고, 알림용으로 짧게 줄인다."""
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "after_publish_network.json").write_text(json.dumps(net, ensure_ascii=False, indent=2),
+                                                           encoding="utf-8")
+    except OSError:
+        pass
+    reqs = net.get("requests") or []
+    short = [f"{r['method']} {r['url'].split('tistory.com')[-1][:40]}→{r['status']}" for r in reqs[-6:]]
+    errs = (net.get("console") or [])[-2:]
+    return (", ".join(short) or "(요청 없음)") + (f" · 콘솔: {' | '.join(errs)[:160]}" if errs else "")
+
+
 def _screen_note(page: Page, out_dir: Path) -> str:
     """발행 뒤 멈춘 화면에 뜬 창·안내 문구를 짧게 적고 after_publish_screen.json/html로도 남긴다(원인 찾기용)."""
     try:
@@ -1096,6 +1150,7 @@ def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False
                 log.info("테스트 실행: 공개 발행 직전에 멈춥니다. 스크린샷: %s", out_dir)
                 page.wait_for_timeout(5000 if cfg.headless else 20_000)
                 return ""
+            net = _watch_network(page)
             confirm.click()
             try:   # 주소만 바뀌면 된다('load'까지 기다리면 광고·스크립트 때문에 30초를 넘길 때가 있다, 12/13·12/14)
                 page.wait_for_url(lambda u: "/manage/newpost" not in u, timeout=60_000, wait_until="commit")
@@ -1104,8 +1159,9 @@ def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False
                 _shot(page, out_dir, "after_publish_error")
                 if not _published_anyway(page, cfg, post):
                     seen = _screen_note(page, out_dir)
+                    calls = _net_note(net, out_dir)
                     raise PublishUncertain(f"발행 버튼을 누른 뒤 확인하지 못했습니다(블로그에서 직접 확인하세요). "
-                                           f"화면: {seen} · {str(e)[:80]}") from e
+                                           f"요청: {calls} · 화면: {seen} · {str(e)[:80]}") from e
                 log.warning("발행 뒤 화면이 넘어가지 않았지만 글은 올라가 있습니다: %s", e)
             return _verify_published(page, cfg, post, out_dir)
         finally:
