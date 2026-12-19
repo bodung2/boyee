@@ -112,8 +112,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[전략 실험실] {f}")
         if args.upload:
             try:
-                lab_html.upload(Path(args.src) if args.src else lab_html.RESULTS)
-                print("[전략 실험실] 드라이브에 올렸습니다(strategy_lab.html, 나만 보기) → 웹앱 주소 뒤 ?page=lab")
+                src = Path(args.src) if args.src else lab_html.RESULTS
+                lab_html.upload(src)
+                from perp_bot.lab import summary as lab_summary
+                lab_summary.upload(src)
+                print("[전략 실험실] 드라이브에 올렸습니다(strategy_lab.html·lab_summary.json, 나만 보기) → 투자 웹앱 🧪 탭")
             except Exception as e:  # noqa: BLE001  (화면 파일은 이미 만들었으니 올리기 실패만 알린다)
                 print(f"[전략 실험실] 드라이브 올리기 실패: {e}")
                 return 1
