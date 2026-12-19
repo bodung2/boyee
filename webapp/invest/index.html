@@ -190,6 +190,15 @@ const M = () => (S() && S().multi) || null;
 const SIMS = () => (S() && S().sims) || [];
 const adopted = k => !!(M() && (M().selected || []).includes(k));
 const simOf = k => SIMS().find(x => x.key === k);
+// 기본 운용 전략 = 실험실 요약(주 1회) + PC 상태(매분)를 합친 것 — 새로 생긴 전략이 일요일 전에도 보이게
+function builtins() {
+  const out = [], seen = {};
+  ((M() && M().strats) || []).concat((LAB && LAB.builtin) || []).forEach(b => {
+    if (seen[b.key]) { Object.keys(b).forEach(f => { if (seen[b.key][f] == null) seen[b.key][f] = b[f]; }); return; }
+    seen[b.key] = {...b}; out.push(seen[b.key]);
+  });
+  return out;
+}
 function nameOf(k) {
   const l = LAB && (LAB.strategies || []).concat(LAB.builtin || []).find(x => x.key === k);
   const c = M() && (M().choices || []).find(x => x.key === k);
@@ -219,7 +228,7 @@ function drawLab() {
   </div>`}
   ${LAB ? memoHtml(L) + comboHtml(L) : ""}
   <h2>🧭 기본 운용 전략 <span class="muted">여러 매매법을 섞은 운용용 · 하이퍼리퀴드 검증</span></h2>
-  <div class="grid">${(L.builtin || (M() && M().strats) || []).map(b => scard({...b, status: "good", stats: builtinStats[b.key]}, true)).join("")}</div>
+  <div class="grid">${builtins().map(b => scard({...b, status: "good", stats: builtinStats[b.key]}, true)).join("")}</div>
   ${LAB ? `<h2>🗂 매매법 카드 <span class="muted">눌러서 자세히 · 채택 · 모의 운용</span></h2>
   <div class="row" style="margin-bottom:8px">
     ${[["all", "전체"], ["good", "유망"], ["watch", "관찰"], ["drop", "버림"]].map(([k, n]) => `<button class="chip ${F.status === k ? "on" : ""}" data-f="status" data-v="${k}">${n}</button>`).join("")}
@@ -341,7 +350,7 @@ function holdsTable(holds, withStops) {
 
 // 카드 팝업: 자세한 성적 + [자동 투자로 채택] + [모의 운용 시작]
 function openCard(key, builtin) {
-  const r = builtin ? ((LAB && LAB.builtin) || (M() && M().strats) || []).find(x => x.key === key) : ((LAB && LAB.strategies) || []).find(x => x.key === key);
+  const r = builtin ? builtins().find(x => x.key === key) : ((LAB && LAB.strategies) || []).find(x => x.key === key);
   if (!r) return;
   const st = builtin ? (((M() && M().strats) || []).find(x => x.key === key) || {}).stats || {} : null;
   const can = builtin || r.adoptable, sim = simOf(key);
