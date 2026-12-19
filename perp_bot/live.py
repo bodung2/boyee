@@ -525,15 +525,30 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         except Exception as e:  # noqa: BLE001
             fails.append(f"{c}: {e}")
     b.save()
-    # 전략 장부의 코인 몫 = 목표(맞추기를 건너뛴 작은 차이는 무시)
+    # 전략 장부의 코인 몫 = 목표 × (실제로 든 양 / 합친 목표). 최소 주문(10달러)에 못 미쳐 못 산 몫은 장부에도 넣지 않는다.
+    try:
+        after = b.positions()
+    except Exception:  # noqa: BLE001
+        after = held
+    fill = {}
+    for c, usd in total.items():
+        m = mids.get(c)
+        want_q = usd / m if m else 0.0
+        have = after.get(c, 0.0)
+        fill[c] = max(0.0, min(2.0, have / want_q)) if want_q and have * want_q > 0 else 0.0
     for k, tgt in want.items():
         bk = st["book"][k]
         new = {}
+        aim = done = 0.0
         for c, usd in tgt.items():
             m = mids.get(c)
             if not m:
                 continue
-            q = usd * scale / m
+            aim += abs(usd * scale)
+            q = usd * scale / m * fill.get(c, 0.0)
+            done += abs(q * m)
+            if not q:
+                continue
             h = bk["hold"].get(c)
             if h and h["qty"] and math.copysign(1, h["qty"]) == math.copysign(1, q):
                 entry = h["entry"] if abs(q) <= abs(h["qty"]) else \
@@ -542,11 +557,14 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
                 entry = m
             new[c] = {"qty": q, "px": m, "entry": entry}
         bk["hold"] = new
+        bk["reach"] = round(min(done / aim, 1.0), 3) if aim else None   # 목표 중 실제로 든 비율(작은 계좌면 낮다)
+        bk["aim"] = round(aim, 2)
     for k in [k for k in st["book"] if k not in st["cfg"]]:
         st["book"].pop(k)                               # 고른 목록에서 빠진 전략(포지션은 위 주문으로 정리됨)
     st.update({"last_day": now().strftime("%Y-%m-%d"), "asof": plans.get("asof"), "btc_up": plans.get("btc_up"),
                "targets": {c: round(v, 5) for c, v in weights.items()},
-               "strats": {k: {"name": v.get("name"), "stats": v.get("stats", {})} for k, v in plans["strats"].items()}})
+               "strats": {k: {"name": v.get("name"), "stats": v.get("stats", {}), "mix": v.get("mix", {}),
+                              "gross": v.get("gross")} for k, v in plans["strats"].items()}})
     note(st, f"다시 맞춤({'실거래' if b.live else '연습'}): 주문 {len(todo) - len(fails)}건"
              + (f", 실패 {len(fails)}건 — {'; '.join(fails)[:300]}" if fails else "")
              + f" · 잔고 {eq:.0f}$ · {'BTC 상승장' if plans.get('btc_up') else 'BTC 하락장'}"
@@ -614,6 +632,8 @@ def strat_rows(st: dict, mids: dict) -> list[dict]:
                      "stop_val": round(start * (1 - stop_pct), 2) if start else None, "off": bk.get("off"),
                      "since": bk.get("since"), "holds": holds, "cut": bk.get("cut", {}),
                      "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {}),
+                     "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),
+                     "explain": multi.explain(k), "reach": bk.get("reach"), "aim": bk.get("aim"),
                      "unverified": bool(sl or tp)})
     return rows
 
@@ -645,10 +665,11 @@ def status(st: dict, b) -> dict:
             "alloc": {k: round(v, 2) for k, v in allocate(st, eq).items()},
             "strategies": strat_rows(st, mids),
             "choices": [{"key": k, **multi.info(k)} for k in list(multi.STRATS) + list(multi.LAB_OK)],
-            "strats": [{"key": k, "name": s.name, "desc": s.desc,
+            "strats": [{"key": k, "name": s.name, "desc": s.desc, "explain": multi.explain(k),
+                        "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),
                         "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {})}
                        for k, s in multi.STRATS.items()],
-            "limits": {"stop_default": STOP_DEFAULT, **{k: list(v) for k, v in LIMITS.items()}, "hard_lev": HARD_LEV},
+            "min_order": MIN_ORDER, "limits": {"stop_default": STOP_DEFAULT, **{k: list(v) for k, v in LIMITS.items()}, "hard_lev": HARD_LEV},
             "log": st.get("log", [])[-8:][::-1]}
 
 

@@ -280,3 +280,26 @@ def test_once_runs_live_book_and_sims_together(paths, tmp_path, monkeypatch):
     assert s["sims"][0]["key"] == "tr_ma" and s["sims"][0]["holds"][0]["usd"] == pytest.approx(500.0)
     C.once(sp, BotConfig(), None, None, broker=b, sim_mids={"BTC": 100.0})
     assert len(calls) == 1                                       # 하루 한 번만
+
+
+def test_small_account_book_holds_only_what_was_bought(paths, monkeypatch):
+    """최소 주문(10달러)에 못 미쳐 못 산 몫은 전략 장부에도 넣지 않고, 목표 중 실제로 든 비율을 남긴다."""
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"BTC": 0.5, "ETH": 0.004}}))
+    b = FakeBroker(paths / "p.json", {"BTC": 100.0, "ETH": 10.0}, cash=1000.0)
+    st = live.load_state()
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    bk = st["book"]["regime"]
+    assert set(bk["hold"]) == {"BTC"} and "ETH" not in b.positions()     # ETH 4달러는 주문도 장부도 없음
+    assert bk["reach"] == pytest.approx(500 / 504, abs=1e-3) and bk["aim"] == pytest.approx(504)
+    row = live.status(st, b)["strategies"][0]
+    assert row["reach"] == bk["reach"] and row["explain"]["groups"][0]["parts"][0]["rule"]
+
+
+def test_builtin_strategies_explain_every_part():
+    for k in multi.STRATS:
+        e = multi.explain(k)
+        assert e["how"] and e["sizing"] and e["guard"]
+        for g in e["groups"]:
+            for p in g["parts"]:
+                assert p["name"] and p["setting"] and p["rule"], (k, p)
+    assert [p["key"] for p in multi.explain("regime")["groups"][0]["parts"]] == list(multi.TREND)
