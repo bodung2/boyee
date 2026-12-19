@@ -268,6 +268,22 @@ function comboHtml(L) {
   </div>`;
 }
 
+function explainHtml(e, mix, upNow) {
+  if (!e) return "";
+  mix = mix || {};
+  const hasMix = Object.keys(mix).length > 0;
+  const today = g => upNow == null || e.groups.length < 2 ? false : (g === 0) === !!upNow;
+  return `<h3>📘 어떤 기준으로 투자하나</h3><ul class="lines">${e.how.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
+    ${e.groups.map((g, gi) => `<h3 style="font-size:14px">${esc(g.when)} — ${g.parts.length}개${today(gi) ? ` <span class="chip on">오늘 이 묶음</span>` : ""}</h3>
+      <div>${g.parts.map(p => `<div style="padding:7px 0;border-bottom:1px solid var(--line)">
+        <div class="row" style="justify-content:space-between"><span class="row" style="gap:6px"><button class="chip" data-open="${esc(p.key)}">${esc(p.name)}</button><span class="muted small">${esc(p.setting)}</span></span>
+        ${hasMix && mix[p.key] != null ? `<b class="num">${pctAbs(mix[p.key])}</b>` : ""}</div>
+        <div class="small" style="color:var(--ink2);margin-top:3px">${esc(p.rule)}</div></div>`).join("")}</div>`).join("")}
+    ${hasMix ? `<p class="muted small">오른쪽 % = 오늘 쓰는 묶음 안에서 각 매매법에 돌아가는 몫(덜 흔들린 매매법일수록 큼).</p>` : ""}
+    <h3>💵 돈은 이렇게 나눠요</h3><ul class="lines">${e.sizing.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
+    <p class="warnbox">${esc(e.guard)}</p>`;
+}
+
 function scard(r, builtin) {
   const st = r.stats || {};
   const sh = builtin ? st.sharpe : r.sharpe, ann = builtin ? st.ann : r.cagr, mdd = builtin ? st.mdd : r.mdd;
@@ -325,7 +341,7 @@ function holdsTable(holds, withStops) {
 
 // 카드 팝업: 자세한 성적 + [자동 투자로 채택] + [모의 운용 시작]
 function openCard(key, builtin) {
-  const r = builtin ? ((LAB && LAB.builtin) || (M() && M().strats) || []).find(x => x.key === key) : (LAB.strategies || []).find(x => x.key === key);
+  const r = builtin ? ((LAB && LAB.builtin) || (M() && M().strats) || []).find(x => x.key === key) : ((LAB && LAB.strategies) || []).find(x => x.key === key);
   if (!r) return;
   const st = builtin ? (((M() && M().strats) || []).find(x => x.key === key) || {}).stats || {} : null;
   const can = builtin || r.adoptable, sim = simOf(key);
@@ -334,6 +350,8 @@ function openCard(key, builtin) {
     <div class="row" style="justify-content:space-between"><h3>${esc(r.name)}</h3><button class="btn" data-act="close">닫기</button></div>
     <div class="muted">${builtin ? "운용용 묶음 전략" : `<span class="dot st-${esc(r.status)}"></span> ${esc(r.status_name)} · ${esc(r.family_name)} · ${esc(r.tf)} · 대표 변형 ${esc(r.chosen || "")}`}</div>
     <p>${esc(builtin ? r.desc : r.summary)}</p>
+    ${builtin ? explainHtml(r.explain || (((M() && M().strats) || []).find(x => x.key === key) || {}).explain,
+        (((M() && M().strats) || []).find(x => x.key === key) || {}).mix, M() ? M().btc_up : null) : ""}
     ${!builtin && (r.rules || []).length ? `<details><summary>이렇게 사고팝니다</summary><ul class="lines">${r.rules.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}
     <div class="tiles" style="margin-top:10px">
       <div class="tile"><span class="muted">샤프</span><b>${nf(builtin ? st.sharpe : r.sharpe, 2)}</b>${builtin ? "" : `<span class="muted small">고르는 기간 ${nf(r.is_sharpe, 2)}</span>`}</div>
@@ -429,6 +447,7 @@ function stratSection(m) {
   const budget = m.budget || 0, alloc = m.alloc || {};
   const used = Object.values(alloc).reduce((a, b) => a + b, 0);
   return `<div class="card">
+    <p class="muted small" style="margin:0 0 8px">전략 사이 나누기: 금액을 정한 전략이 먼저 그 금액을 갖고, 남은 돈은 '자동' 전략들이 똑같이 나눠요. 전략 안에서 코인별 금액은 각 전략의 기준(⚙ 옆 '자세히')대로 매일 정해져요.</p>
     <div class="row" style="justify-content:space-between"><span class="muted">운용 가능 금액 ${usd(budget)}${m.max_total ? ` (PC 상한 ${usd(m.max_total)})` : " (= 잔고, PC 상한 없음)"}</span>
       <button class="btn primary" data-act="addstrat">＋ 전략 추가</button></div>
     ${rows.length ? `<div class="bar" style="margin-top:8px" aria-label="전략별 운용 금액">${rows.map((x, i) => `<span title="${esc(x.name)} ${usd(alloc[x.key])}" style="width:${budget ? Math.max(0, (alloc[x.key] || 0) / budget * 100) : 0}%;background:${PALETTE[i % PALETTE.length]}"></span>`).join("")}</div>
@@ -448,6 +467,8 @@ function stratSection(m) {
         <div class="tile"><span class="muted">코인 하나 최대</span><b>${c.coin_cap == null ? "제한 없음" : usd(c.coin_cap)}</b><span class="muted small">손절 ${c.coin_sl ? pctAbs(c.coin_sl) : "끔"} · 익절 ${c.coin_tp ? pctAbs(c.coin_tp) : "끔"}</span></div>
       </div>
       ${x.holds.length ? `<div class="tscroll" style="margin-top:8px">${holdsTable(x.holds, true)}</div>` : `<p class="muted" style="margin-top:8px">${x.start == null ? "다음 맞추기(1~2분 안)에서 시작합니다." : "지금 들고 있는 코인 없음(전략이 쉬는 중)."}</p>`}
+      ${x.reach != null && x.reach < 0.9 ? `<p class="warnbox" style="margin-top:8px">목표 포지션 ${usd(x.aim)} 중 실제로 든 것은 ${pctAbs(x.reach)}예요. 나머지는 코인 하나 몫이 최소 주문(${usd(m.min_order || 10)})에 못 미쳐 주문하지 않았어요 — 검증 성적과 다르게 움직일 수 있어요. 운용 금액을 늘리거나, 코인 수가 적은 전략(전략2 등)을 쓰면 나아집니다.</p>` : ""}
+      ${x.explain ? `<details style="margin-top:8px"><summary>📘 투자 기준·돈 나누는 법 자세히</summary>${explainHtml(x.explain, x.mix, m.btc_up)}</details>` : ""}
       ${Object.keys(x.cut || {}).length ? `<p class="muted small">오늘 코인 손절·익절로 쉬는 코인: ${Object.entries(x.cut).map(([k, v]) => esc(k + " " + v)).join(", ")}</p>` : ""}
       <p class="muted small">${esc(x.desc)}${x.stats && x.stats.sharpe != null ? ` · 검증 샤프 ${nf(x.stats.sharpe, 2)}, 최대 낙폭 ${pct(x.stats.mdd, 0)}` : ""}</p>
     </div>`;

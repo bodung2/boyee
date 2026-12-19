@@ -51,7 +51,8 @@ def build(res: dict) -> dict:
         })
     order = {"good": 0, "watch": 1, "drop": 2}
     rows.sort(key=lambda x: (order.get(x["status"], 3), -(x["sharpe"] if x["sharpe"] is not None else -9)))
-    builtin = [{"key": k, "name": s.name, "desc": s.desc, "adoptable": True} for k, s in multi.STRATS.items()]
+    builtin = [{"key": k, "name": s.name, "desc": s.desc, "adoptable": True, "explain": multi.explain(k)}
+               for k, s in multi.STRATS.items()]
     deep = [{"title": "하이퍼리퀴드에서 다시 보기·전략 섞기", "lines": list(getattr(notes, "MULTI", []))},
             {"title": "역발상·달력 효과 10종", "lines": list(getattr(notes, "CONTRA", []))},
             {"title": "프랙탈·차트 꼴·닮은 꼴 찾기 14종", "lines": list(getattr(notes, "PATTERNS", []))}]
