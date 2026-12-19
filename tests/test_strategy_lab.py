@@ -272,3 +272,23 @@ def test_hl_ctx_maps_names_and_combos_use_only_past():
     b = hl_check.combos(R2, btc)
     for k in a:
         pd.testing.assert_series_equal(a[k].iloc[:-1], b[k].iloc[:-1])
+
+
+def test_contra_runner_costs_funding_and_no_lookahead():
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import contra as K
+    idx = pd.date_range("2024-01-01", periods=100, freq="D", tz="UTC")
+    close = pd.DataFrame({"A": np.linspace(100, 200, 100), "B": 100.0}, index=idx)
+    P = {"close": close, "fund": pd.DataFrame({"A": 0.001, "B": 0.0}, index=idx),
+         "ntl30": pd.DataFrame(1e9, index=idx, columns=["A", "B"]), "age": pd.DataFrame(500, index=idx, columns=["A", "B"])}
+    W = pd.DataFrame(0.0, index=idx, columns=["A", "B"])
+    W.loc[idx[10]:, "A"] = 1.0
+    d = K.run(P, W)
+    assert d["net"].iloc[10] == 0 and d["cost"].iloc[11] == pytest.approx(1.0 * (K.H.TAKER + 0.0001))
+    assert d["fund"].iloc[12] == pytest.approx(-0.001) and d["price"].iloc[12] > 0     # 롱은 양수 펀딩을 낸다
+    # 이벤트형: 신호 다음 날부터 hold일
+    sig = pd.DataFrame(False, index=idx, columns=["A", "B"])
+    sig.iloc[5, 0] = True
+    e = K.event(sig, 3, -1.0, max_coins=1)
+    assert list(e["A"].iloc[4:9]) == [0, -1, -1, -1, 0]
