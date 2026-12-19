@@ -263,6 +263,20 @@ class PaperBroker:
         self.path.write_text(json.dumps(self.d, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def unified(mode: str) -> bool:
+    return mode in ("unifiedAccount", "portfolioMargin")
+
+
+def hl_equity(perp: dict, spot: dict | None = None) -> float:
+    """계좌 가치. 보통 계정은 선물 accountValue. 통합 계정은 담보 USDC가 현물 쪽에 있으므로
+    현물 USDC + 선물 포지션의 미실현 손익으로 센다(선물 accountValue는 쓰지 않아 겹쳐 세지 않음)."""
+    if spot is None:
+        return float(perp["marginSummary"]["accountValue"])
+    usdc = sum(float(b.get("total", 0) or 0) for b in spot.get("balances", []) if b.get("coin") == "USDC")
+    upnl = sum(float((p.get("position") or {}).get("unrealizedPnl", 0) or 0) for p in perp.get("assetPositions", []))
+    return usdc + upnl
+
+
 class HLBroker:
     """하이퍼리퀴드 실거래(공식 파이썬 SDK). API 지갑으로 서명하고, 잔고·포지션은 내 지갑 주소로 읽는다."""
 
@@ -280,6 +294,10 @@ class HLBroker:
         self.live = True
         self._meta = self.info.meta()
         self._lev_done: set[str] = set()
+        try:   # 통합 계정(unifiedAccount·portfolioMargin)이면 USDC가 현물 쪽에 있고 선물 accountValue는 0으로 나온다
+            self.mode = str(self.info.post("/info", {"type": "userAbstraction", "user": self.address}) or "")
+        except Exception:  # noqa: BLE001
+            self.mode = ""
 
     def mids(self) -> dict[str, float]:
         return {k: float(v) for k, v in self.info.all_mids().items()}
@@ -288,7 +306,7 @@ class HLBroker:
         return self.info.user_state(self.address)
 
     def equity(self) -> float:
-        return float(self._state()["marginSummary"]["accountValue"])
+        return hl_equity(self._state(), self.info.spot_user_state(self.address) if unified(self.mode) else None)
 
     def positions(self) -> dict[str, float]:
         out = {}

@@ -346,3 +346,15 @@ def test_regime_mv_uses_same_parts_and_reports_mix():
     assert set(p["mix"]) in (set(multi.TREND), set(multi.CALM))
     assert sum(p["mix"].values()) == pytest.approx(1.0, abs=1e-2) and max(p["mix"].values()) <= 0.5 + 1e-3
     assert p["target"].abs().sum(axis=1).max() <= multi.MAX_GROSS + 1e-9
+
+
+def test_hl_equity_counts_unified_account_spot_usdc():
+    perp0 = {"marginSummary": {"accountValue": "0.0"}, "assetPositions": []}
+    spot = {"balances": [{"coin": "USDC", "total": "585.73"}, {"coin": "HYPE", "total": "3"}]}
+    assert live.hl_equity(perp0) == 0.0                              # 보통 계정처럼 읽으면 0
+    assert live.hl_equity(perp0, spot) == pytest.approx(585.73)       # 통합 계정: 현물 USDC가 담보
+    perp1 = {"marginSummary": {"accountValue": "12.0"},
+             "assetPositions": [{"position": {"coin": "BTC", "unrealizedPnl": "-7.5"}},
+                                {"position": {"coin": "ETH", "unrealizedPnl": "2.5"}}]}
+    assert live.hl_equity(perp1, spot) == pytest.approx(580.73)       # 미실현 손익 더함, accountValue는 안 씀
+    assert live.unified("unifiedAccount") and live.unified("portfolioMargin") and not live.unified("default")
