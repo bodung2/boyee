@@ -346,3 +346,26 @@ def test_analog_uses_only_finished_outcomes():
     a, b = PT.analog(P, K=20, min_lib=200), PT.analog(P2, K=20, min_lib=200)
     assert (a.abs().sum(axis=1) > 0).any()
     assert np.allclose(a.iloc[:cut].to_numpy(), b.iloc[:cut].to_numpy())
+
+
+def test_lab_summary_for_webapp():
+    """웹앱 🧪 탭 요약: 판정 순 정렬·곡선 줄이기·채택 가능 여부와 이유."""
+    from perp_bot.lab import summary
+
+    def row(key, status, sharpe, n=300):
+        return {"key": key, "name": key, "family": "trend", "tf": "1d", "ok": True, "status": status,
+                "status_name": status, "oos": {"sharpe": sharpe}, "vt_oos": {"cagr": 0.1, "mdd": -0.2},
+                "curve": {"t": [str(i) for i in range(n)], "v": [1 + i / n for i in range(n)]}}
+    res = {"updated": "2026-12-19", "families": [{"key": "trend", "name": "추세"}],
+           "strategies": [row("tr_ma", "watch", 0.4), row("tr_tsmom", "good", 0.9), row("fd_carry", "good", 3.0),
+                          {"key": "bad", "ok": False}]}
+    out = summary.build(res)
+    assert [r["key"] for r in out["strategies"]] == ["fd_carry", "tr_tsmom", "tr_ma"]
+    assert out["counts"] == {"good": 2, "watch": 1, "drop": 0}
+    by = {r["key"]: r for r in out["strategies"]}
+    assert by["tr_tsmom"]["adoptable"] and not by["tr_tsmom"]["why_not"]
+    assert not by["fd_carry"]["adoptable"] and by["fd_carry"]["why_not"]
+    c = by["tr_ma"]["curve"]
+    assert len(c["v"]) <= 110 and c["v"][0] == 1 and c["t"][-1] == "299"
+    assert by["tr_ma"]["family_name"] == "추세"
+    assert {b["key"] for b in out["builtin"]} >= {"regime"}

@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+import random
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -45,7 +48,9 @@ RISKS = (1.0, 0.5, 0.25)
 WEB_TTL_MIN = 10
 MODES = {"run": "운용 중", "pause": "새 진입 멈춤"}
 HELP = ("명령: /status 상태 · /pause 새 진입 멈춤 · /resume 다시 시작 · /closeall 전부 정리하고 멈춤 · "
-        "/risk 100|50|25 위험 크기(%) · /strategies regime,mom_long 운용할 전략 고르기")
+        "/risk 100|50|25 위험 크기(%) · /strategies regime,mom_long 운용할 전략 고르기 · /ok 숫자 손절 완화 확인")
+CONFIRM_MIN = 10
+KEY_RE = re.compile(r"^[a-z0-9_]{2,24}$")
 
 
 # ---------------------------------------------------------------- 상태
@@ -128,7 +133,7 @@ def parse_text(text: str) -> dict | None:
     head = w[0].lstrip("/")
     alias = {"status": "status", "상태": "status", "pause": "pause", "멈춤": "pause", "resume": "resume",
              "시작": "resume", "closeall": "closeall", "정리": "closeall", "risk": "risk", "위험": "risk", "help": "help",
-             "strategies": "strategies", "전략": "strategies"}
+             "strategies": "strategies", "전략": "strategies", "ok": "ok", "확인": "ok"}
     kind = alias.get(head)
     if kind is None:
         return None
@@ -141,6 +146,8 @@ def parse_text(text: str) -> dict | None:
             cmd["arg"] = None
     if kind == "strategies":
         cmd["arg"] = [x for x in " ".join(w[1:]).replace(",", " ").split() if x and x != "none"]
+    if kind == "ok":
+        cmd["arg"] = w[1] if len(w) > 1 else ""
     return cmd
 
 
@@ -173,12 +180,13 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
         sel = [k for k in multi.STRATS if k in arg]
         with state_lock():
             lst = live.load_state()
-            lst["selected"] = sel
-            lst["last_day"] = ""            # 바뀐 전략으로 바로 다시 맞춘다(오늘 이미 맞췄어도)
+            keep = [k for k in lst["cfg"] if k not in multi.STRATS]       # 채택한 실험실 전략은 그대로 둔다
+            live.set_selected(lst, sel + keep)
             live.save_state(lst)
+            sel = list(lst["cfg"])
         if not sel:
             return "운용할 전략을 모두 껐습니다. 다음 다시 맞추기(1분 안)에서 전략 운용 포지션을 모두 정리합니다."
-        return ("운용할 전략: " + ", ".join(multi.STRATS[k].name for k in sel)
+        return ("운용할 전략: " + ", ".join(multi.info(k)["name"] for k in sel)
                 + (" (계좌를 똑같이 나눕니다)" if len(sel) > 1 else "") + ". 1~2분 안에 새 목표로 다시 맞춥니다.")
     if kind == "closeall":
         st["mode"] = "pause"
@@ -202,9 +210,122 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
             paper.save(state_path, sim)
         done = "; ".join(sim.events) or "정리할 포지션이 없었습니다"
         return f"전부 정리하고 새 진입을 멈췄습니다. 4시간 봇: {done}.{multi_msg}" + (f" (시세가 없어 못 정리: {', '.join(left)})" if left else "")
+    if kind in ("adopt", "drop", "set", "ok"):
+        return _strategy_cmd(kind, cmd, st)
+    if kind in ("sim_start", "sim_stop", "sim_remove"):
+        arg = cmd.get("arg")
+        key = str((arg or {}).get("key") if isinstance(arg, dict) else arg or "")
+        if not KEY_RE.match(key):
+            return "전략 이름이 이상합니다"
+        with state_lock():
+            if kind == "sim_start":
+                usd = (arg or {}).get("usd") if isinstance(arg, dict) else None
+                usd = live.SIM_USD if usd in (None, "") else float(usd)
+                if not (100 <= usd <= 1_000_000):
+                    return "모의 금액은 100~1,000,000달러로만"
+                return live.sim_start(key, usd)
+            if kind == "sim_stop":
+                return live.sim_stop(key, mids())
+            return live.sim_remove(key)
     if kind in ("status", "help"):
         return ""
     return "모르는 명령입니다. " + HELP
+
+
+def _num(x):
+    if x is None or x == "":
+        return None
+    v = float(x)
+    if not math.isfinite(v):
+        raise ValueError("숫자가 아닙니다")
+    return v
+
+
+def _strategy_cmd(kind: str, cmd: dict, st: dict) -> str:
+    """자동 투자 전략 목록·설정: 채택(adopt)·빼기(drop)·설정 바꾸기(set)·손절 완화 확인(ok, 텔레그램만)."""
+    arg = cmd.get("arg")
+    if kind == "ok":
+        if cmd.get("from") != "텔레그램":
+            return "손절 완화 확인은 텔레그램에서만 할 수 있습니다."
+        cf = st.get("confirm") or {}
+        if not cf or str(arg) != cf.get("code") or time.time() - cf.get("at", 0) > CONFIRM_MIN * 60:
+            return "확인 번호가 맞지 않거나 10분이 지났습니다. 웹앱에서 다시 저장해 주세요."
+        st.pop("confirm", None)
+        with state_lock():
+            lst = live.load_state()
+            if cf["key"] not in lst["cfg"]:
+                return "그 전략은 이제 목록에 없습니다."
+            msg = live.apply_cfg(lst, cf["key"], cf["new"])
+            live.note(lst, f"{multi.info(cf['key'])['name']} 설정 바꿈(텔레그램 확인): {cf['what']}")
+            live.save_state(lst)
+        return "확인했습니다. " + msg
+    key = str((arg or {}).get("key") if isinstance(arg, dict) else arg or "")
+    if not KEY_RE.match(key):
+        return "전략 이름이 이상합니다"
+    name = multi.info(key)["name"]
+    if kind == "adopt":
+        if not multi.known(key):
+            return f"{name}: {multi.why_not(key)}"
+        try:
+            usd = _num((arg or {}).get("usd") if isinstance(arg, dict) else None)
+        except (TypeError, ValueError):
+            return "금액은 숫자로만"
+        if usd is not None and usd < 0:
+            return "금액은 0 이상으로만"
+        with state_lock():
+            lst = live.load_state()
+            if key in lst["cfg"]:
+                return f"{name}은 이미 자동 투자 목록에 있습니다."
+            if len(lst["cfg"]) >= 8:
+                return "자동 투자 전략은 8개까지만 둘 수 있습니다."
+            lst["cfg"][key] = live.default_cfg(usd)
+            lst["selected"] = list(lst["cfg"])
+            lst["last_day"] = ""
+            live.note(lst, f"채택: {name}(" + (f"{usd:,.0f}달러" if usd is not None else "남은 돈 나눔") + ")")
+            live.save_state(lst)
+        return (f"{name}을 자동 투자 전략으로 채택했습니다(운용 금액 "
+                + (f"{usd:,.0f}달러" if usd is not None else "자동: 남은 돈을 똑같이 나눔")
+                + "). 1~2분 안에 맞춥니다. 금액 합은 잔고와 PC 상한을 넘지 않게 자동으로 줄어듭니다.")
+    if kind == "drop":
+        with state_lock():
+            lst = live.load_state()
+            if key not in lst["cfg"]:
+                return f"{name}은 자동 투자 목록에 없습니다."
+            live.set_selected(lst, [k for k in lst["cfg"] if k != key])
+            live.note(lst, f"뺌: {name}")
+            live.save_state(lst)
+        return f"{name}을 자동 투자에서 뺐습니다. 1~2분 안에 그 몫을 정리합니다."
+    # set: 운용 금액·코인 상한·전략 손절선·코인 손절·익절
+    if not isinstance(arg, dict):
+        return "설정 값이 이상합니다"
+    new = {}
+    try:
+        for k in ("usd", "coin_cap", "stop_pct", "coin_sl", "coin_tp"):
+            if k in arg:
+                new[k] = _num(arg[k])
+    except (TypeError, ValueError):
+        return "설정 값은 숫자로만"
+    bad = live.check_cfg(new)
+    if bad:
+        return bad
+    with state_lock():
+        lst = live.load_state()
+        if key not in lst["cfg"]:
+            return f"{name}은 자동 투자 목록에 없습니다(먼저 채택)."
+        loose = live.loosens(lst["cfg"][key], new)
+        if loose:
+            if not os.environ.get("PERP_TELEGRAM_BOT_TOKEN", "").strip():
+                return ("손절을 느슨하게 하는 변경(" + ", ".join(loose) + ")은 텔레그램 확인이 필요한데, 텔레그램 매매 봇이 "
+                        "설정돼 있지 않습니다(PC .env PERP_TELEGRAM_BOT_TOKEN). 손절을 조이거나 금액을 바꾸는 것은 바로 됩니다.")
+            code = f"{random.randint(0, 9999):04d}"
+            st["confirm"] = {"code": code, "key": key, "new": new, "what": ", ".join(loose), "at": time.time()}
+            st["confirm_say"] = (f"[손절 완화 확인] {name}: {', '.join(loose)}\n"
+                                 f"맞으면 10분 안에 /ok {code} 를 보내 주세요. 모르는 요청이면 무시하세요.")
+            return "손절을 느슨하게 하는 변경이라 텔레그램 확인이 필요합니다. 텔레그램 매매 봇에 온 /ok 번호를 보내 주세요(10분 안)."
+        msg = live.apply_cfg(lst, key, new)
+        live.note(lst, f"{name} 설정 바꿈: " + ", ".join(f"{k}={v}" for k, v in new.items()))
+        live.save_state(lst)
+    return msg
 
 
 def mids(coins: list[str] | None = None) -> dict[str, float]:
@@ -372,27 +493,63 @@ class Telegram:
 
 # ---------------------------------------------------------------- 한 번 / 계속
 
-def live_tick(st: dict, broker, notify=None, ctx=None) -> None:
-    """전략 운용: 잔고 하한 확인(매번), 하루 한 번 다시 맞추기. 실패해도 관리자는 계속 돈다."""
-    if broker is None:
-        return
+def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
+    """전략 운용: 전략 가치·손절선(매번), 잔고 하한(매번), 하루 한 번 다시 맞추기. 모의 운용도 같이.
+    실패해도 관리자는 계속 돈다."""
+    plans = None
+    if broker is not None:
+        try:
+            with state_lock():
+                lst = live.load_state()
+                mark_ = (lst.get("log") or [None])[-1]
+                eq = broker.equity()
+                if not lst.get("killed"):
+                    bm = broker.mids()
+                    live.mark(lst, bm)
+                    if not live.kill_check(lst, broker, eq):
+                        live.guard(lst, broker, bm)
+                live.save_state(lst)
+            if not lst.get("killed") and live.due(lst):
+                # 다시 맞추기는 자료 받느라 1~2분 걸린다 → 계산은 잠금 밖에서, 주문·저장만 잠금 안에서
+                keys = list(dict.fromkeys(list(lst["cfg"]) + live.sims_due()))
+                plans = multi.plans(keys, ctx) if ctx is not None else _plans(keys)
+                with state_lock():
+                    lst = live.load_state()
+                    live.rebalance(lst, broker, st, plans=plans)
+                    live.save_state(lst)
+            with state_lock():
+                lst = live.load_state()
+                live.record(lst, broker.equity())
+                logs = lst.get("log", [])
+                new = logs[logs.index(mark_) + 1:] if mark_ in logs else logs
+                live.save_state(lst)
+            if notify:
+                for x in new:
+                    notify(f"[전략 운용] {x['text']}")
+        except Exception as e:  # noqa: BLE001
+            log.warning("전략 운용 실패: %s", e)
     try:
-        # 4시간 봇과는 다른 파일(live_state.json)이라 잠금 없이(다시 맞추기는 자료 받느라 1~2분 걸릴 수 있다)
-        lst = live.load_state()
-        was = len(lst.get("log", []))
-        if not lst.get("killed") and not live.kill_check(lst, broker, broker.equity()) and live.due(lst):
-            live.rebalance(lst, broker, st, ctx=ctx)
-        new = lst.get("log", [])[was:]
-        live.save_state(lst)
-        if notify:
-            for x in new:
-                notify(f"[전략 운용] {x['text']}")
+        sm = sim_mids if sim_mids is not None else mids()
+        if sm:
+            due = live.sims_due()
+            if due and (plans is None or any(k not in plans["strats"] for k in due)):
+                plans = multi.plans(due, ctx) if ctx is not None else _plans(due)
+            with state_lock():
+                msgs = live.sims_tick(sm, plans if due else None)
+            if notify:
+                for t in msgs:
+                    notify(t)
     except Exception as e:  # noqa: BLE001
-        log.warning("전략 운용 실패: %s", e)
+        log.warning("모의 운용 실패: %s", e)
+
+
+def _plans(keys):
+    from .lab.hl_ctx import HLCtx
+    return multi.plans(keys, HLCtx(refresh=True, fund_days=400))
 
 
 def once(state_path: Path, c: BotConfig, link: DriveLink | None, tg: Telegram | None, tg_wait: int = 0,
-         notify=None, broker=None, ctx=None) -> dict:
+         notify=None, broker=None, ctx=None, sim_mids=None) -> dict:
     st = load_state()
     cmds = []
     if link is not None:
@@ -406,14 +563,26 @@ def once(state_path: Path, c: BotConfig, link: DriveLink | None, tg: Telegram | 
     if tg is not None:
         cmds += tg.poll(tg_wait)
     done = handle(cmds, st, state_path, c, broker=broker)
+    say = st.pop("confirm_say", None)
     save_state(st)
-    live_tick(st, broker, notify, ctx)
+    if say:
+        if tg is not None:
+            tg.say(say)
+        elif notify:
+            notify(say)
+    sm = sim_mids if sim_mids is not None else mids()
+    live_tick(st, broker, notify, ctx, sim_mids=sm)
     s = status(st, state_path, c)
     if broker is not None:
         try:
             s["multi"] = live.status(live.load_state(), broker)
         except Exception as e:  # noqa: BLE001
             s["multi"] = {"error": str(e)[:200]}
+    try:
+        s["sims"] = live.sims_status(sm)
+    except Exception as e:  # noqa: BLE001
+        s["sims"] = []
+        log.warning("모의 운용 상태 실패: %s", e)
     for cmd, msg in done:
         if cmd.get("from") == "텔레그램" and tg is not None:
             tg.say((msg + "\n" if msg else "") + status_line(s))

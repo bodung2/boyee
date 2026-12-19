@@ -22,11 +22,17 @@ class FakeBroker(live.PaperBroker):
         return super().order(coin, dq)
 
 
+def _plans(w: dict) -> dict:
+    return {"asof": "2026-12-18", "btc_up": True,
+            "strats": {k: {"name": k, "stats": {}, "weights": v} for k, v in w.items()}}
+
+
 @pytest.fixture
 def paths(tmp_path, monkeypatch):
     monkeypatch.setattr(live, "STATE", tmp_path / "live_state.json")
     monkeypatch.setattr(live, "PAPER", tmp_path / "live_paper.json")
-    for k in ("PERP_LIVE", "HL_ACCOUNT_ADDRESS", "HL_API_PRIVATE_KEY"):
+    monkeypatch.setattr(live, "SIMS", tmp_path / "sims")
+    for k in ("PERP_LIVE", "HL_ACCOUNT_ADDRESS", "HL_API_PRIVATE_KEY", "PERP_MAX_TOTAL_USD", "PERP_TELEGRAM_BOT_TOKEN"):
         monkeypatch.delenv(k, raising=False)
     return tmp_path
 
@@ -54,8 +60,7 @@ def test_orders_threshold_close_and_reduce_first():
 
 
 def test_rebalance_once_a_day_respects_pause_risk_and_kill(paths, monkeypatch):
-    monkeypatch.setattr(multi, "targets", lambda sel, ctx: {"asof": "2026-12-18", "btc_up": True,
-                                                            "weights": {"BTC": 0.5, "ETH": -0.25}, "strats": {}})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"BTC": 0.5, "ETH": -0.25}}))
     b = FakeBroker(paths / "p.json", {"BTC": 100.0, "ETH": 10.0})
     st = live.load_state()
     assert st["selected"] == ["regime"]
@@ -133,3 +138,145 @@ def test_switching_paper_to_live_resets_floor(paths, monkeypatch):
     assert st["start_equity"] == 1500.0 and st["floor"] == 1000.0
     live.save_state(st)
     assert live.load_state()["start_equity"] == 1500.0         # 다시 읽어도 유지
+
+
+def _ctl_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "LOCK", tmp_path / "state.lock")
+    real_lock = C.state_lock
+    monkeypatch.setattr(C, "state_lock", lambda path=None, **k: real_lock(path or tmp_path / "state.lock", **k))
+    monkeypatch.setattr(C, "mids", lambda coins=None: {"BTC": 100.0, "ETH": 10.0})
+
+
+def test_strategy_books_allocation_cap_and_coin_cap(paths, monkeypatch):
+    """전략별 운용 금액: 정한 금액 먼저, 나머지는 자동 전략끼리. PC 상한을 넘지 않고 코인 하나 상한을 지킨다."""
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(300.0), "tr_tsmom": live.default_cfg()}
+    assert live.allocate(st, 1000.0) == {"regime": 300.0, "tr_tsmom": 700.0}
+    monkeypatch.setenv("PERP_MAX_TOTAL_USD", "500")
+    assert live.allocate(st, 1000.0) == {"regime": 300.0, "tr_tsmom": 200.0}
+    st["cfg"]["regime"]["usd"] = 800.0                         # 정한 금액이 상한보다 크면 비율대로 줄인다
+    assert live.allocate(st, 1000.0) == {"regime": 500.0, "tr_tsmom": 0.0}
+    monkeypatch.delenv("PERP_MAX_TOTAL_USD")
+    st["cfg"]["regime"].update(usd=400.0, coin_cap=100.0)
+    b = FakeBroker(paths / "p.json", {"BTC": 100.0, "ETH": 10.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"BTC": 0.5, "ETH": -0.2},
+                                                                   "tr_tsmom": {"BTC": 0.5}}))
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    # regime 400달러: BTC 200 → 코인 상한 100, ETH −80 · tr_tsmom 600달러: BTC 300 → 합 BTC 400달러(4개), ETH −8개
+    assert b.positions() == pytest.approx({"BTC": 4.0, "ETH": -8.0})
+    rows = {r["key"]: r for r in live.strat_rows(st, b.mids())}
+    assert rows["regime"]["holds"][0]["usd"] == pytest.approx(100.0) and rows["regime"]["stop_val"] == pytest.approx(260.0)
+    assert rows["tr_tsmom"]["val"] == pytest.approx(600.0) and rows["tr_tsmom"]["lab"] is True
+
+
+def test_strategy_stop_and_optional_coin_stops(paths, monkeypatch):
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(500.0), "mom_long": {**live.default_cfg(500.0), "coin_sl": 0.10, "coin_tp": 0.5}}
+    b = FakeBroker(paths / "p.json", {"BTC": 100.0, "ETH": 10.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"ETH": 1.0}, "mom_long": {"BTC": 0.5}}))
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert b.positions() == pytest.approx({"ETH": 50.0, "BTC": 2.5})
+    # ETH −40%: regime 전략 가치 500 → 300(손절선 325 아래) → 그 전략만 정리 / BTC −12%: mom_long 코인 손절(10%)
+    m = {"BTC": 88.0, "ETH": 6.0}
+    b._mids = m
+    live.mark(st, m)
+    done = live.guard(st, b, m)
+    assert any("전략 손절선" in t for t in done) and any("코인 손절" in t for t in done)
+    assert b.positions() == {} and st["book"]["regime"]["off"] and "BTC" in st["book"]["mom_long"]["cut"]
+    rows = {r["key"]: r for r in live.strat_rows(st, m)}
+    assert rows["mom_long"]["unverified"] and not rows["regime"]["unverified"]
+    # 다음 맞추기: 멈춘 전략은 쉬고, 다른 전략은 다시 들어간다. 설정을 다시 저장하면 멈춘 전략이 새 금액으로 다시 시작
+    st["last_day"] = ""
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert set(b.positions()) == {"BTC"}
+    live.apply_cfg(st, "regime", {"usd": 200.0})
+    assert "regime" not in st["book"] and st["last_day"] == ""
+
+
+def test_adopt_set_and_loosen_needs_telegram(paths, tmp_path, monkeypatch):
+    _ctl_env(tmp_path, monkeypatch)
+    st = C.load_state(tmp_path / "control.json")
+    assert "자동 투자 전략으로 채택" in C.apply({"type": "adopt", "arg": {"key": "tr_tsmom", "usd": 300}}, st, None, None)
+    assert live.load_state()["cfg"]["tr_tsmom"]["usd"] == 300.0
+    assert "선물만으로는" in C.apply({"type": "adopt", "arg": {"key": "fd_carry"}}, st, None, None)
+    assert "봉 매매법" in C.apply({"type": "adopt", "arg": {"key": "dt_orb"}}, st, None, None)
+    # 조이기·금액은 바로
+    assert "바꿨습니다" in C.apply({"type": "set", "arg": {"key": "tr_tsmom", "stop_pct": 0.2, "usd": 500}}, st, None, None)
+    assert live.load_state()["cfg"]["tr_tsmom"]["stop_pct"] == 0.2
+    assert "5~60%" in C.apply({"type": "set", "arg": {"key": "tr_tsmom", "stop_pct": 0.9}}, st, None, None)
+    # 느슨하게: 텔레그램이 없으면 거절, 있으면 번호로 확인(웹에서 보낸 /ok는 무시)
+    assert "텔레그램" in C.apply({"type": "set", "arg": {"key": "tr_tsmom", "stop_pct": 0.4}}, st, None, None)
+    assert live.load_state()["cfg"]["tr_tsmom"]["stop_pct"] == 0.2
+    monkeypatch.setenv("PERP_TELEGRAM_BOT_TOKEN", "x")
+    C.apply({"type": "set", "arg": {"key": "tr_tsmom", "stop_pct": 0.4}}, st, None, None)
+    code = st["confirm"]["code"]
+    assert code in st["confirm_say"]
+    assert "텔레그램에서만" in C.apply({"type": "ok", "arg": code}, st, None, None)
+    assert "맞지 않거나" in C.apply({"type": "ok", "arg": "x", "from": "텔레그램"}, st, None, None)
+    assert "확인했습니다" in C.apply({"type": "ok", "arg": code, "from": "텔레그램"}, st, None, None)
+    assert live.load_state()["cfg"]["tr_tsmom"]["stop_pct"] == 0.4
+    assert "뺐습니다" in C.apply({"type": "drop", "arg": "tr_tsmom"}, st, None, None)
+    assert "tr_tsmom" not in live.load_state()["cfg"]
+    assert C.parse_text("/ok 0042") == {"type": "ok", "arg": "0042"}
+
+
+def test_sims_run_from_lab(paths, tmp_path, monkeypatch):
+    _ctl_env(tmp_path, monkeypatch)
+    st = C.load_state(tmp_path / "control.json")
+    assert "모의 운용을 시작" in C.apply({"type": "sim_start", "arg": {"key": "xs_mom_long"}}, st, None, None)
+    assert live.sim_keys() == ["xs_mom_long"] and live.sims_due(datetime(2026, 12, 19, 1, 0, tzinfo=timezone.utc))
+    m = {"BTC": 100.0, "ETH": 10.0}
+    monkeypatch.setattr(live, "due", lambda st_, t=None: not st_.get("last_day"))
+    live.sims_tick(m, _plans({"xs_mom_long": {"BTC": 0.5}}))
+    s = live.sims_status({"BTC": 110.0})
+    assert s[0]["holds"][0]["coin"] == "BTC" and s[0]["equity"] > 1000 and s[0]["eq_daily"]
+    assert "멈췄습니다" in C.apply({"type": "sim_stop", "arg": "xs_mom_long"}, st, None, None)
+    s = live.sims_status({"BTC": 120.0})
+    assert s[0]["stopped"] and s[0]["holds"] == []
+    assert "지웠습니다" in C.apply({"type": "sim_remove", "arg": "xs_mom_long"}, st, None, None) and live.sim_keys() == []
+
+
+def test_status_has_history_returns_and_fills(paths, monkeypatch):
+    st = live.load_state()
+    b = FakeBroker(paths / "p.json", {"BTC": 100.0})
+    b.order("BTC", 1.0)
+    t = datetime(2026, 12, 1, 3, tzinfo=timezone.utc)
+    for i, eq in enumerate([1000.0, 1010.0, 990.0, 1020.0, 1030.0, 1040.0, 1050.0, 1060.0, 1070.0]):
+        live.record(st, eq, t + pd.Timedelta(days=i))
+    st["start_equity"] = 1000.0
+    r = live.returns(st, 1070.0)
+    assert r["all"] == pytest.approx(0.07) and r["d1"] == pytest.approx(1070 / 1060 - 1, abs=1e-4)
+    assert r["d7"] == pytest.approx(1070 / 1010 - 1, abs=1e-4)
+    s = live.status(st, b)
+    assert s["fills"][0]["coin"] == "BTC" and s["fills"][0]["side"] == "B" and len(s["eq_daily"]) == 9
+    assert {"strategies", "choices", "limits", "alloc", "budget"} <= set(s)
+
+
+def test_once_runs_live_book_and_sims_together(paths, tmp_path, monkeypatch):
+    """관리자 한 바퀴: 전략 운용 다시 맞추기 + 모의 운용 + 상태(전략별 장부·모의 결과)를 함께 올린다."""
+    _ctl_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(C, "CONTROL", tmp_path / "control.json")
+    monkeypatch.setattr(C, "DIR", tmp_path)
+    real_load, real_save = C.load_state, C.save_state
+    monkeypatch.setattr(C, "load_state", lambda path=None: real_load(path or tmp_path / "control.json"))
+    monkeypatch.setattr(C, "save_state", lambda st, path=None: real_save(st, path or tmp_path / "control.json"))
+    from perp_bot import paper
+    from perp_bot.backtest import Sim
+    sp = tmp_path / "paper.json"
+    paper.save(sp, Sim(BotConfig()))
+    calls = []
+
+    def fake_plans(keys, ctx=None):
+        calls.append(list(keys))
+        return _plans({k: {"BTC": 0.5} for k in keys})
+    monkeypatch.setattr(C, "_plans", fake_plans)
+    monkeypatch.setattr(live, "due", lambda st_, t=None: not st_.get("last_day"))
+    live.sim_start("tr_ma")
+    b = FakeBroker(paths / "p.json", {"BTC": 100.0, "ETH": 10.0})
+    s = C.once(sp, BotConfig(), None, None, broker=b, sim_mids={"BTC": 100.0})
+    assert calls == [["regime", "tr_ma"]]                       # 실전·모의 계산을 한 번에
+    assert b.positions() == pytest.approx({"BTC": 5.0})          # 1000달러 × 0.5
+    assert s["multi"]["strategies"][0]["key"] == "regime" and s["multi"]["eq_daily"]
+    assert s["sims"][0]["key"] == "tr_ma" and s["sims"][0]["holds"][0]["usd"] == pytest.approx(500.0)
+    C.once(sp, BotConfig(), None, None, broker=b, sim_mids={"BTC": 100.0})
+    assert len(calls) == 1                                       # 하루 한 번만

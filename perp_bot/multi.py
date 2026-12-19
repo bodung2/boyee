@@ -113,6 +113,11 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
         ret, pos = _mix(R, W, list(PARTS), iv)
     else:
         raise KeyError(key)
+    return _finish(ret, pos)
+
+
+def _finish(ret: pd.Series, pos: pd.DataFrame) -> dict:
+    """흔들림을 연 30%에 맞추고(3배까지) 코인 하나 1배·합계 3배로 자른다."""
     k = _vol_scale(ret)
     scaled = ret * k.shift(1)
     target = pos.mul(k, axis=0).clip(lower=-MAX_COIN, upper=MAX_COIN)
@@ -152,3 +157,88 @@ def targets(selected, ctx) -> dict:
     up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])
     return {"asof": f"{R.index[-1]:%Y-%m-%d}", "weights": {ALIAS.get(c, c): round(float(v), 5) for c, v in w.items()},
             "strats": out, "btc_up": up}
+
+
+# ---------------------------------------------------------------- 실험실 전략 그대로 채택
+# 하루 한 번 목표 비중으로 맞출 수 있는 실험실 매매법(일봉 + 코인별 비중을 내는 것). 손절·익절 주문이 따로 필요한
+# 매매법(sw_bracket, pt_inside, pt_pinbar, pt_nr7), 현물을 같이 사야 하는 차익(fd_carry, fd_carry_hl), 4시간 이하 봉
+# 매매법은 이 방식(선물만, 하루 한 번)으로 돌릴 수 없어 뺀다.
+LAB_OK = ("tr_tsmom", "tr_ma", "tr_donchian", "mr_rsi2", "mr_crash", "mr_xsrev", "sw_pullback", "sw_ndown", "sw_weekly",
+          "pt_fractal", "pt_alligator", "pt_engulf", "fd_contra", "fd_xs", "xs_mom", "xs_mom_long")
+WHY_NOT = {"fd_carry": "현물을 같이 사야 하는 차익이라 선물만으로는 못 돌립니다",
+           "fd_carry_hl": "현물을 같이 사야 하는 차익이라 선물만으로는 못 돌립니다",
+           "sw_bracket": "손절·익절 주문이 매매법의 일부라 하루 한 번 맞추기로는 못 돌립니다",
+           "pt_inside": "손절·익절 주문이 매매법의 일부라 하루 한 번 맞추기로는 못 돌립니다",
+           "pt_pinbar": "손절·익절 주문이 매매법의 일부라 하루 한 번 맞추기로는 못 돌립니다",
+           "pt_nr7": "손절·익절 주문이 매매법의 일부라 하루 한 번 맞추기로는 못 돌립니다"}
+
+
+def why_not(key: str) -> str:
+    """채택할 수 없는 이유(채택할 수 있으면 빈 글)."""
+    if known(key):
+        return ""
+    if key in WHY_NOT:
+        return WHY_NOT[key]
+    sp = {s.key: s for s in S.SPECS}.get(key)
+    if sp is not None and sp.tf != "1d":
+        return f"{sp.tf} 봉 매매법이라 하루 한 번 맞추기로는 못 돌립니다(지금 운용 방식은 일봉만)"
+    return "자동 투자로 돌릴 수 없는 매매법입니다"
+
+def known(key: str) -> bool:
+    return key in STRATS or key in LAB_OK
+
+
+def _lab_rows() -> dict:
+    from .lab import evaluate
+    try:
+        import json
+        res = json.loads(evaluate.OUT.read_text(encoding="utf-8"))
+        return {r["key"]: r for r in res.get("strategies", []) if r.get("ok")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def info(key: str) -> dict:
+    """화면에 보일 이름·설명."""
+    if key in STRATS:
+        s = STRATS[key]
+        return {"name": s.name, "desc": s.desc, "lab": False}
+    sp = {s.key: s for s in S.SPECS}.get(key)
+    if sp is None:
+        return {"name": key, "desc": "", "lab": True}
+    row = _lab_rows().get(key, {})
+    return {"name": "실험실 · " + sp.name, "desc": sp.summary + (f" (변형 {row['chosen']})" if row.get("chosen") else ""),
+            "lab": True, "status": row.get("status")}
+
+
+def lab_params(key: str) -> dict:
+    """실험실이 고른 대표 변형(고르는 기간 성적으로 고름). 결과 파일이 없으면 첫 변형."""
+    row = _lab_rows().get(key)
+    if row and isinstance(row.get("params"), dict):
+        return row["params"]
+    return {s.key: s for s in S.SPECS}[key].grid[0]
+
+
+def plans(keys, ctx) -> dict:
+    """여러 전략의 오늘 목표 비중(전략 가치 대비, 하이퍼리퀴드 이름)과 지난 성적. 고르지 않은 기본 전략 3개의 성적도 같이."""
+    from .lab.hl_ctx import ALIAS
+    keys = [k for k in keys if known(k)]
+    R, W = parts(ctx)
+    btc = ctx.bars("1d", ["BTC"])["BTC"]["close"]
+    sp = {s.key: s for s in S.SPECS}
+    out = {}
+    for key in list(STRATS) + [k for k in keys if k not in STRATS]:
+        if key in STRATS:
+            p = plan(key, R, W, btc)
+        else:
+            with _capture() as got:
+                res = sp[key].fn(ctx, **lab_params(key))
+            r = res.net().reindex(R.index).fillna(0.0)
+            w = pd.DataFrame(got.get("w", {})).fillna(0.0).reindex(R.index).ffill().fillna(0.0)
+            p = _finish(r, w)
+        t = p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)
+        t = t[t.abs() > 1e-6]
+        out[key] = {**info(key), "stats": stats(p["ret"]),
+                    "weights": {ALIAS.get(c, c): round(float(v), 5) for c, v in t.items()}}
+    up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])
+    return {"asof": f"{R.index[-1]:%Y-%m-%d}", "btc_up": up, "strats": out}

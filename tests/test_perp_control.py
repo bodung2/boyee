@@ -20,6 +20,7 @@ def env(tmp_path, monkeypatch):
     from perp_bot import live
     monkeypatch.setattr(live, "STATE", tmp_path / "live_state.json")
     monkeypatch.setattr(live, "PAPER", tmp_path / "live_paper.json")
+    monkeypatch.setattr(live, "SIMS", tmp_path / "sims")
     # load_state/save_state의 기본 경로는 함수 정의 때 정해지므로 감싸서 tmp로
     real_load, real_save, real_lock = C.load_state, C.save_state, C.state_lock
     monkeypatch.setattr(C, "load_state", lambda path=None: real_load(path or tmp_path / "control.json"))

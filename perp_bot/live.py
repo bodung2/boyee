@@ -6,11 +6,22 @@
   'API 지갑' 키 — 주문만 되고 출금은 안 됨)가 모두 있을 때만. 메인 지갑 개인키는 절대 넣지 않는다.
   HL_TESTNET=1이면 하이퍼리퀴드 테스트넷(가짜 돈)으로 주문한다 — 진짜 돈을 넣기 전에 먼저 이걸로 확인.
 
-안전장치(코드에 고정):
-- 전체 배율 3배, 코인 하나 1배까지(전략 쪽), 거래소 레버리지 설정은 코인마다 5배(교차) — 사용자 한도 10배보다 낮다.
-- 잔고가 처음 잔고의 2/3(600달러 시작이면 400달러) 아래로 내려가면 전부 정리하고 영구 정지(손으로만 풀린다).
-- 조작판: 새 진입 멈춤 = 다시 맞추기를 쉰다(들고 있는 것은 그대로), 전부 정리 = 모두 정리 후 멈춤, 위험 크기 = 목표 비중에 곱한다.
+전략별 장부(book):
+- 전략마다 운용 금액(cfg.usd, 비우면 '남은 돈을 똑같이 나눔')으로 '전략 가치'를 시작한다. 전략 가치는 들고 있는
+  코인 값이 움직이는 만큼 1분마다 따라 움직인다(수수료·펀딩은 계좌 잔고에만 반영 — 전략 가치는 가격 손익만).
+- 매일 한 번: 코인별 목표 금액 = 전략 비중 × 전략 가치 × 위험 크기(코인 하나 상한 cfg.coin_cap 달러). 전략들의 목표를
+  더해 계좌 전체 주문을 만든다(같은 코인은 서로 상쇄).
+- 전략 손절선(cfg.stop_pct): 전략 가치가 시작 금액의 (1 − stop_pct) 아래면 그 전략만 정리하고 멈춘다.
+- 코인 손절·익절(cfg.coin_sl·coin_tp, 기본 꺼짐): 켜면 그 전략 몫의 코인이 진입가에서 그만큼 움직였을 때 그 몫만 정리
+  (다음 날 다시 맞추기까지 쉼). 검증 성적은 이것 없이 낸 숫자라 '검증 안 된 설정'으로 보인다. PC가 켜져 있을 때만 작동한다.
+
+안전장치(코드·PC .env에 고정, 웹앱에서 못 바꿈):
+- PERP_MAX_TOTAL_USD(.env, 비우면 잔고): 전략 운용 금액 합의 상한. 웹앱은 그 안에서만 늘리고 줄일 수 있다.
+- 전체 포지션 합 ≤ 계좌 잔고 × 10배(사용자 한도). 전략 쪽은 전략 가치의 3배, 코인 하나 1배까지. 거래소 레버리지 5배(교차).
+- 잔고가 처음 잔고의 2/3 아래로 내려가면 전부 정리하고 영구 정지(손으로만 풀린다).
 - 주문 하나 10달러 미만이거나 목표와 차이가 목표의 10%보다 작으면 건너뛴다(잔거래 줄이기). 목표가 0이면 남김없이 정리.
+
+모의 운용(sims): 실험실에서 고른 전략 하나를 가상 1,000달러 장부로 실제 시세에 맞춰 매일 굴린다(data/perp/sims/).
 """
 from __future__ import annotations
 
@@ -18,7 +29,7 @@ import json
 import logging
 import math
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import hl, multi
@@ -28,16 +39,28 @@ log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "data" / "perp" / "live_state.json"
 PAPER = ROOT / "data" / "perp" / "live_paper.json"
+SIMS = ROOT / "data" / "perp" / "sims"
 MIN_ORDER = 10.0
 BAND = 0.10                 # 목표의 10%보다 작은 차이는 건너뛴다
 FEE, SLIP = 0.00045, 0.0005
 EXCH_LEVERAGE = 5
+HARD_LEV = 10.0             # 사용자 한도: 전체 포지션 합 ≤ 잔고 × 10
 STOP_FRAC = 400 / 600       # 처음 잔고의 2/3
 REBAL_AFTER_MIN = 10        # UTC 0시(한국 9시) + 10분 뒤부터 그날 다시 맞추기
+KST = timezone(timedelta(hours=9))
+
+STOP_DEFAULT = 0.35         # 전략 손절선 기본: 전략 가치가 시작의 65% 아래(검증 최대 낙폭 −30%보다 조금 넓게)
+LIMITS = {"stop_pct": (0.05, 0.60), "coin_sl": (0.01, 0.50), "coin_tp": (0.01, 3.0)}
+LIMIT_NAMES = {"stop_pct": "전략 손절선", "coin_sl": "코인 손절", "coin_tp": "코인 익절"}
+SIM_USD = 1000.0
 
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def default_cfg(usd: float | None = None) -> dict:
+    return {"usd": usd, "coin_cap": None, "stop_pct": STOP_DEFAULT, "coin_sl": None, "coin_tp": None}
 
 
 # ---------------------------------------------------------------- 상태
@@ -50,27 +73,34 @@ def account_key() -> str:
     return ("testnet:" if os.environ.get("HL_TESTNET", "").strip() == "1" else "main:") + addr
 
 
-def load_state(path: Path | None = None) -> dict:
+def load_state(path: Path | None = None, account: str | None = None) -> dict:
     path = path or STATE
     st = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    st.setdefault("selected", list(multi.DEFAULT))
+    if "cfg" not in st:   # 예전 형식(고른 전략 목록만) → 전략별 설정
+        st["cfg"] = {k: default_cfg() for k in st.get("selected", multi.DEFAULT) if multi.known(k)}
+    st.setdefault("book", {})
     st.setdefault("last_day", "")
     st.setdefault("log", [])
-    key = account_key()
+    key = account or account_key()
     if st.get("account", "paper") != key:
-        # 연습 → 실전처럼 장부가 바뀌면 시작 잔고·하한·정지·오늘 다시 맞추기를 새 계좌 기준으로 다시 잡는다
-        # (예전 장부의 시작 잔고가 남으면 하한이 엉뚱해져 바로 전부 정리되거나 보호가 약해진다). 고른 전략은 그대로.
+        # 연습 → 실전처럼 장부가 바뀌면 시작 잔고·하한·정지·오늘 다시 맞추기·전략 장부를 새 계좌 기준으로 다시 잡는다
+        # (예전 장부의 시작 잔고가 남으면 하한이 엉뚱해져 바로 전부 정리되거나 보호가 약해진다). 고른 전략·설정은 그대로.
         old = st.get("account", "paper")
-        for k in ("start_equity", "floor", "killed", "last_day", "targets", "asof", "btc_up"):
+        for k in ("start_equity", "floor", "killed", "last_day", "targets", "asof", "btc_up", "eq_hourly", "eq_daily"):
             st.pop(k, None)
+        st["book"] = {}
         st["last_day"] = ""
         st["account"] = key
-        note(st, f"장부가 바뀜({_label(old)} → {_label(key)}): 시작 잔고·잔고 하한을 새 계좌로 다시 잡음")
+        note(st, f"장부가 바뀜({_label(old)} → {_label(key)}): 시작 잔고·잔고 하한·전략 장부를 새 계좌로 다시 잡음")
+    st["selected"] = list(st["cfg"])
     return st
 
 
 def _label(key: str) -> str:
-    return "연습" if key == "paper" else ("테스트넷" if key.startswith("testnet:") else "실전") + " " + key.split(":", 1)[1][:6] + "…"
+    if key == "paper":
+        return "연습"
+    kind, _, rest = key.partition(":")
+    return {"testnet": "테스트넷", "main": "실전", "sim": "모의"}.get(kind, kind) + " " + rest[:6] + "…"
 
 
 def save_state(st: dict, path: Path | None = None) -> None:
@@ -85,6 +115,70 @@ def save_state(st: dict, path: Path | None = None) -> None:
 def note(st: dict, text: str) -> None:
     st.setdefault("log", []).append({"at": now().isoformat(timespec="seconds"), "text": text})
     log.info(text)
+
+
+def set_selected(st: dict, keys: list[str]) -> None:
+    """고른 전략 목록만 바꾼다(남는 전략의 설정은 그대로, 새 전략은 기본 설정, 빠진 전략은 다음 맞추기에서 정리)."""
+    st["cfg"] = {k: st["cfg"].get(k) or default_cfg() for k in keys if multi.known(k)}
+    st["selected"] = list(st["cfg"])
+    st["last_day"] = ""
+
+
+def loosens(old: dict, new: dict) -> list[str]:
+    """새 설정이 손절을 느슨하게 하는가(텔레그램 확인이 필요한 변경). 반환: 느슨해지는 항목 설명."""
+    out = []
+    o, n = old.get("stop_pct") or STOP_DEFAULT, new.get("stop_pct", old.get("stop_pct") or STOP_DEFAULT)
+    if n is not None and n > o + 1e-9:
+        out.append(f"전략 손절선 {o * 100:.0f}% → {n * 100:.0f}%")
+    o = old.get("coin_sl")
+    if o is not None and "coin_sl" in new:
+        n = new["coin_sl"]
+        if n is None or n > o + 1e-9:
+            out.append(f"코인 손절 {o * 100:.0f}% → " + ("끔" if n is None else f"{n * 100:.0f}%"))
+    return out
+
+
+def check_cfg(new: dict) -> str:
+    """범위 확인. 문제가 있으면 설명, 없으면 빈 글."""
+    for k, (lo, hi) in LIMITS.items():
+        if k not in new:
+            continue
+        v = new[k]
+        if v is None:
+            if k == "stop_pct":
+                return "전략 손절선은 끌 수 없습니다(5~60%)"
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return f"{LIMIT_NAMES[k]} 값이 숫자가 아닙니다"
+        if not (lo <= v <= hi):
+            return f"{LIMIT_NAMES[k]}은 {lo * 100:.0f}~{hi * 100:.0f}% 사이로만 정할 수 있습니다"
+    for k in ("usd", "coin_cap"):
+        v = new.get(k)
+        if v is None:
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return "금액은 숫자로만"
+        if not math.isfinite(v) or v < 0:
+            return "금액은 0 이상 숫자로만"
+    return ""
+
+
+def apply_cfg(st: dict, key: str, new: dict) -> str:
+    """전략 하나의 설정을 바꾼다. 운용 금액이 바뀌거나 손절선으로 멈춘 전략이면 다음 맞추기에서 새 금액으로 다시 시작."""
+    old = st["cfg"].get(key) or default_cfg()
+    cfg = {**old, **{k: (None if v is None else float(v)) for k, v in new.items() if k in default_cfg()}}
+    st["cfg"][key] = cfg
+    st["selected"] = list(st["cfg"])
+    b = st["book"].get(key)
+    restart = b is not None and (("usd" in new and cfg["usd"] != old.get("usd")) or b.get("off"))
+    if restart:
+        st["book"].pop(key, None)
+    st["last_day"] = ""
+    return "바꿨습니다." + (" 이 전략은 새 금액으로 다시 시작합니다." if restart else "") + " 1~2분 안에 새 설정으로 다시 맞춥니다."
 
 
 # ---------------------------------------------------------------- 거래소
@@ -102,14 +196,23 @@ def live_ready() -> tuple[bool, str]:
     return True, "실거래"
 
 
-class PaperBroker:
-    """연습 장부: 중간 가격 ± 미끄러짐으로 체결, 수수료를 뺀다. 펀딩은 하루 한 번 근사."""
+def max_total() -> float | None:
+    """PC .env의 전략 운용 금액 합 상한(달러). 비우면 None(= 계좌 잔고)."""
+    try:
+        v = float(os.environ.get("PERP_MAX_TOTAL_USD", "").strip())
+        return v if v > 0 and math.isfinite(v) else None
+    except ValueError:
+        return None
 
-    def __init__(self, path: Path | None = None, mids=None):
+
+class PaperBroker:
+    """연습 장부: 중간 가격 ± 미끄러짐으로 체결, 수수료를 뺀다."""
+
+    def __init__(self, path: Path | None = None, mids=None, cash: float = 600.0):
         path = path or PAPER
         self.path = path
         self._mids = mids
-        self.d = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"cash": 600.0, "qty": {}, "entry": {}}
+        self.d = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"cash": cash, "qty": {}, "entry": {}}
         self.live = False
 
     def mids(self) -> dict[str, float]:
@@ -132,7 +235,8 @@ class PaperBroker:
 
     def order(self, coin: str, dq: float) -> float:
         px = self.mids()[coin] * (1 + SLIP * (1 if dq > 0 else -1))
-        self.d["cash"] -= dq * px + abs(dq * px) * FEE
+        fee = abs(dq * px) * FEE
+        self.d["cash"] -= dq * px + fee
         q = self.d["qty"].get(coin, 0.0) + dq
         if abs(q) < 1e-12:
             self.d["qty"].pop(coin, None)
@@ -140,7 +244,14 @@ class PaperBroker:
         else:
             self.d["qty"][coin] = q
             self.d["entry"][coin] = px
+        f = self.d.setdefault("fills", [])
+        f.append({"t": int(now().timestamp() * 1000), "coin": coin, "side": "B" if dq > 0 else "A",
+                  "px": round(px, 8), "sz": round(abs(dq), 8), "fee": round(fee, 6)})
+        del f[:-300]
         return dq
+
+    def fills(self, n: int = 50) -> list[dict]:
+        return list(self.d.get("fills", []))[-n:][::-1]
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -200,6 +311,13 @@ class HLBroker:
             raise RuntimeError(f"{coin} 주문 거절: {st or resp}")
         filled = sum(float(s.get("filled", {}).get("totalSz", 0)) for s in st)
         return math.copysign(filled, dq)
+
+    def fills(self, n: int = 50) -> list[dict]:
+        """거래소의 실제 체결 기록(최근 것부터)."""
+        raw = sorted(self.info.user_fills(self.address) or [], key=lambda f: -int(f.get("time", 0)))
+        return [{"t": int(f.get("time", 0)), "coin": f.get("coin"), "side": f.get("side"),
+                 "px": float(f.get("px", 0)), "sz": float(f.get("sz", 0)), "fee": float(f.get("fee", 0) or 0),
+                 "pnl": float(f.get("closedPnl", 0) or 0)} for f in raw[:n]]
 
     def save(self) -> None:
         pass
@@ -265,12 +383,90 @@ def close_all(st: dict, b, why: str) -> list:
         except Exception as e:  # noqa: BLE001
             note(st, f"{c} 정리 실패: {e}")
     b.save()
+    for bk in st.get("book", {}).values():
+        bk["hold"] = {}
     note(st, f"{why} — 전부 정리({', '.join(done) or '들고 있던 것 없음'})")
     return done
 
 
-def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False) -> dict:
-    """하루 한 번: 목표 비중 계산 → 주문. ctl = 조작판 상태(mode, risk)."""
+def allocate(st: dict, eq: float) -> dict[str, float]:
+    """전략별 운용 금액(달러). 정한 금액 먼저, 남은 돈은 '자동' 전략끼리 똑같이. 합은 잔고와 PC 상한을 넘지 않는다."""
+    cap = max_total()
+    budget = max(min(eq, cap) if cap else eq, 0.0)
+    fixed = {k: float(c["usd"]) for k, c in st["cfg"].items() if c.get("usd") is not None}
+    auto = [k for k, c in st["cfg"].items() if c.get("usd") is None]
+    tot = sum(fixed.values())
+    if tot > budget and tot > 0:
+        fixed = {k: v * budget / tot for k, v in fixed.items()}
+        tot = budget
+    share = (budget - tot) / len(auto) if auto else 0.0
+    return {**fixed, **{k: share for k in auto}}
+
+
+def _send(st: dict, b, coin: str, dq: float, mids: dict, dec: dict) -> float:
+    """주문 하나(소수 자리 맞춤, 10달러 미만은 건너뜀). 실패는 기록만."""
+    nd = dec.get(coin, 6)
+    q = math.copysign(math.floor(abs(dq) * 10 ** nd) / 10 ** nd, dq)
+    if not q or abs(q * mids.get(coin, 0)) < MIN_ORDER:
+        return 0.0
+    try:
+        return b.order(coin, q)
+    except Exception as e:  # noqa: BLE001
+        note(st, f"{coin} 주문 실패: {e}")
+        return 0.0
+
+
+def mark(st: dict, mids: dict) -> None:
+    """전략 가치를 지금 시세로(들고 있는 코인의 가격 손익만큼)."""
+    for bk in st.get("book", {}).values():
+        for c, h in bk.get("hold", {}).items():
+            m = mids.get(c)
+            if m:
+                bk["val"] += h["qty"] * (m - h["px"])
+                h["px"] = m
+        bk["peak"] = max(bk.get("peak", bk["val"]), bk["val"])
+
+
+def guard(st: dict, b, mids: dict) -> list[str]:
+    """1분마다: 전략 손절선, (켠 경우) 코인 손절·익절. 반환: 한 일."""
+    done = []
+    dec = b.sz_decimals()
+    for k, bk in st.get("book", {}).items():
+        cfg = st["cfg"].get(k)
+        if cfg is None or bk.get("off"):
+            continue
+        name = multi.info(k)["name"]
+        stop_val = bk["start"] * (1 - float(cfg.get("stop_pct") or STOP_DEFAULT))
+        if bk["start"] > 0 and bk["val"] <= stop_val:
+            for c, h in list(bk["hold"].items()):
+                _send(st, b, c, -h["qty"], mids, dec)
+            bk["hold"] = {}
+            bk["off"] = f"전략 손절선 도달({bk['val']:.0f}$ ≤ {stop_val:.0f}$)"
+            done.append(f"{name}: {bk['off']} — 이 전략만 정리하고 멈춤(설정을 다시 저장하면 새 금액으로 다시 시작)")
+            continue
+        sl, tp = cfg.get("coin_sl"), cfg.get("coin_tp")
+        if not sl and not tp:
+            continue
+        for c, h in list(bk["hold"].items()):
+            m = mids.get(c)
+            if not m or not h.get("entry") or not h["qty"]:
+                continue
+            r = math.copysign(1, h["qty"]) * (m / h["entry"] - 1)
+            why = "코인 손절" if sl and r <= -sl else "코인 익절" if tp and r >= tp else ""
+            if why:
+                _send(st, b, c, -h["qty"], mids, dec)
+                bk["hold"].pop(c)
+                bk.setdefault("cut", {})[c] = why
+                done.append(f"{name}: {c} {why}({r * 100:+.1f}%) — 그 몫만 정리, 다음 다시 맞추기까지 쉼")
+    if done:
+        b.save()
+        for t in done:
+            note(st, t)
+    return done
+
+
+def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict | None = None) -> dict:
+    """하루 한 번: 전략별 목표 금액 계산 → 합쳐서 주문. ctl = 조작판 상태(mode, risk)."""
     eq = b.equity()
     if kill_check(st, b, eq):
         return st
@@ -278,14 +474,50 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False) -> dict:
         st["last_day"] = now().strftime("%Y-%m-%d")
         note(st, "새 진입 멈춤 중이라 오늘 다시 맞추기를 쉼(들고 있는 것은 그대로)")
         return st
-    if ctx is None:
-        from .lab.hl_ctx import HLCtx
-        ctx = HLCtx(refresh=True, fund_days=400)
-    plan = multi.targets(st.get("selected", []), ctx)
+    if plans is None:
+        if ctx is None:
+            from .lab.hl_ctx import HLCtx
+            ctx = HLCtx(refresh=True, fund_days=400)
+        plans = multi.plans(list(st["cfg"]), ctx)
     risk = float(ctl.get("risk", 1.0))
-    w = {c: v * risk for c, v in plan["weights"].items()}
-    mids, held = b.mids(), b.positions()
-    todo = orders(w, eq, held, mids, b.tradable(), b.sz_decimals())
+    mids = b.mids()
+    alloc = allocate(st, eq)
+    want: dict[str, dict[str, float]] = {}            # 전략 → 코인 → 목표 달러
+    for k, cfg in st["cfg"].items():
+        bk = st["book"].get(k)
+        if bk is None:
+            a = round(alloc.get(k, 0.0), 2)
+            bk = st["book"][k] = {"val": a, "start": a, "peak": a, "hold": {}, "off": None,
+                                  "since": now().isoformat(timespec="seconds")}
+        bk.pop("cut", None)
+        if bk.get("off"):
+            want[k] = {}
+            continue
+        cap = cfg.get("coin_cap")
+        tgt = {}
+        for c, x in ((plans["strats"].get(k) or {}).get("weights") or {}).items():
+            usd = x * max(bk["val"], 0.0) * risk
+            if cap is not None:
+                usd = max(-cap, min(cap, usd))
+            if usd:
+                tgt[c] = usd
+        want[k] = tgt
+    # PC 상한(전략 가치 합)과 사용자 한도(전체 포지션 ≤ 잔고 × 10)
+    cap_total = max_total()
+    vals = sum(max(st["book"][k]["val"], 0.0) for k in st["cfg"] if not st["book"][k].get("off"))
+    scale = min(1.0, cap_total / vals) if cap_total and vals > cap_total else 1.0
+    total: dict[str, float] = {}
+    for tgt in want.values():
+        for c, usd in tgt.items():
+            total[c] = total.get(c, 0.0) + usd * scale
+    gross = sum(abs(v) for v in total.values())
+    if eq > 0 and gross > HARD_LEV * eq:
+        f = HARD_LEV * eq / gross
+        total = {c: v * f for c, v in total.items()}
+        scale *= f
+    weights = {c: v / eq for c, v in total.items() if eq > 0 and abs(v) > 1e-9}
+    held = b.positions()
+    todo = orders(weights, eq, held, mids, b.tradable(), b.sz_decimals())
     fails = []
     for c, dq, why in todo:
         try:
@@ -293,12 +525,97 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False) -> dict:
         except Exception as e:  # noqa: BLE001
             fails.append(f"{c}: {e}")
     b.save()
-    st.update({"last_day": now().strftime("%Y-%m-%d"), "asof": plan["asof"], "btc_up": plan["btc_up"],
-               "targets": w, "strats": plan["strats"]})
+    # 전략 장부의 코인 몫 = 목표(맞추기를 건너뛴 작은 차이는 무시)
+    for k, tgt in want.items():
+        bk = st["book"][k]
+        new = {}
+        for c, usd in tgt.items():
+            m = mids.get(c)
+            if not m:
+                continue
+            q = usd * scale / m
+            h = bk["hold"].get(c)
+            if h and h["qty"] and math.copysign(1, h["qty"]) == math.copysign(1, q):
+                entry = h["entry"] if abs(q) <= abs(h["qty"]) else \
+                    (h["entry"] * abs(h["qty"]) + m * (abs(q) - abs(h["qty"]))) / abs(q)
+            else:
+                entry = m
+            new[c] = {"qty": q, "px": m, "entry": entry}
+        bk["hold"] = new
+    for k in [k for k in st["book"] if k not in st["cfg"]]:
+        st["book"].pop(k)                               # 고른 목록에서 빠진 전략(포지션은 위 주문으로 정리됨)
+    st.update({"last_day": now().strftime("%Y-%m-%d"), "asof": plans.get("asof"), "btc_up": plans.get("btc_up"),
+               "targets": {c: round(v, 5) for c, v in weights.items()},
+               "strats": {k: {"name": v.get("name"), "stats": v.get("stats", {})} for k, v in plans["strats"].items()}})
     note(st, f"다시 맞춤({'실거래' if b.live else '연습'}): 주문 {len(todo) - len(fails)}건"
              + (f", 실패 {len(fails)}건 — {'; '.join(fails)[:300]}" if fails else "")
-             + f" · 잔고 {eq:.0f}$ · {'BTC 상승장' if plan['btc_up'] else 'BTC 하락장'}")
+             + f" · 잔고 {eq:.0f}$ · {'BTC 상승장' if plans.get('btc_up') else 'BTC 하락장'}"
+             + (f" · PC 상한·10배 한도로 목표의 {scale * 100:.0f}%만" if scale < 0.999 else ""))
     return st
+
+
+# ---------------------------------------------------------------- 잔고 기록·화면
+def record(st: dict, eq: float, t: datetime | None = None) -> None:
+    """잔고 기록: 1시간마다 한 점(2주), 하루 한 점(한국 날짜, 1년 남짓)."""
+    t = t or now()
+    hourly = st.setdefault("eq_hourly", [])
+    stamp = t.replace(minute=0, second=0, microsecond=0).isoformat(timespec="minutes")
+    if hourly and hourly[-1][0] == stamp:
+        hourly[-1][1] = round(eq, 2)
+    else:
+        hourly.append([stamp, round(eq, 2)])
+    del hourly[:-24 * 14]
+    daily = st.setdefault("eq_daily", [])
+    day = t.astimezone(KST).strftime("%Y-%m-%d")
+    if daily and daily[-1][0] == day:
+        daily[-1][1] = round(eq, 2)
+    else:
+        daily.append([day, round(eq, 2)])
+    del daily[:-400]
+
+
+def returns(st: dict, eq: float) -> dict:
+    """오늘(어제 마감 대비)·7일·30일·시작 이후 수익률. 입출금이 있으면 그 날 수익률에 섞인다."""
+    daily = st.get("eq_daily", [])
+    out = {}
+    if len(daily) >= 2 and daily[-2][1]:
+        out["d1"] = eq / daily[-2][1] - 1
+    for n, k in ((7, "d7"), (30, "d30")):
+        if len(daily) > n and daily[-1 - n][1]:
+            out[k] = eq / daily[-1 - n][1] - 1
+    if st.get("start_equity"):
+        out["all"] = eq / st["start_equity"] - 1
+    return {k: round(v, 4) for k, v in out.items()}
+
+
+def strat_rows(st: dict, mids: dict) -> list[dict]:
+    """전략별: 설정·전략 가치·손절선·코인별 몫(진입가·손절가·익절가)."""
+    rows = []
+    for k, cfg in st["cfg"].items():
+        bk = st["book"].get(k) or {}
+        inf = multi.info(k)
+        start, val = bk.get("start"), bk.get("val")
+        stop_pct = float(cfg.get("stop_pct") or STOP_DEFAULT)
+        sl, tp = cfg.get("coin_sl"), cfg.get("coin_tp")
+        holds = []
+        for c, h in sorted((bk.get("hold") or {}).items(), key=lambda x: -abs(x[1]["qty"] * x[1]["px"])):
+            m = mids.get(c, h["px"])
+            side = 1 if h["qty"] > 0 else -1
+            holds.append({"coin": c, "side": "롱" if side > 0 else "숏", "qty": round(h["qty"], 6),
+                          "usd": round(h["qty"] * m, 2), "entry": h["entry"], "price": m,
+                          "pnl": round(h["qty"] * (m - h["entry"]), 2),
+                          "sl": h["entry"] * (1 - side * sl) if sl else None,
+                          "tp": h["entry"] * (1 + side * tp) if tp else None})
+        rows.append({"key": k, "name": inf["name"], "desc": inf["desc"], "lab": inf.get("lab", False),
+                     "cfg": cfg, "auto": cfg.get("usd") is None, "start": start,
+                     "val": None if val is None else round(val, 2),
+                     "pnl": None if val is None or start is None else round(val - start, 2),
+                     "pnl_pct": round(val / start - 1, 4) if val is not None and start else None,
+                     "stop_val": round(start * (1 - stop_pct), 2) if start else None, "off": bk.get("off"),
+                     "since": bk.get("since"), "holds": holds, "cut": bk.get("cut", {}),
+                     "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {}),
+                     "unverified": bool(sl or tp)})
+    return rows
 
 
 def status(st: dict, b) -> dict:
@@ -307,13 +624,142 @@ def status(st: dict, b) -> dict:
     try:
         eq, held, mids = b.equity(), b.positions(), b.mids()
     except Exception as e:  # noqa: BLE001
-        return {"mode": mode, "error": str(e)[:200], "selected": st.get("selected", [])}
-    pos = [{"coin": c, "qty": q, "usd": round(q * mids.get(c, 0), 2), "target": round(st.get("targets", {}).get(c, 0) * eq, 2)}
+        return {"mode": mode, "error": str(e)[:200], "selected": list(st.get("cfg", {}))}
+    try:
+        fills = b.fills(50)
+    except Exception as e:  # noqa: BLE001
+        fills = []
+        log.warning("체결 기록 실패: %s", e)
+    pos = [{"coin": c, "qty": q, "usd": round(q * mids.get(c, 0), 2), "price": mids.get(c),
+            "target": round(st.get("targets", {}).get(c, 0) * eq, 2)}
            for c, q in sorted(held.items(), key=lambda x: -abs(x[1] * mids.get(x[0], 0)))]
+    cap = max_total()
     return {"mode": mode, "live": ok, "equity": round(eq, 2), "start": st.get("start_equity"), "floor": st.get("floor"),
-            "killed": st.get("killed"), "selected": st.get("selected", []), "last_day": st.get("last_day"),
+            "killed": st.get("killed"), "selected": list(st["cfg"]), "last_day": st.get("last_day"),
             "asof": st.get("asof"), "btc_up": st.get("btc_up"), "positions": pos[:40],
             "gross": round(sum(abs(p["usd"]) for p in pos) / eq, 2) if eq else None,
-            "strats": [{"key": k, "name": s.name, "desc": s.desc, "stats": (st.get("strats") or {}).get(k, {}).get("stats", {})}
+            "returns": returns(st, eq), "eq_daily": st.get("eq_daily", [])[-365:],
+            "eq_hourly": st.get("eq_hourly", [])[-24 * 7:],
+            "fills": fills, "fees": round(sum(f.get("fee", 0) for f in fills), 2),
+            "max_total": cap, "budget": round(max(min(eq, cap) if cap else eq, 0.0), 2),
+            "alloc": {k: round(v, 2) for k, v in allocate(st, eq).items()},
+            "strategies": strat_rows(st, mids),
+            "choices": [{"key": k, **multi.info(k)} for k in list(multi.STRATS) + list(multi.LAB_OK)],
+            "strats": [{"key": k, "name": s.name, "desc": s.desc,
+                        "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {})}
                        for k, s in multi.STRATS.items()],
+            "limits": {"stop_default": STOP_DEFAULT, **{k: list(v) for k, v in LIMITS.items()}, "hard_lev": HARD_LEV},
             "log": st.get("log", [])[-8:][::-1]}
+
+
+# ---------------------------------------------------------------- 모의 운용(실험실에서 시작)
+def _sim_paths(key: str) -> tuple[Path, Path]:
+    return SIMS / f"{key}.json", SIMS / f"{key}_paper.json"
+
+
+def sim_keys() -> list[str]:
+    if not SIMS.exists():
+        return []
+    return sorted(p.stem for p in SIMS.glob("*.json") if not p.stem.endswith("_paper"))
+
+
+def _sim_state(key: str) -> dict:
+    return load_state(_sim_paths(key)[0], account="sim:" + key)
+
+
+def sim_start(key: str, usd: float = SIM_USD) -> str:
+    if not multi.known(key):
+        return multi.why_not(key) or "모르는 전략입니다"
+    sp, pp = _sim_paths(key)
+    for p in (sp, pp):
+        p.unlink(missing_ok=True)
+    st = _sim_state(key)
+    st["log"] = []
+    st["cfg"] = {key: default_cfg(usd)}
+    st["selected"] = [key]
+    st["started"] = now().isoformat(timespec="seconds")
+    st["start_equity"] = usd
+    note(st, f"모의 운용 시작: 가상 {usd:,.0f}달러")
+    save_state(st, sp)
+    PaperBroker(pp, mids={}, cash=usd).save()
+    return f"{multi.info(key)['name']} 모의 운용을 시작했습니다(가상 {usd:,.0f}달러). 1~2분 안에 첫 목표로 맞춥니다."
+
+
+def sim_stop(key: str, mids: dict | None = None) -> str:
+    sp, pp = _sim_paths(key)
+    if not sp.exists():
+        return "돌고 있는 모의 운용이 아닙니다"
+    st = _sim_state(key)
+    if st.get("stopped"):
+        return "이미 멈춘 모의 운용입니다"
+    if mids:
+        b = PaperBroker(pp, mids=mids)
+        for c, q in b.positions().items():
+            if c in mids:
+                b.order(c, -q)
+        b.save()
+        st["final"] = round(b.equity(), 2)
+        record(st, st["final"])
+    for bk in st["book"].values():
+        bk["hold"] = {}
+    st["stopped"] = now().isoformat(timespec="seconds")
+    note(st, "모의 운용 멈춤(결과는 남겨 둠)")
+    save_state(st, sp)
+    return f"{multi.info(key)['name']} 모의 운용을 멈췄습니다. 결과는 실험실 탭에 남아 있습니다."
+
+
+def sim_remove(key: str) -> str:
+    sp, pp = _sim_paths(key)
+    if not sp.exists():
+        return "그런 모의 운용 기록이 없습니다"
+    for p in (sp, pp):
+        p.unlink(missing_ok=True)
+    return "모의 운용 기록을 지웠습니다."
+
+
+def sims_due(t: datetime | None = None) -> list[str]:
+    out = []
+    for k in sim_keys():
+        st = _sim_state(k)
+        if not st.get("stopped") and due(st, t):
+            out.append(k)
+    return out
+
+
+def sims_tick(mids: dict, plans: dict | None = None) -> list[str]:
+    """모의 운용들: 시세로 전략 가치 맞추기, 손절선 확인, (plans가 있으면) 그날 다시 맞추기, 잔고 기록."""
+    msgs = []
+    for k in sim_keys():
+        sp, pp = _sim_paths(k)
+        st = _sim_state(k)
+        if st.get("stopped"):
+            continue
+        b = PaperBroker(pp, mids=mids)
+        mark(st, mids)
+        msgs += [f"[모의 {multi.info(k)['name']}] {t}" for t in guard(st, b, mids)]
+        if plans is not None and due(st) and k in plans.get("strats", {}):
+            rebalance(st, b, {"mode": "run", "risk": 1.0}, plans=plans)
+        record(st, b.equity())
+        save_state(st, sp)
+    return msgs
+
+
+def sims_status(mids: dict | None = None) -> list[dict]:
+    out = []
+    for k in sim_keys():
+        sp, pp = _sim_paths(k)
+        st = _sim_state(k)
+        b = PaperBroker(pp, mids=mids or {})
+        if st.get("stopped") or not mids:
+            eq = st.get("final") or (st.get("eq_daily") or [[None, st.get("start_equity") or SIM_USD]])[-1][1]
+        else:
+            eq = b.equity()
+        start = st.get("start_equity") or SIM_USD
+        rows = strat_rows(st, mids or {})
+        out.append({"key": k, "name": multi.info(k)["name"], "started": st.get("started"), "stopped": st.get("stopped"),
+                    "equity": round(eq, 2), "start": start, "ret": round(eq / start - 1, 4) if start else None,
+                    "returns": returns(st, eq), "eq_daily": st.get("eq_daily", [])[-365:],
+                    "eq_hourly": st.get("eq_hourly", [])[-24 * 7:], "holds": rows[0]["holds"] if rows else [],
+                    "fills": b.fills(15), "log": st.get("log", [])[-5:][::-1],
+                    "stats": rows[0]["stats"] if rows else {}})
+    return out
