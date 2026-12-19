@@ -21,9 +21,32 @@ ALIAS = {"MATIC": "POL", "PEPE": "kPEPE", "SHIB": "kSHIB", "BONK": "kBONK", "FLO
 class HLCtx(Ctx):
     """하이퍼리퀴드 일봉·펀딩. 결과의 코인 이름은 바이낸스 이름(BTC, MATIC …)으로 돌려준다."""
 
-    def __init__(self, candles: dict[str, pd.DataFrame] | None = None):
-        super().__init__(refresh=False)
-        self._hl = candles if candles is not None else pd.read_pickle(CANDLES)
+    def __init__(self, candles: dict[str, pd.DataFrame] | None = None, refresh: bool = False, fund_days: int = 1400):
+        """candles를 주지 않으면 코인별 캐시(D.hl_daily)를 쓴다. refresh=True면 새 봉·펀딩을 받아 온다(실제 운용)."""
+        super().__init__(refresh=refresh)
+        self._hl = candles
+        self._days = {}
+        self.fund_days = fund_days
+
+    def _listed(self) -> set[str] | None:
+        """하이퍼리퀴드에 있는(있었던) 코인 이름. 없는 코인을 매번 받으려다 시간을 쓰지 않게(실패하면 None = 다 시도)."""
+        if not hasattr(self, "_names"):
+            try:
+                from .. import hl
+                self._names = {a["name"] for a in hl._post({"type": "meta"})["universe"]}
+            except Exception:  # noqa: BLE001
+                self._names = None
+        return self._names
+
+    def _daily(self, name: str):
+        if self._hl is not None:
+            return self._hl.get(name)
+        if self.refresh and name not in self._days and self._listed() is not None and name not in self._listed():
+            self._days[name] = None
+        if name not in self._days:
+            df = D.hl_daily(name, refresh=self.refresh)
+            self._days[name] = df if len(df) else None
+        return self._days[name]
 
     def _name(self, s: str) -> str:
         return ALIAS.get(s, s)
@@ -34,7 +57,7 @@ class HLCtx(Ctx):
         today = pd.Timestamp.now(tz="UTC").floor("D")
         out = {}
         for s in self.universe(u):
-            df = self._hl.get(self._name(s))
+            df = self._daily(self._name(s))
             if df is None:
                 continue
             df = df[df.index < today]                  # 아직 안 끝난 오늘 봉은 뺀다
@@ -47,7 +70,10 @@ class HLCtx(Ctx):
         for s in self.universe(u):
             if s not in self._fund:
                 p = D.ROOT / "hl" / f"{self._name(s)}_funding.pkl"
-                self._fund[s] = D.hl_funding(self._name(s), refresh=False) if p.exists() else pd.Series(dtype=float)
+                if self.refresh or p.exists():
+                    self._fund[s] = D.hl_funding(self._name(s), refresh=self.refresh, days=self.fund_days)
+                else:
+                    self._fund[s] = pd.Series(dtype=float)
             if len(self._fund[s]):
                 out[s] = self._fund[s]
         return out

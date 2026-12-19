@@ -49,3 +49,10 @@ def test_server_code_parses():
     r = subprocess.run(["node", "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=GS,
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_strategy_keys_pass_webapp_check():
+    from perp_bot import multi
+    pat = re.search(r"const STRAT_RE = /(.+?)/;", GS).group(1)
+    assert all(re.fullmatch(pat, k) for k in multi.STRATS)
+    assert "strategies: 1" in GS and 'data-bot="strategies"' in HTML

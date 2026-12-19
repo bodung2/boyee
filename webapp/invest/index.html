@@ -91,7 +91,7 @@ const LABUI = (() => {
 // 집 PC 봇 관리자(perp_bot/control.py)가 1분마다 올리는 상태를 보여 주고, 버튼 명령을 드라이브에 적는다(PC가 1분 안에 처리).
 // 할 수 있는 건 줄이는 쪽뿐: 새 진입 멈춤·다시 시작·전부 정리·위험 크기 100/50/25%.
 const BOTUI = (() => {
-  let B = null, timer = 0, busy = false, err = "";
+  let B = null, timer = 0, busy = false, err = "", picked = null;   // picked: 고르는 중인 체크(20초 새로고침에 지워지지 않게)
   const fmt = (n, d = 2) => n == null || !isFinite(n) ? "–" : Number(n).toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d});
   const sgn = n => n == null ? "" : n > 0 ? "up" : n < 0 ? "down" : "";
   const ago = iso => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "방금" : m < 60 ? m + "분 전" : Math.round(m / 60) + "시간 전"; };
@@ -110,45 +110,89 @@ const BOTUI = (() => {
     const waiting = (B.commands || []).filter(c => !(s.log || []).some(l => l.id === c.id) && Date.now() - c.at < 10 * 60000);
     const pos = s.positions || [];
     const pnl = pos.reduce((a, p) => a + (p.pnl || 0), 0);
-    const lab = {pause: "새 진입 멈춤", resume: "다시 시작", closeall: "전부 정리", risk: "위험 크기"};
+    const lab = {pause: "새 진입 멈춤", resume: "다시 시작", closeall: "전부 정리", risk: "위험 크기", strategies: "전략 바꾸기"};
+    const m = s.multi || null;
     el.innerHTML = `
     <div class="card">
       <div class="bot-st"><span class="bot-dot" style="background:${live ? "#22c55e" : "#ef4444"}"></span>
-        <b style="font-size:17px">${esc(s.bot)}${s.paper ? " · 모의투자" : ""}</b></div>
+        <b style="font-size:17px">${s.mode === "run" ? "▶ 운용 중" : "⏸ 새 진입 멈춤"} · 위험 ${Math.round(s.risk * 100)}%</b></div>
       <div class="muted" style="margin-top:4px">PC 응답 ${esc(ago(s.at))}${live ? "" : " — <b style='color:#ef4444'>PC가 꺼졌거나 관리자가 멈췄어요. 버튼은 PC가 다시 켜질 때(10분 안 명령만) 처리됩니다</b>"}${s.telegram ? " · 텔레그램 명령 켜짐" : ""}</div>
+      <div class="bot-btns">
+        ${s.mode === "run" ? `<button data-bot="pause">⏸ 새 진입 멈춤</button>` : `<button data-bot="resume" ${(s.killed || (m && m.killed)) ? "disabled" : ""}>▶ 다시 시작</button>`}
+        <button data-bot="closeall" class="stop">⏹ 전부 정리하고 멈춤</button>
+      </div>
+      <div class="bot-btns">${[1, 0.5, 0.25].map(r => `<button data-bot="risk" data-arg="${r}" class="${s.risk === r ? "on" : ""}">위험 ${r * 100}%</button>`).join("")}</div>
+      <p class="muted">아래 두 운용에 함께 적용됩니다. 멈춤 = 전략 운용은 다시 맞추기를 쉬고, 4시간 봇은 새 진입만 멈춥니다(손절·정리는 계속). 위험을 늘리는 버튼은 없습니다.</p>
+      ${waiting.length ? `<div class="card" style="margin-top:8px">⏳ PC가 처리 기다리는 중: ${waiting.map(c => esc(lab[c.type] + (c.type === "risk" ? " " + c.arg * 100 + "%" : ""))).join(", ")}</div>` : ""}
+    </div>
+    ${multiHtml(m)}
+    <h2>🕓 4시간 추세 봇 (BTC·ETH·SOL, 모의투자)</h2>
+    <div class="card">
       ${s.killed ? `<p style="color:#ef4444;font-weight:700">잔고 하한으로 운용 종료(${esc(s.killed)})</p>` : ""}
       <div class="bot-g">
-        <div class="card"><span class="muted">상태</span><b>${s.mode === "run" ? "▶ 운용 중" : "⏸ 새 진입 멈춤"}</b></div>
-        <div class="card"><span class="muted">위험 크기</span><b>${Math.round(s.risk * 100)}%</b></div>
         <div class="card"><span class="muted">평가 잔고</span><b>${fmt(s.equity)}$</b><span class="muted">시작 ${fmt(s.start, 0)}$ · 하한 ${fmt(s.floor, 0)}$</span></div>
         <div class="card"><span class="muted">보유 손익</span><b class="${sgn(pnl)}">${pos.length ? (pnl > 0 ? "+" : "") + fmt(pnl) + "$" : "–"}</b></div>
       </div>
+      ${pos.length ? `<table class="bot-t" style="margin-top:8px"><tr><th>코인</th><th>방향</th><th>진입</th><th>지금</th><th>손익</th><th>손절</th></tr>
+        ${pos.map(p => `<tr><td>${esc(p.coin)}</td><td>${esc(p.side)}</td><td>${fmt(p.entry)}</td><td>${fmt(p.price)}</td><td class="${sgn(p.pnl)}">${p.pnl == null ? "–" : (p.pnl > 0 ? "+" : "") + fmt(p.pnl)}</td><td>${fmt(p.stop)}</td></tr>`).join("")}</table>`
+        : `<p class="empty">보유 포지션 없음${(s.pending || []).length ? " · 다음 봉 예정: " + s.pending.map(p => esc(p.coin + " " + p.kind)).join(", ") : ""}</p>`}
+      ${(s.trades || []).length ? `<table class="bot-t"><tr><th>코인</th><th>방향</th><th>정리</th><th>손익</th><th>이유</th></tr>${s.trades.map(t => `<tr><td>${esc(t.coin)}</td><td>${esc(t.side)}</td><td>${esc(String(t.exit_time || "").slice(5, 16))}</td><td class="${sgn(t.pnl)}">${t.pnl > 0 ? "+" : ""}${fmt(t.pnl)}</td><td>${esc(t.reason || "")}</td></tr>`).join("")}</table>` : ""}
     </div>
-    <h2>조작</h2>
-    <div class="bot-btns">
-      ${s.mode === "run" ? `<button data-bot="pause">⏸ 새 진입 멈춤</button>` : `<button data-bot="resume" ${s.killed ? "disabled" : ""}>▶ 다시 시작</button>`}
-      <button data-bot="closeall" class="stop">⏹ 전부 정리하고 멈춤</button>
-    </div>
-    <div class="bot-btns">${[1, 0.5, 0.25].map(r => `<button data-bot="risk" data-arg="${r}" class="${s.risk === r ? "on" : ""}">위험 ${r * 100}%</button>`).join("")}</div>
-    <p class="muted">'새 진입 멈춤'이어도 들고 있는 포지션은 손절·정리 규칙대로 계속 관리합니다. 위험 크기를 줄이면 한 번에 거는 위험·배율 상한이 같은 비율로 줄어요(늘리는 버튼은 없습니다).</p>
-    ${waiting.length ? `<div class="card" style="margin-top:8px">⏳ PC가 처리 기다리는 중: ${waiting.map(c => esc(lab[c.type] + (c.type === "risk" ? " " + c.arg * 100 + "%" : ""))).join(", ")}</div>` : ""}
-    <h2>포지션</h2>
-    ${pos.length ? `<div class="card"><table class="bot-t"><tr><th>코인</th><th>방향</th><th>진입</th><th>지금</th><th>손익</th><th>손절</th></tr>
-      ${pos.map(p => `<tr><td>${esc(p.coin)}</td><td>${esc(p.side)}</td><td>${fmt(p.entry)}</td><td>${fmt(p.price)}</td><td class="${sgn(p.pnl)}">${p.pnl == null ? "–" : (p.pnl > 0 ? "+" : "") + fmt(p.pnl)}</td><td>${fmt(p.stop)}</td></tr>`).join("")}</table></div>`
-      : `<p class="empty">보유 포지션 없음${(s.pending || []).length ? " · 다음 봉 예정: " + s.pending.map(p => esc(p.coin + " " + p.kind)).join(", ") : ""}</p>`}
     <h2>최근 조작</h2>
-    ${(s.log || []).length ? `<div class="card">${s.log.map(l => `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">${esc(String(l.at || "").slice(5, 16).replace("T", " "))} · ${esc(l.from || "")}</span><br>${esc(l.result)}</div>`).join("")}</div>` : `<p class="empty">아직 없음</p>`}
-    <h2>최근 거래</h2>
-    ${(s.trades || []).length ? `<div class="card"><table class="bot-t"><tr><th>코인</th><th>방향</th><th>정리</th><th>손익</th><th>이유</th></tr>${s.trades.map(t => `<tr><td>${esc(t.coin)}</td><td>${esc(t.side)}</td><td>${esc(String(t.exit_time || "").slice(5, 16))}</td><td class="${sgn(t.pnl)}">${t.pnl > 0 ? "+" : ""}${fmt(t.pnl)}</td><td>${esc(t.reason || "")}</td></tr>`).join("")}</table></div>` : `<p class="empty">아직 없음</p>`}`;
+    ${(s.log || []).length ? `<div class="card">${s.log.map(l => `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">${esc(String(l.at || "").slice(5, 16).replace("T", " "))} · ${esc(l.from || "")}</span><br>${esc(l.result)}</div>`).join("")}</div>` : `<p class="empty">아직 없음</p>`}`;
+  }
+  const pct = x => x == null ? "–" : (x > 0 ? "+" : "") + Math.round(x * 100) + "%";
+  function multiHtml(m) {
+    if (!m) return `<h2>📈 전략 운용</h2><div class="card muted">PC의 봇 관리자가 아직 전략 운용 정보를 올리지 않았어요(PC 코드 업데이트 후 1분 안).</div>`;
+    if (m.error && !m.strats) return `<h2>📈 전략 운용</h2><div class="card">거래소 연결 문제: ${esc(m.error)}</div>`;
+    const sel = new Set(picked || m.selected || []), running = new Set(m.selected || []);
+    const pos = m.positions || [];
+    return `
+    <h2>📈 전략 운용 <span class="muted" style="font-weight:400">${m.live ? "<b style='color:#f87171'>● 실거래</b>" : "연습(주문 안 보냄)"}</span></h2>
+    <div class="card">
+      ${m.killed ? `<p style="color:#ef4444;font-weight:700">잔고 하한으로 멈춤(${esc(m.killed)}). PC에서 python -m perp_bot live --unkill 로만 풀 수 있어요.</p>` : ""}
+      <div class="bot-g">
+        <div class="card"><span class="muted">잔고</span><b>${fmt(m.equity)}$</b><span class="muted">시작 ${fmt(m.start, 0)}$ · 하한 ${fmt(m.floor, 0)}$</span></div>
+        <div class="card"><span class="muted">총 배율</span><b>${m.gross == null ? "–" : fmt(m.gross) + "배"}</b><span class="muted">${pos.length}개 코인</span></div>
+        <div class="card"><span class="muted">장세(BTC 100일 평균)</span><b>${m.btc_up == null ? "–" : m.btc_up ? "상승장" : "하락장"}</b><span class="muted">기준일 ${esc(m.asof || "–")}</span></div>
+        <div class="card"><span class="muted">마지막 다시 맞추기</span><b style="font-size:16px">${esc(m.last_day || "아직")}</b><span class="muted">매일 한국 9시 10분쯤</span></div>
+      </div>
+      ${m.live ? "" : `<p class="muted">${esc(m.mode || "")} — 실거래는 PC .env에 PERP_LIVE=1과 API 지갑 키를 넣었을 때만 켜집니다.</p>`}
+    </div>
+    <h2>운용할 전략 고르기 <span class="muted" style="font-weight:400">(여러 개 고르면 계좌를 똑같이 나눔)</span></h2>
+    <div class="card" id="stratbox">
+      ${(m.strats || []).map(t => {
+        const st = t.stats || {};
+        return `<label style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer">
+          <input type="checkbox" name="strat" value="${esc(t.key)}" ${sel.has(t.key) ? "checked" : ""} style="width:20px;height:20px;margin-top:2px">
+          <span><b>${esc(t.name)}</b>${running.has(t.key) ? " <span class='muted'>· 운용 중</span>" : ""}<br>
+          <span class="muted">${esc(t.desc)}</span><br>
+          <span class="muted">검증(${esc(st.from || "–")}~): 샤프 ${st.sharpe ?? "–"} · 1년 ${pct(st.ann)} · 최대 낙폭 ${pct(st.mdd)} · 최근 30일 ${pct(st.last30)}</span></span></label>`;
+      }).join("")}
+      <div class="bot-btns"><button data-bot="strategies">✔ 고른 전략으로 운용</button></div>
+      <p class="muted">지난 성적은 과거 자료로 계산한 값이라 앞으로도 그렇다는 보장이 없어요. 바꾸면 1~2분 안에 새 목표로 다시 맞춥니다. 모두 끄면 전략 운용 포지션을 정리합니다.</p>
+    </div>
+    ${pos.length ? `<div class="card" style="margin-top:8px"><table class="bot-t"><tr><th>코인</th><th>지금($)</th><th>목표($)</th></tr>
+      ${pos.map(p => `<tr><td>${esc(p.coin)}</td><td class="${sgn(p.usd)}">${fmt(p.usd)}</td><td>${fmt(p.target)}</td></tr>`).join("")}</table></div>` : ""}
+    ${(m.log || []).length ? `<div class="card" style="margin-top:8px">${m.log.map(l => `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">${esc(String(l.at || "").slice(5, 16).replace("T", " "))}</span><br>${esc(l.text)}</div>`).join("")}</div>` : ""}`;
   }
   async function send(type, arg) {
     if (busy) return;
-    if (type === "closeall" && !confirm("모든 포지션을 지금 시세로 정리하고 새 진입을 멈출까요?")) return;
+    if (type === "closeall" && !confirm("모든 포지션(전략 운용·4시간 봇)을 지금 시세로 정리하고 새 진입을 멈출까요?")) return;
+    if (type === "strategies") {
+      arg = [...document.querySelectorAll("input[name=strat]:checked")].map(x => x.value);
+      const msg = arg.length ? `이 전략으로 운용할까요?\n${arg.join(", ")}${arg.length > 1 ? "\n(계좌를 똑같이 나눕니다)" : ""}` : "전략을 모두 끄고 전략 운용 포지션을 정리할까요?";
+      if (!confirm(msg)) return;
+    }
     busy = true; document.querySelectorAll("[data-bot]").forEach(b => b.disabled = true);
-    try { await api("botCommand", type, arg == null ? null : Number(arg)); toast("보냈어요. PC가 1분 안에 처리합니다"); }
+    if (type === "strategies") picked = null;
+    try { await api("botCommand", type, Array.isArray(arg) ? arg : arg == null ? null : Number(arg)); toast("보냈어요. PC가 1분 안에 처리합니다"); }
     catch (e) { toast("보내지 못했어요: " + e.message, true); }
     busy = false; load();
   }
+  document.addEventListener("change", e => {
+    if (e.target.name === "strat") picked = [...document.querySelectorAll("input[name=strat]:checked")].map(x => x.value);
+  });
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-bot]"); if (!b) return;
     if (b.dataset.bot === "reload") return load();

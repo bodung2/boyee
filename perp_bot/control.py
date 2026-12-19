@@ -11,7 +11,12 @@
   - 1분마다 내 드라이브의 bot_status.json(공유 안 함)에 잔고·포지션·모드·마지막 응답 시각을 쓴다 → 웹앱이 보여 준다.
 
 할 수 있는 것은 일부러 '줄이는 쪽'만이다: 새 진입 멈춤, 다시 시작, 전부 정리, 위험 크기 100·50·25%.
-배율 상한(10배)·잔고 하한(400달러)·API 키·출금은 여기서 바꿀 수 없다. 지금은 모의투자 봇(paper)만 조작한다.
+배율 상한(10배)·잔고 하한(400달러)·API 키·출금은 여기서 바꿀 수 없다.
+
+조작하는 대상은 둘이다(모드·위험 크기는 함께 적용):
+  - 4시간 추세 봇(모의투자, paper).
+  - 전략 운용(perp_bot/live.py): 하루 한 번(한국 9시 10분쯤) 고른 전략들의 목표 비중으로 맞춘다. 웹앱에서 전략을
+    여러 개 고를 수 있다(strategies 명령). 실거래는 .env의 PERP_LIVE=1과 API 지갑 키가 있을 때만, 없으면 연습 장부.
 """
 from __future__ import annotations
 
@@ -26,7 +31,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import hl, paper
+from . import hl, live, multi, paper
 from .config import BotConfig
 
 log = logging.getLogger(__name__)
@@ -40,7 +45,7 @@ RISKS = (1.0, 0.5, 0.25)
 WEB_TTL_MIN = 10
 MODES = {"run": "운용 중", "pause": "새 진입 멈춤"}
 HELP = ("명령: /status 상태 · /pause 새 진입 멈춤 · /resume 다시 시작 · /closeall 전부 정리하고 멈춤 · "
-        "/risk 100|50|25 위험 크기(%)")
+        "/risk 100|50|25 위험 크기(%) · /strategies regime,mom_long 운용할 전략 고르기")
 
 
 # ---------------------------------------------------------------- 상태
@@ -122,7 +127,8 @@ def parse_text(text: str) -> dict | None:
         return None
     head = w[0].lstrip("/")
     alias = {"status": "status", "상태": "status", "pause": "pause", "멈춤": "pause", "resume": "resume",
-             "시작": "resume", "closeall": "closeall", "정리": "closeall", "risk": "risk", "위험": "risk", "help": "help"}
+             "시작": "resume", "closeall": "closeall", "정리": "closeall", "risk": "risk", "위험": "risk", "help": "help",
+             "strategies": "strategies", "전략": "strategies"}
     kind = alias.get(head)
     if kind is None:
         return None
@@ -133,16 +139,20 @@ def parse_text(text: str) -> dict | None:
             cmd["arg"] = v / 100 if v > 1 else v
         except (IndexError, ValueError):
             cmd["arg"] = None
+    if kind == "strategies":
+        cmd["arg"] = [x for x in " ".join(w[1:]).replace(",", " ").split() if x and x != "none"]
     return cmd
 
 
-def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None) -> str:
+def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, broker=None) -> str:
     """명령 하나를 적용하고 결과 문장을 돌려준다. st는 그 자리에서 바뀐다(저장은 부르는 쪽)."""
     kind = cmd.get("type")
     if kind == "pause":
         st["mode"] = "pause"
         return "새 진입을 멈췄습니다. 들고 있는 포지션은 손절·정리 규칙대로 계속 관리합니다."
     if kind == "resume":
+        if live.load_state().get("killed"):
+            return "전략 운용이 잔고 하한으로 멈춘 상태라 다시 시작할 수 없습니다(PC에서 손으로만 풀 수 있습니다)."
         sim = paper.load(state_path, c)
         if sim.killed_at:
             return f"잔고 하한으로 운용이 끝난 상태({sim.killed_at})라 다시 시작할 수 없습니다."
@@ -156,8 +166,29 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None) -> s
         if r >= 1.0:
             return "위험 크기를 기본(100%)으로 되돌렸습니다."
         return f"위험 크기를 {r * 100:.0f}%로 줄였습니다(한 번에 거는 위험·배율 상한이 같은 비율로 줄어듭니다)."
+    if kind == "strategies":
+        arg = cmd.get("arg")
+        if not isinstance(arg, list) or len(arg) > len(multi.STRATS) or any(k not in multi.STRATS for k in arg):
+            return "모르는 전략입니다. 고를 수 있는 것: " + ", ".join(f"{k}({v.name})" for k, v in multi.STRATS.items())
+        sel = [k for k in multi.STRATS if k in arg]
+        with state_lock():
+            lst = live.load_state()
+            lst["selected"] = sel
+            lst["last_day"] = ""            # 바뀐 전략으로 바로 다시 맞춘다(오늘 이미 맞췄어도)
+            live.save_state(lst)
+        if not sel:
+            return "운용할 전략을 모두 껐습니다. 다음 다시 맞추기(1분 안)에서 전략 운용 포지션을 모두 정리합니다."
+        return ("운용할 전략: " + ", ".join(multi.STRATS[k].name for k in sel)
+                + (" (계좌를 똑같이 나눕니다)" if len(sel) > 1 else "") + ". 1~2분 안에 새 목표로 다시 맞춥니다.")
     if kind == "closeall":
         st["mode"] = "pause"
+        multi_msg = ""
+        if broker is not None:
+            with state_lock():
+                lst = live.load_state()
+                done = live.close_all(lst, broker, "수동 전부 정리")
+                live.save_state(lst)
+            multi_msg = f" 전략 운용: {', '.join(done) or '정리할 포지션 없음'}."
         with state_lock():
             sim = paper.load(state_path, c)
             px = prices() if callable(prices) else (prices or mids(list(sim.pos)))
@@ -170,7 +201,7 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None) -> s
             left = [k for k in sim.pos]
             paper.save(state_path, sim)
         done = "; ".join(sim.events) or "정리할 포지션이 없었습니다"
-        return f"전부 정리하고 새 진입을 멈췄습니다. {done}" + (f" (시세가 없어 못 정리: {', '.join(left)})" if left else "")
+        return f"전부 정리하고 새 진입을 멈췄습니다. 4시간 봇: {done}.{multi_msg}" + (f" (시세가 없어 못 정리: {', '.join(left)})" if left else "")
     if kind in ("status", "help"):
         return ""
     return "모르는 명령입니다. " + HELP
@@ -224,7 +255,7 @@ def status_line(s: dict) -> str:
     return "\n".join(lines)
 
 
-def handle(cmds: list[dict], st: dict, state_path: Path, c: BotConfig, prices=None) -> list[tuple[dict, str]]:
+def handle(cmds: list[dict], st: dict, state_path: Path, c: BotConfig, prices=None, broker=None) -> list[tuple[dict, str]]:
     """아직 처리하지 않은 명령들을 차례로 적용한다. 반환: [(명령, 결과 문장)]."""
     out = []
     for cmd in cmds:
@@ -232,7 +263,7 @@ def handle(cmds: list[dict], st: dict, state_path: Path, c: BotConfig, prices=No
         if cid and cid in st["done"]:
             continue
         try:
-            msg = apply(cmd, st, state_path, c, prices)
+            msg = apply(cmd, st, state_path, c, prices, broker)
         except Exception as e:  # noqa: BLE001
             msg = f"처리하지 못했습니다: {e}"
         if cid:
@@ -341,8 +372,27 @@ class Telegram:
 
 # ---------------------------------------------------------------- 한 번 / 계속
 
+def live_tick(st: dict, broker, notify=None, ctx=None) -> None:
+    """전략 운용: 잔고 하한 확인(매번), 하루 한 번 다시 맞추기. 실패해도 관리자는 계속 돈다."""
+    if broker is None:
+        return
+    try:
+        # 4시간 봇과는 다른 파일(live_state.json)이라 잠금 없이(다시 맞추기는 자료 받느라 1~2분 걸릴 수 있다)
+        lst = live.load_state()
+        was = len(lst.get("log", []))
+        if not lst.get("killed") and not live.kill_check(lst, broker, broker.equity()) and live.due(lst):
+            live.rebalance(lst, broker, st, ctx=ctx)
+        new = lst.get("log", [])[was:]
+        live.save_state(lst)
+        if notify:
+            for x in new:
+                notify(f"[전략 운용] {x['text']}")
+    except Exception as e:  # noqa: BLE001
+        log.warning("전략 운용 실패: %s", e)
+
+
 def once(state_path: Path, c: BotConfig, link: DriveLink | None, tg: Telegram | None, tg_wait: int = 0,
-         notify=None) -> dict:
+         notify=None, broker=None, ctx=None) -> dict:
     st = load_state()
     cmds = []
     if link is not None:
@@ -355,9 +405,15 @@ def once(state_path: Path, c: BotConfig, link: DriveLink | None, tg: Telegram | 
             log.warning("웹앱 명령 읽기 실패: %s", e)
     if tg is not None:
         cmds += tg.poll(tg_wait)
-    done = handle(cmds, st, state_path, c)
+    done = handle(cmds, st, state_path, c, broker=broker)
     save_state(st)
+    live_tick(st, broker, notify, ctx)
     s = status(st, state_path, c)
+    if broker is not None:
+        try:
+            s["multi"] = live.status(live.load_state(), broker)
+        except Exception as e:  # noqa: BLE001
+            s["multi"] = {"error": str(e)[:200]}
     for cmd, msg in done:
         if cmd.get("from") == "텔레그램" and tg is not None:
             tg.say((msg + "\n" if msg else "") + status_line(s))
@@ -405,13 +461,22 @@ def loop(state_path: Path, c: BotConfig, minutes: float = 58, every: int = 60, n
             log.warning("드라이브 연결 없음(웹앱 조작 꺼짐): %s", e)
             link = None
         tg = Telegram.from_env()
+        try:
+            broker = live.broker()
+        except Exception as e:  # noqa: BLE001
+            log.warning("거래소 연결 실패(전략 운용 꺼짐): %s", e)
+            broker = None
+            if notify:
+                notify(f"[전략 운용] 거래소 연결 실패: {e}")
         end = time.time() + minutes * 60
         pid = DIR / "control.pid"
         while time.time() < end:
             t0 = time.time()
             pid.touch()
+            if isinstance(broker, live.PaperBroker):
+                broker._mids = None          # 연습 장부: 시세를 매번 새로
             once(state_path, c, link, tg, tg_wait=max(1, min(every - 5, int(end - time.time()))) if tg else 0,
-                 notify=notify)
+                 notify=notify, broker=broker)
             if tg is None:
                 time.sleep(max(0.0, min(every - (time.time() - t0), end - time.time())))
     return 0

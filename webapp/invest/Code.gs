@@ -7,8 +7,10 @@
  *  📊 시장 대시보드: 공개 사이트(https://bodung2.github.io/boyee/)를 그대로 띄운다(자산군·미국 섹터·한국 종목·시황 기록).
  *  🧪 전략 실험실: 집 PC가 매주 내 드라이브에 올리는 strategy_lab.html(공유 안 함). 이 웹앱이 '나만'이라 나만 본다.
  *  🤖 자동 투자: 집 PC 봇 관리자(perp_bot/control.py)가 1분마다 올리는 bot_status.json을 보여 주고,
- *     버튼 명령을 bot_control.json에 적는다(PC가 1분 안에 처리). 할 수 있는 건 줄이는 쪽뿐:
- *     새 진입 멈춤·다시 시작·전부 정리·위험 크기 100/50/25%. 배율 상한·잔고 하한·API 키·출금은 여기서 못 바꾼다.
+ *     버튼 명령을 bot_control.json에 적는다(PC가 1분 안에 처리).
+ *     - 운용할 전략 고르기(여러 개 가능, 계좌를 똑같이 나눔): strategies 명령. 전략 목록·검증은 PC(perp_bot/multi.py)가 정한다.
+ *     - 새 진입 멈춤·다시 시작·전부 정리·위험 크기 100/50/25%(줄이는 쪽만).
+ *     배율 상한·잔고 하한·API 키·실거래 켜기·출금은 여기서 못 바꾼다(PC .env에서만).
  *
  * 주소 뒤에 ?tab=lab 또는 ?tab=bot 을 붙이면 그 탭으로 바로 열린다(공개 사이트의 '전략 실험실 🔒'은 ?page=lab).
  * 데이터는 내 드라이브 파일만 읽고 쓰며, 저장소(공개)에는 이 코드만 있다.
@@ -16,7 +18,8 @@
 const LAB_FILE = 'strategy_lab.html';
 const BOT_CMD_FILE = 'bot_control.json';     // 집 PC 봇 관리자가 만든 파일. 여기서 명령을 적는다
 const BOT_STATUS_FILE = 'bot_status.json';   // 봇 관리자가 1분마다 쓰는 상태
-const BOT_COMMANDS = {pause: 1, resume: 1, closeall: 1, risk: 1};
+const BOT_COMMANDS = {pause: 1, resume: 1, closeall: 1, risk: 1, strategies: 1};
+const STRAT_RE = /^[a-z_]{2,20}$/;   // 전략 키 모양만 본다(어떤 전략이 있는지는 PC가 확인)
 const BOT_RISKS = [1, 0.5, 0.25];
 
 function doGet(e) {
@@ -64,6 +67,10 @@ function botCommand(type, arg) {
   if (type === 'risk') {
     arg = Number(arg);
     if (BOT_RISKS.indexOf(arg) < 0) throw new Error('위험 크기는 100·50·25%만 고를 수 있습니다');
+  } else if (type === 'strategies') {
+    if (!Array.isArray(arg) || arg.length > 6) throw new Error('전략 목록이 이상합니다');
+    arg = arg.map(String);
+    if (arg.some(function (k) { return !STRAT_RE.test(k); })) throw new Error('전략 이름이 이상합니다');
   } else arg = null;
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
