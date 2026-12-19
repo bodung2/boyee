@@ -273,13 +273,12 @@ def unified(mode: str) -> bool:
 
 
 def hl_equity(perp: dict, spot: dict | None = None) -> float:
-    """계좌 가치. 보통 계정은 선물 accountValue. 통합 계정은 담보 USDC가 현물 쪽에 있으므로
-    현물 USDC + 선물 포지션의 미실현 손익으로 센다(선물 accountValue는 쓰지 않아 겹쳐 세지 않음)."""
+    """계좌 가치. 보통 계정은 선물 accountValue. 통합 계정은 현물 USDC 합계가 곧 계좌 가치다
+    (실계좌로 확인: 현물 USDC − 미실현 손익이 가격과 상관없이 '입금 − 수수료'로 일정 → 미실현 손익이 이미 들어 있음).
+    선물 accountValue(통합 계정에선 쓰인 증거금 + 미실현 손익)는 더하지 않는다."""
     if spot is None:
         return float(perp["marginSummary"]["accountValue"])
-    usdc = sum(float(b.get("total", 0) or 0) for b in spot.get("balances", []) if b.get("coin") == "USDC")
-    upnl = sum(float((p.get("position") or {}).get("unrealizedPnl", 0) or 0) for p in perp.get("assetPositions", []))
-    return usdc + upnl
+    return sum(float(b.get("total", 0) or 0) for b in spot.get("balances", []) if b.get("coin") == "USDC")
 
 
 class HLBroker:
