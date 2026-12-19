@@ -56,7 +56,8 @@ def build(res: dict) -> dict:
     deep = [{"title": "하이퍼리퀴드에서 다시 보기·전략 섞기", "lines": list(getattr(notes, "MULTI", []))},
             {"title": "역발상·달력 효과 10종", "lines": list(getattr(notes, "CONTRA", []))},
             {"title": "프랙탈·차트 꼴·닮은 꼴 찾기 14종", "lines": list(getattr(notes, "PATTERNS", []))},
-            {"title": "수학 모델로 가격 예측 9종(회귀·칼만·PCA·HMM·GARCH·푸리에·엔트로피)", "lines": list(getattr(notes, "MODELS", []))}]
+            {"title": "수학 모델로 가격 예측 9종(회귀·칼만·PCA·HMM·GARCH·푸리에·엔트로피)", "lines": list(getattr(notes, "MODELS", []))},
+            {"title": "수학 모델 × 지금 전략 융합 25가지 → 전략4(최소 분산 섞기)", "lines": list(getattr(notes, "FUSION", []))}]
     cnt = {k: sum(1 for r in rows if r["status"] == k) for k in order}
     return {"updated": res.get("updated"), "split": res.get("split"), "luck": res.get("luck"),
             "headline": res.get("headline", []), "memo": (res.get("memo") or {}).get("lines", []),

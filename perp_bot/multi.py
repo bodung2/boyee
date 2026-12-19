@@ -8,6 +8,8 @@
   손절·익절 주문이 따로 필요한 '눌림목 + 손절·익절 고정'만 뺐다(빼도 성적이 같거나 낫다).
 - 전략2 상승장 강한 코인만 롱(mom_long): BTC가 100일 평균 위일 때만 지난 30일 가장 강한 20% 코인 롱.
 - 전략3 8개 같은 위험(parity): 위 8개 매매법을 같은 위험으로 늘 섞는다. 수익은 작고 낙폭이 가장 작다.
+- 전략4 장세 따라 바꾸기 · 최소 분산 섞기(regime_mv): 전략1과 같은데 묶음 안 몫을 최소 분산(지난 180일 공분산,
+  하나 최대 50%)으로 나눈다. 비슷하게 움직이는 추세 매매법 셋을 한 몫쯤으로 줄인다(perp_bot/lab/fusion.py 검증).
 
 모든 전략은 지난 90일 흔들림으로 연 30%에 맞추고 배율 3배까지(미리 알 수 있는 값만 쓴다).
 여러 개를 고르면 계좌를 똑같이 나눈다(비중을 평균).
@@ -46,7 +48,11 @@ STRATS = {s.key: s for s in [
           "BTC가 100일 평균 위일 때만 지난 30일 가장 강한 20% 코인(보통 4~6개) 롱, 아니면 쉰다. 롱만."),
     Strat("parity", "전략3 8개 같은 위험",
           "장세를 보지 않고 8개 매매법을 늘 같은 위험으로 섞는다. 수익은 작고 낙폭이 가장 작다."),
+    Strat("regime_mv", "전략4 장세 따라 바꾸기 · 최소 분산 섞기",
+          "전략1과 같은 장세 판단·매매법인데, 묶음 안 몫을 '최소 분산'(서로 비슷하게 움직이는 매매법은 덜, 따로 움직이는 매매법은 더, "
+          "하나 최대 50%)으로 나눈다. 롱·숏 모두."),
 ]}
+MV = {"look": 180, "shrink": 0.5, "cap": 0.5, "every": 7}
 DEFAULT = ("regime",)
 
 # 화면에 보일 '어떤 기준으로 투자하나' 설명. 매매법별 (쓰는 설정, 규칙 한 줄).
@@ -77,6 +83,17 @@ EXPLAIN = {
                          "왜: 하락장을 통째로 피하고 상승장의 주도 코인만 탄다. 코인 수가 적어(보통 4~6개) 작은 계좌에도 맞다."],
                  "groups": [{"when": "BTC가 100일 평균 위", "keys": ["xs_mom_long"]}],
                  "sizing": _SIZING[1:], "guard": _GUARD},
+    "regime_mv": {"how": ["장세 판단과 매매법 8개는 전략1과 똑같다(BTC가 100일 평균 위면 추세·모멘텀 5개, 아래면 눌림목 2개 + 펀딩 1개).",
+                          "다른 점은 묶음 안에서 돈을 나누는 법: 지난 180일 매매법끼리 얼마나 같이 움직였는지(공분산)를 보고 묶음 전체의 "
+                          "흔들림이 가장 작아지게 나눈다. 모멘텀·이동평균·앨리게이터는 상관 0.75~0.88로 사실상 같은 매매법이라 셋이 합쳐 "
+                          "한 몫쯤만 받고, 따로 움직이는 상대 강도·눌림목·펀딩이 더 받는다.",
+                          "왜: 과거 수익을 보고 고르지 않고(흔들림·상관만 씀) 겹치는 위험만 줄여서 과적합 위험이 작다. 융합 검증(perp_bot/lab/fusion.py)에서 "
+                          "바이낸스 2021~ 샤프 1.22 → 1.39, 하이퍼리퀴드 2024~ 1.18 → 1.56, 하이퍼리퀴드 낙폭 −32% → −21%. "
+                          "다만 2021년(강한 상승장)은 전략1보다 못했다(0.96 대 1.20)."],
+                  "groups": [{"when": "BTC가 100일 평균 위(상승장)", "keys": list(TREND)},
+                             {"when": "BTC가 100일 평균 아래(약세·횡보장)", "keys": list(CALM)}],
+                  "sizing": ["묶음 안 몫 = 최소 분산(지난 180일 공분산을 대각 쪽으로 반 줄여 씀, 몫은 0 이상·하나 최대 50%, 1주마다 다시 계산)."]
+                            + _SIZING[1:], "guard": _GUARD},
     "parity": {"how": ["장세를 보지 않고 8개 매매법을 늘 같은 위험으로 섞는다.",
                        "왜: 서로 다르게 움직이는 매매법을 섞으면 하나가 틀려도 다른 것이 받쳐 줘 낙폭이 가장 작다. 대신 수익도 작다."],
                "groups": [{"when": "늘", "keys": list(PARTS)}],
@@ -138,6 +155,57 @@ def _mix(R, W, cols, iv) -> tuple[pd.Series, pd.DataFrame]:
     return ret, pos
 
 
+def _minvar_w(S: np.ndarray, cap: float = 1.0) -> np.ndarray:
+    """롱만(몫 ≥ 0, 하나 ≤ cap) 최소 분산 몫. 몫이 음수로 나오는 매매법을 빼고 다시 풀기를 되풀이한 뒤 cap을 넘는 몫은 잘라 나눈다."""
+    n = len(S)
+    on = np.ones(n, bool)
+    w = np.zeros(n)
+    for _ in range(n):
+        x = np.linalg.pinv(S[np.ix_(on, on)] + 1e-12 * np.eye(on.sum())) @ np.ones(on.sum())
+        if (x >= 0).all() and x.sum() > 0:
+            w[:] = 0
+            w[on] = x / x.sum()
+            break
+        idx = np.where(on)[0]
+        on[idx[np.argmin(x)]] = False
+        if not on.any():
+            break
+    if w.sum() == 0:
+        w = np.ones(n) / n
+    for _ in range(20):
+        over = w > cap + 1e-12
+        if not over.any():
+            break
+        extra = (w[over] - cap).sum()
+        w[over] = cap
+        free = ~over & (w > 0)
+        if not free.any():
+            free = ~over
+        w[free] += extra * (w[free] / w[free].sum() if w[free].sum() > 0 else 1 / free.sum())
+    return w / w.sum()
+
+
+def _mix_mv(R, W, cols, look=180, shrink=0.5, cap=0.5, every=7):
+    """cols 매매법을 최소 분산 몫으로 섞는다(t의 몫은 t까지 아는 값, every일마다 다시 계산)."""
+    Rc = R[cols]
+    arr = Rc.to_numpy()
+    rows = {}
+    for i, t in enumerate(R.index):
+        if i < 60 or i % every:
+            continue
+        X = arr[max(0, i - look):i + 1]
+        X = X[np.isfinite(X).all(axis=1)]
+        if len(X) < 60:
+            continue
+        S = np.cov(X.T)
+        S = (1 - shrink) * S + shrink * np.diag(np.diag(S))
+        rows[t] = _minvar_w(S, cap)
+    ww = pd.DataFrame(rows, index=cols).T.reindex(R.index).ffill().fillna(1.0 / len(cols))
+    ret = (Rc * ww.shift(1)).sum(axis=1)
+    pos = sum(W[c].mul(ww[c], axis=0) for c in cols)
+    return ret, pos, ww
+
+
 def _vol_scale(ret: pd.Series) -> pd.Series:
     """날짜 t의 배수 = t까지 90일 흔들림으로 연 30%에 맞춤(3배까지)."""
     v = ret.rolling(90, min_periods=60).std() * math.sqrt(365)
@@ -154,6 +222,16 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
         ret = pd.Series(np.where(up.shift(1, fill_value=False), rt, rc), index=R.index)
         pos = pt.where(up, pc, axis=0)
         cols = list(TREND) if len(up) and up.iloc[-1] else list(CALM)
+    elif key == "regime_mv":
+        rt, pt, wt = _mix_mv(R, W, list(TREND), **MV)
+        rc, pc, wc = _mix_mv(R, W, list(CALM), **MV)
+        up = (btc_close > btc_close.rolling(REGIME_DAYS).mean()).reindex(R.index).fillna(False).astype(bool)
+        ret = pd.Series(np.where(up.shift(1, fill_value=False), rt, rc), index=R.index)
+        pos = pt.where(up, pc, axis=0)
+        out = _finish(ret, pos)
+        last = wt.iloc[-1] if len(up) and up.iloc[-1] else wc.iloc[-1]
+        out["mix"] = {k: round(float(v), 3) for k, v in last.items()}
+        return out
     elif key == "mom_long":
         ret, pos = R["xs_mom_long"], W["xs_mom_long"]
         cols = ["xs_mom_long"]

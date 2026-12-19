@@ -303,3 +303,30 @@ def test_builtin_strategies_explain_every_part():
             for p in g["parts"]:
                 assert p["name"] and p["setting"] and p["rule"], (k, p)
     assert [p["key"] for p in multi.explain("regime")["groups"][0]["parts"]] == list(multi.TREND)
+
+
+def test_minvar_weights_cut_duplicates_and_respect_cap():
+    """최소 분산 몫: 거의 같은 매매법 둘은 합쳐 한 몫쯤, 따로 움직이는 것은 더. 몫 ≥ 0, 합 1, 하나 ≤ cap."""
+    import numpy as np
+    S = np.array([[1.0, 0.9, 0.0], [0.9, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    w = multi._minvar_w(S)
+    assert w.sum() == pytest.approx(1.0) and (w >= 0).all()
+    assert w[2] > w[0] + w[1] - 0.1 and w[0] == pytest.approx(w[1])
+    w = multi._minvar_w(np.diag([0.01, 1.0, 1.0, 1.0]), cap=0.5)
+    assert w.max() <= 0.5 + 1e-9 and w.sum() == pytest.approx(1.0)
+    w = multi._minvar_w(np.array([[1.0, 2.0], [2.0, 9.0]]))       # 둘째를 음수로 들고 싶어 하면 빼고 첫째만
+    assert w == pytest.approx([1.0, 0.0])
+
+
+def test_regime_mv_uses_same_parts_and_reports_mix():
+    import numpy as np
+    import pandas as pd
+    idx = pd.date_range("2023-01-01", periods=400, freq="D", tz="UTC")
+    rng = np.random.default_rng(0)
+    R = pd.DataFrame(rng.normal(0.0005, 0.01, (400, len(multi.PARTS))), index=idx, columns=list(multi.PARTS))
+    W = {k: pd.DataFrame(rng.choice([-0.1, 0.0, 0.1], (400, 3)), index=idx, columns=["BTC", "ETH", "SOL"]) for k in multi.PARTS}
+    btc = pd.Series(np.exp(np.cumsum(rng.normal(0, 0.02, 400))), index=idx)
+    p = multi.plan("regime_mv", R, W, btc)
+    assert set(p["mix"]) in (set(multi.TREND), set(multi.CALM))
+    assert sum(p["mix"].values()) == pytest.approx(1.0, abs=1e-2) and max(p["mix"].values()) <= 0.5 + 1e-3
+    assert p["target"].abs().sum(axis=1).max() <= multi.MAX_GROSS + 1e-9
