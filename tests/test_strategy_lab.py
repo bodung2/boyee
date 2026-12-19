@@ -376,3 +376,54 @@ def test_lab_summary_for_webapp():
     assert out["memo"] == ["한 줄"] and out["memo_date"] == "2026-12-10"
     cb = out["combo"]
     assert cb["oos"]["sharpe"] == 1.6 and cb["member_oos"] == {"tr_ma": 0.4} and len(cb["curve"]["v"]) <= 90
+
+
+def _model_panel(n=520, k=20, seed=3):
+    import numpy as np
+    import pandas as pd
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2022-01-01", periods=n, freq="D", tz="UTC")
+    cols = ["BTC"] + [f"C{i}" for i in range(k - 1)]
+    mkt = rng.normal(0, 0.02, (n, 1))
+    close = pd.DataFrame(100 * np.exp(np.cumsum(mkt + rng.normal(0, 0.02, (n, k)), axis=0)), index=idx, columns=cols)
+    one = pd.DataFrame(1.0, index=idx, columns=cols)
+    return {"close": close, "volume": one * 1e6, "ntl1": one * 1e8 * (1 + rng.uniform(0, 1, (n, k))),
+            "ntl30": one * 1e8, "fund": one * 1e-4 * rng.normal(0, 1, (n, k)), "age": one * 500}
+
+
+def test_math_models_no_lookahead_and_weight_limits():
+    """수학 모델: 뒤쪽 가격·펀딩을 바꿔도 그 전날까지의 비중·점수는 그대로, 롱·숏 합 각각 ≤ 1."""
+    import numpy as np
+    from perp_bot.lab import models as MD
+    P = _model_panel()
+    cut = 430
+    rng = np.random.default_rng(9)
+    P2 = {k: v.copy() for k, v in P.items()}
+    P2["close"].iloc[cut:] = P2["close"].iloc[cut:] * np.exp(np.cumsum(rng.normal(0, 0.05, P2["close"].iloc[cut:].shape), axis=0))
+    P2["fund"].iloc[cut:] = 0.01
+    for key, (_, fn, grid) in MD.STRATS.items():
+        for p in grid[:2]:
+            a, b = fn(P, **p), fn(P2, **p)
+            assert np.allclose(a.iloc[:cut].to_numpy(), b.iloc[:cut].to_numpy(), equal_nan=True), (key, p)
+            sa, sb = a.attrs.get("score"), b.attrs.get("score")
+            if sa is not None:
+                assert np.allclose(sa.iloc[:cut].to_numpy(float), sb.iloc[:cut].to_numpy(float), equal_nan=True), (key, p)
+            assert (a.clip(lower=0).sum(axis=1) <= 1 + 1e-9).all() and (a.clip(upper=0).sum(axis=1) >= -1 - 1e-9).all(), key
+    assert (MD.ridge(P).abs().sum(axis=1) > 0).any() and (MD.pca(P).abs().sum(axis=1) > 0).any()
+
+
+def test_math_models_find_planted_signals():
+    """심어 둔 규칙을 찾는지: 칼만은 꾸준히 오르는 코인을 롱, IC는 완벽한 점수에서 1."""
+    import numpy as np
+    import pandas as pd
+    from perp_bot.lab import models as MD
+    P = _model_panel()
+    P["close"]["C0"] = 100 * np.exp(np.arange(len(P["close"])) * 0.01)
+    W = MD.kalman(P)
+    assert W["C0"].iloc[-1] > 0
+    fwd = P["close"].shift(-1) / P["close"] - 1
+    assert MD.ic(fwd, P)["ic"] == pytest.approx(1.0)
+    assert MD.ic(-fwd, P)["ic"] == pytest.approx(-1.0)
+    x = np.r_[np.random.default_rng(0).normal(-0.02, 0.01, 300), np.random.default_rng(1).normal(0.02, 0.01, 300)]
+    mu, var, A, pi = MD._hmm_em(x)
+    assert sorted(np.round(mu, 2)) == [-0.02, 0.02] and A[0, 0] > 0.9
