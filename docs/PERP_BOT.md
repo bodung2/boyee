@@ -129,3 +129,10 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_perp_windows.ps1   # 4시
 PC 화면(`MARKET_LAB_TAB=1`)에서는 같은 폴더의 lab.html로, 공개 사이트에서는 '전략 실험실 🔒' 탭이 투자 대시보드 웹앱의 `?page=lab`(실험실 탭)으로 간다.
 웹앱이 '나만'으로 배포돼 있어 주인 구글 계정으로만 열린다. 화면 파일은 PC가 내 드라이브(`strategy_lab.html`, 공유 안 함)에 올리고
 (`python -m market_dashboard lab --upload`), 결과 자체는 공개 사이트·저장소에 올리지 않는다. 설정: `docs/INVEST_WEBAPP.md`.
+
+따로 돌리는 깊은 검증(결과는 화면 대신 터미널에 나온다):
+
+- `python -m perp_bot.lab.hl_check` — 하이퍼리퀴드 자료로 후보 다시 보기·여러 전략 섞기.
+- `python -m perp_bot.lab.contra` — 역발상·달력 효과 10종.
+- `python -m perp_bot.lab.patterns` — 프랙탈·차트 꼴·닮은 꼴 찾기 14종. 하이퍼리퀴드 200개 코인(2023~2024 고르기 → 2025~2026 시험)에
+  바이낸스 40개 코인(2020~2022·2023~2026)을 한 번 더 시험대로 쓴다. `python -m perp_bot.lab.patterns hurst analog`처럼 몇 개만도 된다.
