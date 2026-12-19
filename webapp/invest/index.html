@@ -110,7 +110,7 @@ function lineChart(pts, opt = {}) {
   const vals = pts.map(p => p[1]).concat((opt.refs || []).map(r => r.v).filter(v => v != null));
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (hi === lo) { hi += 1; lo -= 1; }
-  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const pad = (hi - lo) * 0.08, floor0 = lo >= 0; lo -= pad; hi += pad; if (floor0) lo = Math.max(lo, 0);
   const x = i => L + (W - L - R) * i / (pts.length - 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
   const ticks = [0, 0.5, 1].map(f => lo + (hi - lo) * f);
   const fmt = opt.fmt || (v => usd(v));
@@ -217,6 +217,7 @@ function drawLab() {
     <ul class="lines">${(L.headline || []).slice(0, 3).map(t => `<li>${esc(t)}</li>`).join("")}</ul>
     <p class="muted small">숫자는 ${esc((L.split || "").slice(0, 4))}년부터 '처음 보는 기간' 성적(연 30% 흔들림 기준). 이만큼 시험하면 운만으로도 가장 좋은 것이 샤프 ${esc(L.luck && L.luck.best_of)} 정도 나옵니다. 과거 검증이며 앞으로를 보장하지 않아요.</p>
   </div>`}
+  ${LAB ? memoHtml(L) + comboHtml(L) : ""}
   <h2>🧭 기본 운용 전략 <span class="muted">여러 매매법을 섞은 운용용 · 하이퍼리퀴드 검증</span></h2>
   <div class="grid">${(L.builtin || (M() && M().strats) || []).map(b => scard({...b, status: "good", stats: builtinStats[b.key]}, true)).join("")}</div>
   ${LAB ? `<h2>🗂 매매법 카드 <span class="muted">눌러서 자세히 · 채택 · 모의 운용</span></h2>
@@ -237,6 +238,34 @@ function drawLab() {
   ${bot4hHtml()}
   ${LAB && (LAB.deep || []).length ? `<h2>🔎 깊은 검증 메모</h2><div class="card">${LAB.deep.map(d => `<details><summary>${esc(d.title)}</summary><ul class="lines">${d.lines.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}</div>` : ""}
   <p style="margin-top:20px"><button class="btn" data-act="fullreport">📄 전체 보고서(차트·코인별·변형별) 열기</button></p>`;
+}
+
+function memoHtml(L) {
+  if (!(L.memo || []).length) return "";
+  return `<h2>📝 결과 메모 <span class="muted">${esc(L.memo_date || "")} · 실험할 때마다 한 판씩 정리</span></h2>
+  <div class="card"><ul class="lines">${L.memo.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
+}
+
+function comboHtml(L) {
+  const c = L.combo; if (!c || !c.oos) return "";
+  const o = c.oos, i = c.is || {}, byKey = {};
+  (L.strategies || []).forEach(r => byKey[r.key] = r);
+  const best = Math.max(...Object.values(c.member_oos || {}).filter(v => v != null && v < 5), 0);
+  return `<h2>🧩 섞어 쓰기(콤보) <span class="muted">고르는 기간에 좋았던 ${(c.members || []).length}개를 같은 위험으로 섞음</span></h2>
+  <div class="card">
+    <div class="tiles">
+      <div class="tile"><span class="muted">평가 기간 샤프</span><b>${nf(o.sharpe, 2)}</b><span class="muted small">고르는 기간 ${nf(i.sharpe, 2)}</span></div>
+      <div class="tile"><span class="muted">연 수익</span><b class="${cls(o.cagr)}">${pct(o.cagr, 0)}</b><span class="muted small">${nf(o.years, 1)}년 누적 ${pct(o.total, 0)}</span></div>
+      <div class="tile"><span class="muted">최대 낙폭</span><b>${pct(o.mdd, 0)}</b></div>
+      <div class="tile"><span class="muted">서로 평균 상관</span><b>${nf(c.avg_corr, 2)}</b><span class="muted small">낮을수록 섞는 효과 큼</span></div>
+    </div>
+    ${c.curve ? `<h3>수익 곡선(1 = 시작, 고르는 기간 + 평가 기간)</h3>${lineChart(c.curve.t.map((t, k) => [t, c.curve.v[k]]), {h: 180, fmt: v => nf(v, 1), refs: [{v: 1, label: "시작"}]})}` : ""}
+    ${Object.keys(c.years || {}).length ? `<div class="tscroll"><table class="t" style="margin-top:6px"><tr>${Object.keys(c.years).map(y => `<th>${esc(y)}</th>`).join("")}</tr><tr>${Object.values(c.years).map(v => `<td class="${cls(v)}">${pct(v, 0)}</td>`).join("")}</tr></table></div>` : ""}
+    <h3>구성 매매법 <span class="muted small">평가 기간 샤프 · 눌러서 자세히</span></h3>
+    <div class="row">${(c.members || []).map(m => { const r = byKey[m.key], v = (c.member_oos || {})[m.key];
+      return `<button class="chip" ${r ? `data-open="${esc(m.key)}"` : "disabled"}><span class="dot st-${esc(r ? r.status : "drop")}"></span>${esc(m.name)} ${v == null ? "" : nf(v, 2)}</button>`; }).join("")}</div>
+    <p class="muted small" style="margin-top:8px">하나만 쓸 때보다 흔들림이 줄어드는지 보는 묶음이에요${best ? ` (차익 거래 빼고 구성 중 가장 좋은 하나의 샤프 ${nf(best, 2)})` : ""}. 현물 차익·4시간 봉처럼 자동 투자로 못 돌리는 것이 섞여 있어 그대로 채택은 안 되고, 비슷하게 섞은 운용 전략은 아래 '기본 운용 전략'(장세 따라 바꾸기·8개 같은 위험)이에요.</p>
+  </div>`;
 }
 
 function scard(r, builtin) {

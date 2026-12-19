@@ -357,6 +357,10 @@ def test_lab_summary_for_webapp():
                 "status_name": status, "oos": {"sharpe": sharpe}, "vt_oos": {"cagr": 0.1, "mdd": -0.2},
                 "curve": {"t": [str(i) for i in range(n)], "v": [1 + i / n for i in range(n)]}}
     res = {"updated": "2026-12-19", "families": [{"key": "trend", "name": "추세"}],
+           "memo": {"date": "2026-12-10", "lines": ["한 줄"]},
+           "combo": {"members": [{"key": "tr_ma", "name": "이동평균"}], "is": {"sharpe": 1.5}, "oos": {"sharpe": 1.6},
+                     "avg_corr": 0.2, "years": {"2024": 0.3}, "member_oos": {"tr_ma": 0.4},
+                     "curve": {"t": [str(i) for i in range(500)], "v": [1.0] * 500}},
            "strategies": [row("tr_ma", "watch", 0.4), row("tr_tsmom", "good", 0.9), row("fd_carry", "good", 3.0),
                           {"key": "bad", "ok": False}]}
     out = summary.build(res)
@@ -369,3 +373,6 @@ def test_lab_summary_for_webapp():
     assert len(c["v"]) <= 110 and c["v"][0] == 1 and c["t"][-1] == "299"
     assert by["tr_ma"]["family_name"] == "추세"
     assert {b["key"] for b in out["builtin"]} >= {"regime"}
+    assert out["memo"] == ["한 줄"] and out["memo_date"] == "2026-12-10"
+    cb = out["combo"]
+    assert cb["oos"]["sharpe"] == 1.6 and cb["member_oos"] == {"tr_ma": 0.4} and len(cb["curve"]["v"]) <= 90

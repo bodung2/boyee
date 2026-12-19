@@ -60,7 +60,15 @@ def build(res: dict) -> dict:
             "headline": res.get("headline", []), "memo": (res.get("memo") or {}).get("lines", []),
             "families": res.get("families", []), "counts": cnt, "strategies": rows, "builtin": builtin,
             "deep": [d for d in deep if d["lines"]],
-            "combo": {k: (res.get("combo") or {}).get(k) for k in ("members", "oos", "avg_corr")} if res.get("combo") else None}
+            "memo_date": (res.get("memo") or {}).get("date"), "combo": _combo(res.get("combo"))}
+
+
+def _combo(c: dict | None) -> dict | None:
+    """유망 매매법 묶음(같은 위험으로 섞기) 성적: 구성, 고르는 기간·평가 기간 숫자, 연도별, 줄인 곡선."""
+    if not c:
+        return None
+    return {"members": c.get("members", []), "is": c.get("is"), "oos": c.get("oos"), "avg_corr": c.get("avg_corr"),
+            "years": c.get("years") or {}, "member_oos": c.get("member_oos") or {}, "curve": _thin(c.get("curve"))}
 
 
 def upload(path: Path, state: Path = DRIVE_STATE, **kw) -> str | None:
