@@ -13,25 +13,26 @@ HTML = (ROOT / "webapp" / "invest" / "index.html").read_text(encoding="utf-8")
 
 def test_screen_calls_exist_on_server():
     called = set(re.findall(r'api\("(\w+)"', HTML))
-    assert called == {"getLab", "getBot", "botCommand"}
+    assert called == {"getLab", "getLabSummary", "getBot", "botCommand"}
     for name in called:
         assert re.search(rf"^function {name}\(", GS, re.M), name
     assert "createHtmlOutputFromFile('index')" in GS
 
 
 def test_file_names_match_pc_side():
-    from market_dashboard import lab_html, nav
+    from market_dashboard import lab_html
     from perp_bot import control
     assert f"const LAB_FILE = '{lab_html.DRIVE_FILE}';" in GS
     assert f"const BOT_CMD_FILE = '{control.CMD_FILE}';" in GS
     assert f"const BOT_STATUS_FILE = '{control.STATUS_FILE}';" in GS
     assert f"const BOT_RISKS = [{', '.join(f'{r:g}' for r in control.RISKS)}];" in GS
-    assert f'src="{nav.PUBLIC_URL}"' in HTML and f'const PUBLIC_URL = "{nav.PUBLIC_URL}"' in HTML
+    from perp_bot.lab import summary
+    assert f"const LAB_SUMMARY_FILE = '{summary.DRIVE_FILE}';" in GS
 
 
-def test_only_three_tabs_and_no_life_dashboard():
-    assert re.findall(r'data-tab="(\w+)"', HTML) == ["market", "lab", "bot"]
-    for old in ("quest", "assets", "growth", "timer", "camp"):
+def test_two_tabs_lab_and_bot_only():
+    assert re.findall(r'data-tab="(\w+)"', HTML) == ["lab", "bot"]
+    for old in ("market", "quest", "assets", "growth", "timer", "camp"):
         assert f'data-tab="{old}"' not in HTML
 
 
@@ -55,4 +56,22 @@ def test_strategy_keys_pass_webapp_check():
     from perp_bot import multi
     pat = re.search(r"const STRAT_RE = /(.+?)/;", GS).group(1)
     assert all(re.fullmatch(pat, k) for k in multi.STRATS)
-    assert "strategies: 1" in GS and 'data-bot="strategies"' in HTML
+    assert all(re.fullmatch(pat, k) for k in multi.LAB_OK)
+    for cmd in ("adopt", "drop", "set", "sim_start", "sim_stop", "sim_remove"):
+        assert f"{cmd}: 1" in GS
+        assert f'"{cmd}"' in HTML or f"data-{cmd}" in HTML or cmd in ("drop", "set"), cmd
+
+
+def test_set_fields_match_pc_side():
+    from perp_bot import live
+    fields = re.search(r"const SET_FIELDS = \[(.+?)\];", GS).group(1)
+    assert {f.strip(" '") for f in fields.split(",")} == set(live.default_cfg())
+    assert set(live.LIMITS) <= set(live.default_cfg())
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_screen_script_parses():
+    js = re.search(r"<script>(.*)</script>", HTML, re.S).group(1)
+    r = subprocess.run(["node", "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
