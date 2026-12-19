@@ -41,13 +41,59 @@ class Strat:
 
 STRATS = {s.key: s for s in [
     Strat("regime", "전략1 장세 따라 바꾸기",
-          "BTC가 100일 평균 위면 추세·모멘텀 5개, 아래면 눌림목·펀딩 3개. 2023-10~2026-12 하이퍼리퀴드 검증 샤프 1.4, 낙폭 −30%."),
+          "BTC가 100일 평균 위(상승장)면 오르는 코인을 따라가는 추세·모멘텀 5개, 아래(약세·횡보장)면 눌린 코인을 잡는 눌림목 2개 + 펀딩 쏠림 반대 1개. 롱·숏 모두."),
     Strat("mom_long", "전략2 상승장 강한 코인만 롱",
-          "BTC가 100일 평균 위일 때만 지난 30일 가장 강한 20% 코인 롱, 아니면 쉰다. 샤프 1.2, 낙폭 −36%."),
+          "BTC가 100일 평균 위일 때만 지난 30일 가장 강한 20% 코인(보통 4~6개) 롱, 아니면 쉰다. 롱만."),
     Strat("parity", "전략3 8개 같은 위험",
-          "8개 매매법을 늘 같은 위험으로 섞는다. 수익은 작고(연 18% 안팎) 낙폭이 가장 작다(−13% 안팎)."),
+          "장세를 보지 않고 8개 매매법을 늘 같은 위험으로 섞는다. 수익은 작고 낙폭이 가장 작다."),
 ]}
 DEFAULT = ("regime",)
+
+# 화면에 보일 '어떤 기준으로 투자하나' 설명. 매매법별 (쓰는 설정, 규칙 한 줄).
+PART_TEXT = {
+    "tr_tsmom": ("20일", "코인마다 지난 20일 동안 올랐으면 롱, 내렸으면 숏"),
+    "tr_ma": ("10일·50일", "10일 평균이 50일 평균 위면 롱, 아래면 숏"),
+    "pt_alligator": ("하루 봉", "평균선 5·8·13이 정배열이고 종가가 직전 고점(프랙탈)을 넘으면 롱, 가운데 선(8)을 깨면 정리. 숏은 반대"),
+    "xs_mom_long": ("30일", "매주 지난 30일 가장 많이 오른 20% 코인 롱"),
+    "xs_mom": ("14일", "매주 지난 14일 가장 많이 오른 20%는 롱, 가장 많이 빠진 20%는 숏"),
+    "sw_pullback": ("RSI 30", "추세가 강한 코인이 잠깐 눌리면(3일 RSI 30 미만) 롱, 반등(RSI 70 초과)하거나 10일 지나면 정리. 하락 추세는 반대로 숏"),
+    "sw_ndown": ("2일", "상승 추세 코인이 이틀 연속 내리면 롱, 5일 평균 위로 오거나 10일 지나면 정리. 하락 추세는 반대"),
+    "fd_xs": ("3일", "매주 최근 3일 펀딩비가 가장 낮은 20%는 롱, 가장 높은 20%는 숏(쏠림 반대 + 펀딩 차이 받기)"),
+}
+_SIZING = ["묶음 안 매매법은 '같은 위험'으로 나눈다: 최근 90일 덜 흔들린 매매법에 돈을 더, 많이 흔들린 매매법엔 덜.",
+           "합친 결과의 1년 흔들림을 30%에 맞춘다. 그래서 장이 거칠면 포지션이 작아지고(배율 0.3배 안팎), 잔잔하면 커진다(최대 3배).",
+           "코인 하나는 전략 가치의 1배, 합계는 3배까지. 대상은 하이퍼리퀴드 대형 코인 30개 남짓, 롱·숏 모두.",
+           "매일 한국 9시 10분쯤 전날 하루 봉까지 보고 목표 비중으로 맞춘다. 목표와 10% 안쪽·10달러 미만 차이는 주문하지 않는다."]
+_GUARD = "멈추는 기준: 전략 가치가 시작보다 '전략 손절선'(기본 35%)만큼 빠지면 그 전략만 정리, 계좌가 처음 잔고의 2/3 아래면 전부 정리."
+EXPLAIN = {
+    "regime": {"how": ["장세를 먼저 본다: BTC 종가가 최근 100일 평균보다 위면 '상승장', 아래면 '약세·횡보장'.",
+                       "상승장에선 오르는 코인을 따라가는 추세·모멘텀 5개, 약세·횡보장에선 짧게 눌린 것을 잡는 눌림목 2개 + 펀딩 쏠림 반대 1개를 쓴다.",
+                       "왜: 코인은 상승장에서 '오른 것이 더 오르는' 힘이 강하고, 하락·횡보장에선 추세 추종이 자주 속아 손해가 컸다(실험실 검증)."],
+               "groups": [{"when": "BTC가 100일 평균 위(상승장)", "keys": list(TREND)},
+                          {"when": "BTC가 100일 평균 아래(약세·횡보장)", "keys": list(CALM)}],
+               "sizing": _SIZING, "guard": _GUARD},
+    "mom_long": {"how": ["BTC 종가가 최근 100일 평균 위일 때만 투자하고, 아래면 쉰다(포지션 없음).",
+                         "투자할 땐 매주 지난 30일 가장 많이 오른 20% 코인을 같은 금액으로 롱. 숏은 하지 않는다.",
+                         "왜: 하락장을 통째로 피하고 상승장의 주도 코인만 탄다. 코인 수가 적어(보통 4~6개) 작은 계좌에도 맞다."],
+                 "groups": [{"when": "BTC가 100일 평균 위", "keys": ["xs_mom_long"]}],
+                 "sizing": _SIZING[1:], "guard": _GUARD},
+    "parity": {"how": ["장세를 보지 않고 8개 매매법을 늘 같은 위험으로 섞는다.",
+                       "왜: 서로 다르게 움직이는 매매법을 섞으면 하나가 틀려도 다른 것이 받쳐 줘 낙폭이 가장 작다. 대신 수익도 작다."],
+               "groups": [{"when": "늘", "keys": list(PARTS)}],
+               "sizing": _SIZING, "guard": _GUARD},
+}
+
+
+def explain(key: str) -> dict | None:
+    """기본 전략의 투자 기준(화면용). 매매법마다 이름·설정·규칙."""
+    e = EXPLAIN.get(key)
+    if e is None:
+        return None
+    sp = {s.key: s for s in S.SPECS}
+    groups = [{"when": g["when"], "parts": [{"key": k, "name": sp[k].name if k in sp else k,
+                                              "setting": PART_TEXT.get(k, ("", ""))[0], "rule": PART_TEXT.get(k, ("", ""))[1]}
+                                             for k in g["keys"]]} for g in e["groups"]]
+    return {"how": e["how"], "groups": groups, "sizing": e["sizing"], "guard": e["guard"]}
 
 
 @contextmanager
@@ -107,13 +153,19 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
         up = (btc_close > btc_close.rolling(REGIME_DAYS).mean()).reindex(R.index).fillna(False).astype(bool)
         ret = pd.Series(np.where(up.shift(1, fill_value=False), rt, rc), index=R.index)
         pos = pt.where(up, pc, axis=0)
+        cols = list(TREND) if len(up) and up.iloc[-1] else list(CALM)
     elif key == "mom_long":
         ret, pos = R["xs_mom_long"], W["xs_mom_long"]
+        cols = ["xs_mom_long"]
     elif key == "parity":
         ret, pos = _mix(R, W, list(PARTS), iv)
+        cols = list(PARTS)
     else:
         raise KeyError(key)
-    return _finish(ret, pos)
+    out = _finish(ret, pos)
+    last = iv[cols].iloc[-1] if len(iv) else pd.Series(dtype=float)
+    out["mix"] = {k: round(float(v), 3) for k, v in (last / last.sum()).items()} if last.notna().all() and last.sum() else {}
+    return out
 
 
 def _finish(ret: pd.Series, pos: pd.DataFrame) -> dict:
@@ -238,7 +290,8 @@ def plans(keys, ctx) -> dict:
             p = _finish(r, w)
         t = p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)
         t = t[t.abs() > 1e-6]
-        out[key] = {**info(key), "stats": stats(p["ret"]),
+        out[key] = {**info(key), "stats": stats(p["ret"]), "mix": p.get("mix", {}),
+                    "gross": round(float(t.abs().sum()), 3),
                     "weights": {ALIAS.get(c, c): round(float(v), 5) for c, v in t.items()}}
     up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])
     return {"asof": f"{R.index[-1]:%Y-%m-%d}", "btc_up": up, "strats": out}
