@@ -140,6 +140,22 @@ def test_switching_paper_to_live_resets_floor(paths, monkeypatch):
     assert live.load_state()["start_equity"] == 1500.0         # 다시 읽어도 유지
 
 
+def test_empty_account_waits_for_deposit_instead_of_killing(paths):
+    st = live.load_state()
+    b = FakeBroker(paths / "q.json", {"BTC": 1.0}, cash=0.0)
+    assert live.kill_check(st, b, 0.0) is True                 # 주문은 안 하지만
+    assert not st.get("killed") and "start_equity" not in st and st["waiting_fund"]
+    assert live.kill_check(st, b, 600.0) is False              # 입금되면 그 잔고가 시작 잔고
+    assert st["start_equity"] == 600.0 and st["floor"] == 400.0 and "waiting_fund" not in st
+    # 예전 코드로 잔고 0에서 걸린 정지는 다음에 읽을 때 저절로 풀린다
+    live.save_state({**st, "start_equity": 0.0, "floor": 0.0, "killed": "2026-12-19T09:03:06+00:00"})
+    st = live.load_state()
+    assert not st.get("killed") and "start_equity" not in st and "정지를 풀었음" in st["log"][-1]["text"]
+    # 진짜 하한 정지(시작 잔고가 있던 것)는 그대로
+    live.save_state({**st, "start_equity": 600.0, "floor": 400.0, "killed": "x"})
+    assert live.load_state()["killed"] == "x"
+
+
 def _ctl_env(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "LOCK", tmp_path / "state.lock")
     real_lock = C.state_lock

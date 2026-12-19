@@ -92,6 +92,11 @@ def load_state(path: Path | None = None, account: str | None = None) -> dict:
         st["last_day"] = ""
         st["account"] = key
         note(st, f"장부가 바뀜({_label(old)} → {_label(key)}): 시작 잔고·잔고 하한·전략 장부를 새 계좌로 다시 잡음")
+    if st.get("killed") and (st.get("start_equity") or 0) < MIN_ORDER:
+        # 입금 전 잔고 0으로 시작 잔고를 잡아 생긴 '정지'(예전 코드) — 지킬 돈이 없었으므로 저절로 푼다
+        for k in ("killed", "start_equity", "floor"):
+            st.pop(k, None)
+        note(st, "입금 전 잔고 0 때문에 걸린 정지를 풀었음(입금되면 그 잔고를 시작 잔고로 잡음)")
     st["selected"] = list(st["cfg"])
     return st
 
@@ -364,6 +369,13 @@ def kill_check(st: dict, b, eq: float) -> bool:
     """처음 잔고의 2/3 아래면 전부 정리하고 영구 정지. 이미 정지면 True."""
     if st.get("killed"):
         return True
+    if not st.get("start_equity") and eq < MIN_ORDER:
+        # 아직 입금 전(잔고 0): 시작 잔고를 0으로 잡으면 하한도 0이 되어 바로 '정지'된다 → 돈이 들어올 때까지 기다리기만
+        if not st.get("waiting_fund"):
+            st["waiting_fund"] = True
+            note(st, f"계좌 잔고가 {eq:.2f}달러라 입금을 기다림(들어오면 그 잔고를 시작 잔고로 잡음)")
+        return True
+    st.pop("waiting_fund", None)
     st.setdefault("start_equity", round(eq, 2))
     floor = st["start_equity"] * STOP_FRAC
     st["floor"] = round(floor, 2)
