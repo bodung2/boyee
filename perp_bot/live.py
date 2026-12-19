@@ -32,7 +32,12 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from naver_autopost.config import ROOT as _ROOT, _load_dotenv
+
 from . import hl, multi
+
+# 어디서 불러도(python -c 등) 같은 .env를 본다 — 안 읽으면 '연습'으로 보고 실전 장부를 연습으로 바꿔 버린다
+_load_dotenv(_ROOT / ".env")
 
 log = logging.getLogger(__name__)
 
@@ -501,9 +506,13 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     if kill_check(st, b, eq):
         return st
     if ctl.get("mode") == "pause" and not force:
-        st["last_day"] = now().strftime("%Y-%m-%d")
-        note(st, "새 진입 멈춤 중이라 오늘 다시 맞추기를 쉼(들고 있는 것은 그대로)")
+        # 오늘을 '했음'으로 적지 않는다 → 멈춤을 풀면 그날 바로 다시 맞춘다(알림은 하루 한 번만)
+        day = now().strftime("%Y-%m-%d")
+        if st.get("paused_day") != day:
+            st["paused_day"] = day
+            note(st, "새 진입 멈춤 중이라 다시 맞추기를 미룸(들고 있는 것은 그대로, 풀면 바로 다시 맞춤)")
         return st
+    st.pop("paused_day", None)
     if plans is None:
         if ctx is None:
             from .lab.hl_ctx import HLCtx

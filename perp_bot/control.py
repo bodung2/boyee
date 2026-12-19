@@ -534,7 +534,12 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                     if not live.kill_check(lst, broker, eq):
                         live.guard(lst, broker, bm)
                 live.save_state(lst)
-            if not lst.get("killed") and live.due(lst):
+            if not lst.get("killed") and live.due(lst) and st.get("mode") == "pause":
+                with state_lock():          # 멈춤 중: 자료를 받지 않고 '미룸'만 적는다
+                    lst = live.load_state()
+                    live.rebalance(lst, broker, st, plans={"strats": {}})
+                    live.save_state(lst)
+            elif not lst.get("killed") and live.due(lst):
                 # 다시 맞추기는 자료 받느라 1~2분 걸린다 → 계산은 잠금 밖에서, 주문·저장만 잠금 안에서
                 keys = list(dict.fromkeys(list(lst["cfg"]) + live.sims_due()))
                 plans = multi.plans(keys, ctx) if ctx is not None else _plans(keys)
