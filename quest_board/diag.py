@@ -53,7 +53,7 @@ def build(profile: str, day: str, root: Path = ROOT) -> str:
             continue
         files = sorted(p.name for p in folder.iterdir())
         lines += [f"## 글 폴더 {folder.name}", "", "파일: " + ", ".join(files), ""]
-        for name in ("stage.json", "factcheck.json", "qa.json", "after_publish_screen.json"):
+        for name in ("stage.json", "factcheck.json", "qa.json", "after_publish_screen.json", "after_publish_network.json"):
             p = folder / name
             if p.exists():
                 lines += [f"### {name}", "", "```json", p.read_text(encoding="utf-8", errors="replace")[:2000], "```", ""]
