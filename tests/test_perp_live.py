@@ -358,3 +358,14 @@ def test_hl_equity_counts_unified_account_spot_usdc():
                                 {"position": {"coin": "ETH", "unrealizedPnl": "2.5"}}]}
     assert live.hl_equity(perp1, spot) == pytest.approx(580.73)       # 미실현 손익 더함, accountValue는 안 씀
     assert live.unified("unifiedAccount") and live.unified("portfolioMargin") and not live.unified("default")
+
+
+def test_telegram_status_shows_real_money_first():
+    s = {"mode_name": "운용 중", "risk": 1.0, "equity": 880.22, "start": 600, "floor": 400, "positions": [], "killed": None,
+         "multi": {"live": True, "equity": 585.73, "start": 585.73, "floor": 390.49, "selected": ["regime_mv"],
+                   "strategies": [{"key": "regime_mv", "name": "전략4"}], "last_day": "2026-12-19", "gross": 0.8,
+                   "positions": [{"coin": "BTC", "qty": -0.001, "usd": -90.0}], "killed": None}}
+    txt = C.status_line(s)
+    assert txt.startswith("[자동 투자·실거래] 잔고 585.73$") and "전략4" in txt and "BTC 숏 90$" in txt
+    assert "[4시간 봉 봇·모의(실험실)]" in txt
+    assert C.status_line({**s, "multi": None}).startswith("[4시간 봉 봇·모의(실험실)]")

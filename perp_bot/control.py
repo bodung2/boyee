@@ -164,7 +164,7 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
         if sim.killed_at:
             return f"잔고 하한으로 운용이 끝난 상태({sim.killed_at})라 다시 시작할 수 없습니다."
         st["mode"] = "run"
-        return "다시 시작했습니다. 다음 4시간 봉부터 새 진입을 판단합니다."
+        return "다시 시작했습니다. 자동 투자는 다음 다시 맞추기(매일 한국 9시 10분쯤)부터, 4시간 봉 봇(모의)은 다음 봉부터 새 진입을 판단합니다."
     if kind == "risk":
         r = cmd.get("arg")
         if r not in RISKS:
@@ -363,9 +363,34 @@ def status(st: dict, state_path: Path, c: BotConfig, prices: dict[str, float] | 
     }
 
 
+def multi_line(m: dict | None) -> list[str]:
+    """자동 투자(전략 운용) 요약 — 실거래면 진짜 돈이므로 텔레그램 상태 맨 위에 둔다."""
+    if not m:
+        return []
+    kind = "실거래" if m.get("live") else "연습"
+    if m.get("error"):
+        return [f"[자동 투자·{kind}] 상태를 읽지 못함: {m['error']}"]
+    names = {x.get("key"): x.get("name") for x in m.get("strategies") or []}
+    head = f"[자동 투자·{kind}] 잔고 {m.get('equity') or 0:,.2f}$"
+    if m.get("start"):
+        head += f" (시작 {m['start']:,.0f}$, 하한 {m.get('floor') or 0:,.0f}$)"
+    out = [head, "  전략: " + (", ".join(names.get(k) or k for k in m.get("selected") or []) or "없음")]
+    pos = m.get("positions") or []
+    if pos:
+        out.append(f"  포지션 {len(pos)}개 · 합계 {m.get('gross') or 0:.2f}배")
+        out += [f"  {p['coin']} {'롱' if p['qty'] > 0 else '숏'} {abs(p['usd']):,.0f}$" for p in pos[:6]]
+    else:
+        out.append("  보유 포지션 없음")
+    out.append(f"  마지막 다시 맞추기: {m.get('last_day') or '아직(다음 다시 맞추기 때 첫 주문)'}")
+    if m.get("killed"):
+        out.append(f"  잔고 하한으로 멈춤: {m['killed']}")
+    return out
+
+
 def status_line(s: dict) -> str:
-    lines = [f"[봇 상태·모의] {s['mode_name']} · 위험 {s['risk'] * 100:.0f}% · 잔고 {s['equity']:.2f}$ "
-             f"(시작 {s['start']:.0f}$, 하한 {s['floor']:.0f}$)"]
+    lines = multi_line(s.get("multi"))
+    lines += [f"[4시간 봉 봇·모의(실험실)] {s['mode_name']} · 위험 {s['risk'] * 100:.0f}% · 잔고 {s['equity']:.2f}$ "
+              f"(시작 {s['start']:.0f}$, 하한 {s['floor']:.0f}$)"]
     for p in s["positions"]:
         pnl = f" {p['pnl']:+.2f}$" if p["pnl"] is not None else ""
         lines.append(f"  {p['coin']} {p['side']} 진입 {p['entry']:,.2f} → {p['price'] or 0:,.2f}{pnl} 손절 {p['stop']:,.2f}")
