@@ -35,7 +35,8 @@ class InputError(RuntimeError):
 def panel(ctx, end=None):
     from .lab.hl_ctx import ALIAS
     data = {ALIAS.get(k, k): d for k, d in ctx.bars("1d", "broad").items()}
-    fund = {ALIAS.get(k, k): s.resample("D").sum() for k, s in ctx.fund("broad").items() if len(s)}
+    # 펀딩 기록이 하나도 없는 날은 0이 아니라 빈 값(수집 장애를 0으로 착각하지 않게)
+    fund = {ALIAS.get(k, k): s.resample("D").sum(min_count=1) for k, s in ctx.fund("broad").items() if len(s)}
     last = pd.Timestamp(end, tz="UTC") if end else max(d.index.max() for d in data.values())
     idx = pd.date_range(pd.Timestamp(START, tz="UTC"), last.tz_convert("UTC").floor("D"))
     c = pd.DataFrame({s: d["close"] for s, d in data.items()}).reindex(idx)
@@ -109,11 +110,14 @@ def model(c, f, valid, sig, up, r, ret, costs):
     return M._finish(blend, pd.DataFrame(w, index=idx, columns=c.columns))["target"], a
 
 
-def plan(ctx, end=None, guard=False) -> dict:
-    """날짜별 최종 목표(TOP15/ALL 골라 ±0.30 자름), 모드, 지난 하루 수익(비용·펀딩 뺀 뒤)."""
+def plan(ctx, end=None, guard=False, asof=None, listed=None) -> dict:
+    """날짜별 최종 목표(TOP15/ALL 골라 ±0.30 자름), 모드, 지난 하루 수익(비용·펀딩 뺀 뒤).
+    guard=True(실전): 자료가 어제(UTC)까지 다 왔는지 확인하고 아니면 InputError. asof=기준 시각(시험용), listed=상장 코인(시험용)."""
     data, c, v, q, f = panel(ctx, end)
     if guard:
-        check_inputs(c, f)
+        from .lab.hl_ctx import ALIAS
+        fh = pd.DataFrame({ALIAS.get(k, k): s.resample("D").count() for k, s in ctx.fund("broad").items() if len(s)})
+        check_inputs(c, f, v=v, fh=fh, asof=asof, listed=listed)
     r = c.pct_change(fill_method=None).fillna(0)
     ret = (r - f.fillna(0)).to_numpy()
     costs = np.array([E.side_cost(k) for k in c.columns])
@@ -136,12 +140,39 @@ def plan(ctx, end=None, guard=False) -> dict:
             "mix": {k: round(float(x), 3) for k, x in mix.items()}, "week_names": names}
 
 
-def check_inputs(c, f) -> None:
-    """마지막 날 BTC 종가가 없거나, 전날 있던 코인 3개 이상이 마지막 날 종가·펀딩이 비면 수집 장애로 보고 멈춘다
-    (몇 개만 빠지면 정상 탈락으로 보고 목표 0)."""
-    if len(c) < 2 or pd.isna(c["BTC"].iloc[-1]):
-        raise InputError("BTC 마지막 일봉이 없습니다(수집 장애로 보고 오늘은 주문하지 않음)")
+FUND_HOURS = 20   # 하루 24번 중 이만큼은 펀딩 기록이 있어야 '그날 펀딩 있음'으로 본다
+
+
+def _listed() -> set[str]:
+    """하이퍼리퀴드에 지금 상장된(상장 폐지 아닌) 코인 이름(공개 정보 조회)."""
+    from . import hl
+    return {a["name"] for a in hl._post({"type": "meta"})["universe"] if not a.get("isDelisted")}
+
+
+def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
+    """수집 장애로 보이면 InputError(그날은 주문하지 않음).
+    - 자료 마지막 날이 '어제(UTC, asof 기준)'가 아니면(갱신 실패로 옛 자료만 있음) 멈춘다.
+    - BTC는 어제 종가·거래량이 있어야 한다.
+    - 그제 종가·펀딩이 있던 코인(=후보·보유 코인)은 어제 종가·거래량(>0)·펀딩(하루 FUND_HOURS시간 이상)이 있어야 한다.
+      빠진 코인이 아직 상장돼 있으면 장애로 보고 멈추고, 상장 폐지면 정상 탈락(목표 0)으로 본다."""
+    t = pd.Timestamp(asof) if asof is not None else pd.Timestamp.now(tz="UTC")
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    expect = t.floor("D") - pd.Timedelta(days=1)
+    if len(c) < 2:
+        raise InputError("일봉 자료가 없습니다(수집 장애로 보고 오늘은 주문하지 않음)")
+    last = c.index[-1]
+    if last != expect:
+        raise InputError(f"자료 마지막 날이 {last:%Y-%m-%d}입니다(어제 {expect:%Y-%m-%d}가 아님) — 갱신 실패로 보고 오늘은 주문하지 않음")
+    vol = v.iloc[-1] if v is not None else pd.Series(1.0, index=c.columns)
+    if pd.isna(c["BTC"].iloc[-1]) or not vol.get("BTC", 0) > 0:
+        raise InputError("BTC 어제 일봉(종가·거래량)이 없습니다(수집 장애로 보고 오늘은 주문하지 않음)")
     had = c.iloc[-2].notna() & f.iloc[-2].notna()
-    lost = had & ~(c.iloc[-1].notna() & f.iloc[-1].notna())
-    if lost.sum() >= 3:
-        raise InputError(f"마지막 날 가격·펀딩이 빠진 코인 {int(lost.sum())}개({', '.join(lost[lost].index[:6])}) — 수집 장애로 보고 오늘은 주문하지 않음")
+    hours = fh.reindex(index=c.index, columns=c.columns).iloc[-1].fillna(0) if fh is not None else pd.Series(24, index=c.columns)
+    ok = c.iloc[-1].notna() & (vol.reindex(c.columns).fillna(0) > 0) & f.iloc[-1].notna() & (hours >= FUND_HOURS)
+    lost = [k for k in c.columns if had[k] and not ok[k]]
+    if not lost:
+        return
+    live_names = set(listed) if listed is not None else _listed()
+    bad = [k for k in lost if k in live_names]
+    if bad:
+        raise InputError(f"어제 가격·거래량·펀딩이 빠진 상장 코인 {len(bad)}개({', '.join(bad[:6])}) — 수집 장애로 보고 오늘은 주문하지 않음")

@@ -401,9 +401,10 @@ def plans(keys, ctx) -> dict:
             w = pd.DataFrame(got.get("w", {})).fillna(0.0).reindex(R.index).ffill().fillna(0.0)
             p = _finish(r, w)
         t = p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)
-        t = t[t.abs() > 1e-6]
+        t = t[(t != 0) & t.notna()]
+        # 주문에 쓰는 비중은 반올림·작은 값 버리기 없이 그대로(화면 표시만 반올림) — 검증 코드도 같은 값을 쓴다
         out[key] = {**info(key), "stats": stats(p["ret"]), "mix": p.get("mix", {}),
                     "gross": round(float(t.abs().sum()), 3),
-                    "weights": {ALIAS.get(c, c): round(float(v), 5) for c, v in t.items()}}
+                    "weights": {ALIAS.get(c, c): float(v) for c, v in t.items()}}
     up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])
     return {"asof": f"{R.index[-1]:%Y-%m-%d}", "btc_up": up, "strats": out}
