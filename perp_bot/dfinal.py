@@ -153,7 +153,7 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     """수집 장애로 보이면 InputError(그날은 주문하지 않음).
     - 자료 마지막 날이 '어제(UTC, asof 기준)'가 아니면(갱신 실패로 옛 자료만 있음) 멈춘다.
     - BTC는 어제 종가·거래량이 있어야 한다.
-    - 그제 종가·펀딩이 있던 코인(=후보·보유 코인)은 어제 종가·거래량(>0)·펀딩(하루 FUND_HOURS시간 이상)이 있어야 한다.
+    - 최근 7일 중 종가·펀딩이 있던 코인(=후보·보유 코인)은 어제 종가·거래량(>0)·펀딩(하루 FUND_HOURS시간 이상)이 있어야 한다.
       빠진 코인이 아직 상장돼 있으면 장애로 보고 멈추고, 상장 폐지면 정상 탈락(목표 0)으로 본다."""
     t = pd.Timestamp(asof) if asof is not None else pd.Timestamp.now(tz="UTC")
     t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
@@ -166,7 +166,8 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     vol = v.iloc[-1] if v is not None else pd.Series(1.0, index=c.columns)
     if pd.isna(c["BTC"].iloc[-1]) or not vol.get("BTC", 0) > 0:
         raise InputError("BTC 어제 일봉(종가·거래량)이 없습니다(수집 장애로 보고 오늘은 주문하지 않음)")
-    had = c.iloc[-2].notna() & f.iloc[-2].notna()
+    # 후보·보유 코인 = 최근 7일 중 하루라도 종가·펀딩이 있던 코인(이틀 연속 빠져도 놓치지 않게)
+    had = (c.iloc[-8:-1].notna() & f.iloc[-8:-1].notna()).any()
     hours = fh.reindex(index=c.index, columns=c.columns).iloc[-1].fillna(0) if fh is not None else pd.Series(24, index=c.columns)
     ok = c.iloc[-1].notna() & (vol.reindex(c.columns).fillna(0) > 0) & f.iloc[-1].notna() & (hours >= FUND_HOURS)
     lost = [k for k in c.columns if had[k] and not ok[k]]

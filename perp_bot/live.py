@@ -479,10 +479,13 @@ def to_exit(st: dict, bk: dict, coins, why: str) -> list[str]:
         e = ex.get(c)
         if e:
             e["qty"] += h["qty"]
-            if not e["qty"]:
-                ex.pop(c)
         else:
-            ex[c] = {**h, "why": why, "since": now().isoformat(timespec="seconds")}
+            e = ex[c] = {**h, "why": why, "since": now().isoformat(timespec="seconds")}
+        if st.get("settle"):
+            # 주문 결과 확인 전에 생긴 정리: 확인 때 이 몫을 실제 수량으로 다시 계산하고 정리 의도는 그대로 둔다
+            e["late"] = e.get("late", 0.0) + h["qty"]
+        if not e["qty"]:
+            ex.pop(c)
         moved.append(c)
     return moved
 
@@ -741,6 +744,19 @@ def _settle(st: dict, after: dict[str, float]) -> None:
     for tgt in wq.values():
         for c, q in tgt.items():
             tq[c] = tq.get(c, 0.0) + q
+    for bk in st["book"].values():                # 확인 전에 '정리 중'으로 옮긴 몫은 예전 보유로 되돌려 실제 수량으로 다시 나눈다
+        for c, e in list((bk.get("exit") or {}).items()):
+            late = e.pop("late", 0.0)
+            if not late:
+                continue
+            h = bk["hold"].get(c)
+            if h:
+                h["qty"] += late
+            else:
+                bk["hold"][c] = {"qty": late, "px": e["px"], "entry": e["entry"]}
+            e["qty"] -= late
+            if abs(e["qty"]) < 1e-12:
+                bk["exit"].pop(c)
     old = {k: dict(bk.get("hold") or {}) for k, bk in st["book"].items()}
     ratio, excess = {}, {}
     for c in (set(tq) | set(after) | {c for h in old.values() for c in h}) - skip:
@@ -796,6 +812,13 @@ def _settle(st: dict, after: dict[str, float]) -> None:
             orphan = st.setdefault("orphan", {})
             orphan[c] = orphan.get(c, 0.0) + left
         note(st, f"{c} 목표보다 {abs(x):g} 더 남음(주문 거절·부분 체결) — 정리 중으로 추적")
+    # 확인을 기다리는 동안 확정된 정리 의도가 우선(옛 목표로 hold를 되살리지 않는다)
+    for k, bk in st["book"].items():
+        if st.get("flatten") or bk.get("off"):
+            to_exit(st, bk, list(bk["hold"]), st.get("flatten") or bk["off"])
+        else:
+            for c, why in (bk.get("cut") or {}).items():
+                to_exit(st, bk, [c], why)
     for k in [k for k in st["book"] if k not in st["cfg"]]:
         bk = st["book"][k]
         if bk.get("exit"):
@@ -884,16 +907,41 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     st["settle"] = {"wq": wq, "mids": {c: mids[c] for c in set(total) | set(held) if c in mids},
                     "touched": [c for c, _, _ in todo], "skip": sorted(skip), "dec": {c: dec.get(c, 6) for c in set(total) | set(held)}}
     fails, part = [], []
+
+    def send(lst, fn):
+        for c, dq in lst:
+            try:
+                got = fn(c, dq)
+                if abs(got) < abs(dq) * 0.999:
+                    part.append(f"{c} {abs(got):g}/{abs(dq):g}")
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"{c}: {e}")
+    # 1단계: 줄이는 몫만(방향 반전은 0까지), 줄이기 전용
+    red = []
     for c, dq, _ in todo:
         have = held.get(c, 0.0)
-        reducing = have and dq * have < 0 and abs(dq) <= abs(have) + 1e-12
+        if have and dq * have < 0:
+            red.append((c, -have if abs(dq) > abs(have) else dq))
+    send(red, b.reduce)
+    held2 = held
+    if red:
         try:
-            got = (b.reduce if reducing else b.order)(c, dq)
-            if abs(got) < abs(dq) * 0.999:
-                part.append(f"{c} {abs(got):g}/{abs(dq):g}")
+            held2 = b.positions()
         except Exception as e:  # noqa: BLE001
-            fails.append(f"{c}: {e}")
+            held2 = None
+            fails.append(f"줄인 뒤 포지션 확인 실패: {e}")
+    # 2단계: 줄이기가 모두 확인됐을 때만, 지금 포지션 기준으로 새로·더 들어가는 주문(정리 실패·부분 체결이면 이번엔 새 진입 없음)
+    held_back = bool(fails or part)
+    inc = []
+    if not held_back:
+        for c, dq, _ in orders(weights, eq, held2, mids, b.tradable(), dec):
+            have = held2.get(c, 0.0)
+            if c not in skip and not (have and dq * have < 0):
+                inc.append((c, dq))
+        st["settle"]["touched"] = sorted(set(st["settle"]["touched"]) | {c for c, _ in inc})
+        send(inc, b.order)
     b.save()
+    sent_n = len(red) + len(inc)
     for c in skip & (set(weights) | set(held)):
         if pend[c].get("usd") is not None:
             note(st, f"{c}: 작은 잔여 정리 중이라 이번 맞추기에서 뺌")
@@ -921,10 +969,11 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         st["last_day"] = day
         st.pop("rebal_next", None)
     st["rebal_try"] = rt
-    note(st, f"다시 맞춤({'실거래' if b.live else '연습'}): 주문 {len(todo) - len(fails)}건"
+    note(st, f"다시 맞춤({'실거래' if b.live else '연습'}): 주문 {sent_n - len(fails)}건"
              + (f", 실패 {len(fails)}건 — {'; '.join(fails)[:300]}" if fails else "")
              + (f", 일부 체결 {len(part)}건({', '.join(part)[:200]})" if part else "")
              + ("" if settled else ", 주문 뒤 포지션 확인 실패(확인될 때까지 새 진입 막음)")
+             + (", 정리가 확인되지 않아 새 진입은 보류" if held_back else "")
              + f" · 잔고 {eq:.0f}$ · {'BTC 상승장' if plans.get('btc_up') else 'BTC 하락장'}"
              + (f" · PC 상한·10배 한도로 목표의 {scale * 100:.0f}%만" if scale < 0.999 else "") + retry)
     if settled:

@@ -234,8 +234,8 @@ def test_rebalance_close_reject_becomes_tracked_exit_and_blocks_new_risk(env, mo
     live.reconcile(st, b, t=T0 + timedelta(minutes=2))
     assert "BTC" not in b.positions() and not live.exits(st)
     # 정리 중일 때는 다시 맞추기 자체를 미룬다(위험을 늘리는 새 주문 없음)
-    b.reject["ETH"] = 9
     st2, b2 = _two(env, monkeypatch)
+    b2.reject["ETH"] = 9
     live.close_all(st2, b2, "수동 전부 정리")
     b2.sent.clear()
     st2["last_day"] = ""
@@ -299,3 +299,101 @@ def test_plans_keep_raw_weights_for_orders(monkeypatch):
     out = multi.plans([k for k in multi.STRATS if k != "d15"], Ctx())
     k = next(k for k in multi.STRATS if k != "d15")
     assert out["strats"][k]["weights"] == {"BTC": 0.1234567891, "ETH": 4e-7}
+
+
+# ---- 2차 재검증(D15_REVIEW_V3): 확인 지연 중 손절 / 같은 맞추기 안의 정리 실패 뒤 새 진입
+def _settle_pending(env, monkeypatch):
+    """LINK 5개(20$)를 들고 있다가 목표가 2개 줄어 3개가 됐는데, 주문 뒤 조회가 실패해 settle이 남은 상태."""
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(500.0)}
+    b = Broker(env / "p.json", {"LINK": 20.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"LINK": 0.2}}))
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert b.positions() == pytest.approx({"LINK": 5.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"LINK": 0.12}}))
+    st["last_day"] = ""
+    st.pop("rebal_next", None)
+    b.sent.clear()
+    real = live.PaperBroker.positions
+    calls = {"n": 0}
+
+    def flaky(self=b):
+        calls["n"] += 1
+        if calls["n"] >= 2:                     # 주문 뒤 확인부터 실패
+            raise RuntimeError("조회 시간 초과")
+        return real(b)
+    monkeypatch.setattr(b, "positions", flaky)
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert real(b) == pytest.approx({"LINK": 3.0}) and st.get("settle")
+    live.save_state(st)
+    st = live.load_state()                      # 재시작
+    return st, b, real, monkeypatch
+
+
+@pytest.mark.parametrize("kind", ["strategy", "coin", "floor"])
+def test_stop_while_settle_pending_closes_actual_residual(env, monkeypatch, kind):
+    st, b, real, mp = _settle_pending(env, monkeypatch)
+    if kind == "strategy":
+        st["book"]["regime"]["val"] = 100.0
+        live.guard(st, b, {"LINK": 20.0})           # 조회 실패 중 손절: 의도는 저장
+    elif kind == "coin":
+        st["cfg"]["regime"]["coin_sl"] = 0.1
+        live.guard(st, b, {"LINK": 15.0})
+    else:
+        st["start_equity"] = 5000.0
+        live.kill_check(st, b, 1000.0)
+    live.save_state(st)
+    st = live.load_state()
+    mp.setattr(b, "positions", lambda: real(b))     # 조회 복구
+    b.sent.clear()
+    for i in range(1, 4):
+        live.reconcile(st, b, {"LINK": 20.0}, t=T0 + timedelta(minutes=i * 2))
+    assert b.sent == [("LINK", -3.0)] and real(b) == {}
+    bk = st["book"]["regime"]
+    assert not bk["hold"] and not bk.get("exit") and not st.get("pending") and not st.get("orphan")
+    assert not live.blocked(st) and not st.get("flatten")
+
+
+@pytest.mark.parametrize("fault", ["reject", "half"])
+def test_failed_reduce_holds_back_new_entries_in_same_rebalance(env, monkeypatch, fault):
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(600.0)}
+    b = Broker(env / "p.json", {"LINK": 20.0, "ETH": 100.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"LINK": 1 / 6}}))
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert b.positions() == pytest.approx({"LINK": 5.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"ETH": 0.2}}))
+    if fault == "reject":
+        b.reject["LINK"] = 2
+    else:
+        b.part["LINK"] = 0.5
+    st["last_day"] = ""
+    b.sent.clear()
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert "ETH" not in b.positions() and all(c == "LINK" for c, _ in b.sent)      # 정리 확인 전 새 진입 0건
+    assert "LINK" in live.exits(st) and live.blocked(st) and st["last_day"] == ""
+    b.reject.clear()
+    b.part.clear()
+    for i in range(1, 4):
+        live.reconcile(st, b, t=T0 + timedelta(minutes=i * 2))
+    assert "LINK" not in b.positions() and not live.blocked(st)
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object(), force=True)  # 확인 뒤에만 최신 목표로 새 주문
+    assert b.positions() == pytest.approx({"ETH": 1.2}, rel=1e-3)
+
+
+def test_stop_while_settle_pending_then_lost_response_and_restart(env, monkeypatch):
+    st, b, real, mp = _settle_pending(env, monkeypatch)
+    st["book"]["regime"]["val"] = 100.0
+    live.guard(st, b, {"LINK": 20.0})
+    mp.setattr(b, "positions", lambda: real(b))
+    b.lost["LINK"] = 1                                  # 체결은 됐는데 응답 유실
+    b.sent.clear()
+    live.reconcile(st, b, {"LINK": 20.0}, t=T0 + timedelta(minutes=2))
+    assert real(b) == {} and st["pending"]["LINK"].get("err")
+    b.save()
+    live.save_state(st)
+    st = live.load_state()                              # 재시작
+    b2 = Broker(env / "p.json", {"LINK": 20.0})
+    live.reconcile(st, b2, {"LINK": 20.0}, t=T0 + timedelta(minutes=4))
+    assert b.sent == [("LINK", -3.0)] and b2.sent == []   # 다시 내지 않음
+    assert not live.exits(st) and not st.get("pending") and not st["book"]["regime"]["hold"]
