@@ -794,7 +794,7 @@ def settle_now(st: dict, b, t: datetime | None = None, e=None) -> bool:
 
 
 def _flat_done(st: dict, e) -> bool:
-    if e.live_orders() or e.unresolved or e.waiting or e.diff or e.snap is None:
+    if e.live_orders() or e.unresolved or e.waiting or e.diff or e.snap is None or getattr(e, "stale", ""):
         return False
     if any(v for v in e.verified().values()) or any(abs(q) > 0 for q in e.snap.values()):
         return False

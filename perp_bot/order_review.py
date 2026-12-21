@@ -4,6 +4,7 @@
 
   python -m perp_bot.order_review list
   python -m perp_bot.order_review resolve <cloid> --filled 1.5 --evidence "거래소 주문 내역: 1.5 체결 후 취소(12:03 확인)"
+  python -m perp_bot.order_review review-ok --evidence "거래소 포지션·주문 내역과 list의 확정 수량 대조(12:15)"
   python -m perp_bot.order_review accept LINK --qty 2.0 --evidence "포지션 화면 2.0, 수동 매수 기록 확인(12:10)"
 """
 from __future__ import annotations
@@ -36,6 +37,8 @@ def main(argv=None) -> int:
     a.add_argument("coin")
     a.add_argument("--qty", type=float, required=True, help="거래소 화면의 지금 포지션(롱 +, 숏 −)")
     a.add_argument("--evidence", required=True)
+    rv = sub.add_parser("review-ok", help="8차 이전 원장 대조를 마쳤다고 기록(근거 필수)")
+    rv.add_argument("--evidence", required=True)
     x = ap.parse_args(argv)
     st = live.load_state(Path(x.state))
     s = open_store(st)
@@ -50,6 +53,16 @@ def main(argv=None) -> int:
     if len(x.evidence.strip()) < 8:
         print("근거를 구체적으로 적어 주세요(무엇을 어디서 몇 시에 확인했는지).")
         return 2
+    if x.cmd == "review-ok":
+        if not s.meta("legacy_review"):
+            print("이전 판 원장 대조가 필요한 상태가 아닙니다.")
+            return 2
+        with s.tx() as db:
+            s.event(db, None, "operator_legacy_ok", _now(), evidence=x.evidence, prev=s.meta("legacy_review"),
+                    cause="운영자 대조")
+            db.execute("DELETE FROM meta WHERE k='legacy_review'")
+        print("기록함 — 확정 수량이 다음 완전한 포지션 조회와 맞으면 새 진입이 풀립니다.")
+        return 0
     if x.cmd == "resolve":
         o = s.order(x.cloid)
         if not o or o["phase"] not in ("UNKNOWN", "REVIEW", "DISPATCHING"):
