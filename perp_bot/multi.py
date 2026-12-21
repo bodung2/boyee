@@ -51,6 +51,9 @@ STRATS = {s.key: s for s in [
     Strat("regime_mv", "전략4 장세 따라 바꾸기 · 최소 분산 섞기",
           "전략1과 같은 장세 판단·매매법인데, 묶음 안 몫을 '최소 분산'(서로 비슷하게 움직이는 매매법은 덜, 따로 움직이는 매매법은 더, "
           "하나 최대 50%)으로 나눈다. 롱·숏 모두."),
+    Strat("d15", "전략5 D 자동 전환 · 상위 15개 · 코인당 30%",
+          "전략4의 8개 매매법 + 저변동성 롱숏. 매주 월요일 BTC가 100일 평균 위면 거래대금 상위 15개만, 아니면 전체에서 고르고, "
+          "코인 하나는 전략 가치의 30%까지. 약세장에 오르는 코인이 30% 이상이면 눌림목 50%·펀딩 30%·저변동성 20%. 롱·숏 모두(Codex 확정안)."),
 ]}
 MV = {"look": 180, "shrink": 0.5, "cap": 0.5, "every": 7}
 DEFAULT = ("regime",)
@@ -94,6 +97,16 @@ EXPLAIN = {
                              {"when": "BTC가 100일 평균 아래(약세·횡보장)", "keys": list(CALM)}],
                   "sizing": ["묶음 안 몫 = 최소 분산(지난 180일 공분산을 대각 쪽으로 반 줄여 씀, 몫은 0 이상·하나 최대 50%, 1주마다 다시 계산)."]
                             + _SIZING[1:], "guard": _GUARD},
+    "d15": {"how": ["매주 월요일(UTC) 마감에 BTC 종가가 100일 평균 위면 다음 한 주는 'TOP15', 아니면 'ALL'.",
+                    "TOP15 = 30일 평균 거래대금 상위 15개(BROAD 40개 중 하이퍼리퀴드에서 날마다 자격 있는 코인). 주중에 빠진 코인은 채우지 않는다.",
+                    "두 모드 모두 매일 계산: 그날 BTC가 100일 평균 위면 추세·모멘텀 5개, 아래면 눌림목 2개 + 펀딩 1개를 최소 분산으로 섞는다. "
+                    "약세장인데 20일 수익이 양수인 코인이 30% 이상이면 눌림목 합 50%, 펀딩 30%, 저변동성 롱숏 20%로 바꾼다.",
+                    "왜: Codex 검증(D_FINAL_BTC15_CAP30)에서 하이퍼리퀴드 600달러 2025-12~2026-11 +146.8%(낙폭 −10.0%), "
+                    "바이낸스 2020-09~ 연 65.3%(낙폭 −36.2%). ZEC·NEAR를 빼면 +18.2%로 특정 코인 의존이 크다."],
+            "groups": [{"when": "BTC가 100일 평균 위(상승장)", "keys": list(TREND)},
+                       {"when": "BTC가 100일 평균 아래(약세·횡보장)", "keys": list(CALM)}],
+            "sizing": [_SIZING[1], "코인 하나는 마지막에 전략 가치의 ±30%로 자른다(남는 몫은 다시 나누지 않음). 합계는 3배까지.",
+                       _SIZING[3]], "guard": _GUARD},
     "parity": {"how": ["장세를 보지 않고 8개 매매법을 늘 같은 위험으로 섞는다.",
                        "왜: 서로 다르게 움직이는 매매법을 섞으면 하나가 틀려도 다른 것이 받쳐 줘 낙폭이 가장 작다. 대신 수익도 작다."],
                "groups": [{"when": "늘", "keys": list(PARTS)}],
@@ -280,7 +293,7 @@ def targets(selected, ctx) -> dict:
     btc = ctx.bars("1d", ["BTC"])["BTC"]["close"]
     out, total = {}, None
     for key in STRATS:
-        p = plan(key, R, W, btc)
+        p = _d15(ctx, key in selected) if key == "d15" else plan(key, R, W, btc)
         out[key] = {"name": STRATS[key].name, "stats": stats(p["ret"])}
         if key in selected:
             t = p["target"].iloc[-1]
@@ -353,6 +366,21 @@ def lab_params(key: str) -> dict:
     return {s.key: s for s in S.SPECS}[key].grid[0]
 
 
+def _d15(ctx, live: bool) -> dict:
+    """전략5(perp_bot/dfinal.py). 실제로 고른 전략이면 수집 장애 검사를 켠다(장애면 예외 → 오늘 주문 안 함).
+    고르지 않았으면 성적 표시용이라 실패해도 빈 결과."""
+    from . import dfinal
+    try:
+        p = dfinal.plan(ctx, guard=live)
+    except dfinal.InputError:
+        raise
+    except Exception:  # noqa: BLE001
+        if live:
+            raise
+        return {"ret": pd.Series(dtype=float), "target": pd.DataFrame()}
+    return {"ret": p["ret"], "target": p["target"], "mix": p["mix"]}
+
+
 def plans(keys, ctx) -> dict:
     """여러 전략의 오늘 목표 비중(전략 가치 대비, 하이퍼리퀴드 이름)과 지난 성적. 고르지 않은 기본 전략 3개의 성적도 같이."""
     from .lab.hl_ctx import ALIAS
@@ -362,7 +390,9 @@ def plans(keys, ctx) -> dict:
     sp = {s.key: s for s in S.SPECS}
     out = {}
     for key in list(STRATS) + [k for k in keys if k not in STRATS]:
-        if key in STRATS:
+        if key == "d15":
+            p = _d15(ctx, key in keys)
+        elif key in STRATS:
             p = plan(key, R, W, btc)
         else:
             with _capture() as got:

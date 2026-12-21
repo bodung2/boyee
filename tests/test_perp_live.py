@@ -115,6 +115,8 @@ def test_plan_uses_only_known_values():
     W = {k: pd.DataFrame(rng.uniform(-0.4, 0.4, (300, 3)), index=idx, columns=coins) for k in multi.PARTS}
     btc = pd.Series(np.r_[np.linspace(100, 200, 150), np.linspace(200, 100, 150)], index=idx)
     for key in multi.STRATS:
+        if key == "d15":                       # 전략5는 시세 자료로 따로 계산(tests/test_perp_dfinal.py)
+            continue
         a = multi.plan(key, R, W, btc)
         R2 = R.copy()
         R2.iloc[-1] = 0.3
