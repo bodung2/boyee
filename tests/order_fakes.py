@@ -19,7 +19,8 @@ class Venue:
     - pos_lag: 포지션 조회가 몇 분 전 상태를 보여 주나 / fills_lag: 체결 기록이 몇 분 늦게 보이나
     - status_lag: 주문 상태 조회가 몇 분 뒤부터 보이나(그 전엔 None) / status_fn: 상태 응답을 바꿔치기(cloid, 진짜 응답, 분) → 응답
     - lose: 다음 n개 주문은 체결 뒤 응답 유실 / frac: 다음 주문들의 체결 비율 목록 / liquidity: 한 번에 체결되는 최대 수량
-    - reject: 다음 n개 주문 거절 / late: {cloid: (분, 수량)} 늦게 체결(상태는 그때까지 open)"""
+    - reject: 다음 n개 주문 거절 / late: {cloid: (분, 수량)} 늦게 체결(상태는 그때까지 open)
+    - garble: 다음 n개 주문은 체결된 뒤 응답 본문이 깨짐(SDK가 돌려주는 {"error": "Could not parse JSON…"}을 실제 파서로 해석)"""
 
     live = False
 
@@ -27,7 +28,8 @@ class Venue:
         self.path = path
         self.s = {"truth": dict(pos or {}), "hist": [[0, dict(pos or {})]], "orders": {}, "fills": [], "seq": 0,
                   "clock": 0, "pos_lag": 0, "fills_lag": 0, "status_lag": 0, "lose": 0, "frac": [], "liquidity": None,
-                  "reject": 0, "sent": [], "late": {}, "pos_fail": 0, "fills_down": False, "status_down": False}
+                  "reject": 0, "sent": [], "late": {}, "pos_fail": 0, "fills_down": False, "status_down": False,
+                  "garble": 0}
         self.s.update(kw)
         self.status_fn = None
         self.last_oid = None
@@ -135,9 +137,14 @@ class Venue:
         lost = self.s["lose"] > 0
         if lost:
             self.s["lose"] -= 1
+        garbled = not lost and self.s.get("garble", 0) > 0
+        if garbled:
+            self.s["garble"] -= 1
         self._save()
         if lost:
             raise TimeoutError("응답 유실")
+        if garbled:     # 공식 SDK api.py: HTTP 200인데 JSON 해석 실패 → 이 사전을 그대로 돌려줌
+            return live._filled(coin, {"error": "Could not parse JSON: <html>502 Bad Gateway</html>"}, dq, single=True)
         return q
 
     def order(self, coin, dq, cloid=None):
@@ -241,6 +248,10 @@ class Bot:
 
     def restart(self):
         live.save_state(self.st, self.tmp / "live_state.json")
+        self.st = live.load_state(self.tmp / "live_state.json", account="paper")
+
+    def crash(self):
+        """프로세스가 장부(JSON)를 저장하지 못하고 죽음: 마지막으로 저장된 파일에서 다시 시작."""
         self.st = live.load_state(self.tmp / "live_state.json", account="paper")
 
     def tick(self, minute: int, rebal: bool = True):

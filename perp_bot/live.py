@@ -309,7 +309,8 @@ class PaperBroker:
         return dict(self.d.get("orders", {}).get(cloid) or {}) or None
 
     def fills_since(self, ms: int) -> list[dict]:
-        return [f for f in self.d.get("fills", []) if f.get("t", 0) >= ms and "tid" in f]
+        """거래소(user_fills_by_time)와 같은 모양: 체결 시각은 time(ms)."""
+        return [{**f, "time": f["t"]} for f in self.d.get("fills", []) if f.get("t", 0) >= ms and "tid" in f]
 
     def fills(self, n: int = 50, since: int = 0) -> list[dict]:
         return [f for f in self.d.get("fills", []) if f.get("t", 0) >= since][-n:][::-1]
@@ -347,8 +348,11 @@ class HLBroker:
         wallet = Account.from_key(os.environ["HL_API_PRIVATE_KEY"].strip())
         self.testnet = os.environ.get("HL_TESTNET", "").strip() == "1"
         url = constants.TESTNET_API_URL if self.testnet else constants.MAINNET_API_URL
-        self.info = Info(url, skip_ws=True)
-        self.ex = Exchange(wallet, url, account_address=self.address)
+        # 시간 제한(연결·읽기 각각, 초). SDK 기본값은 무제한이라 관리자 루프가 응답을 끝없이 기다릴 수 있다.
+        # 주문 전송이 시간 초과로 끝나면 '거절'이 아니라 결과 모름(UNKNOWN) → 같은 cloid로 조회만 한다.
+        tmo = (5.0, float(os.environ.get("HL_HTTP_TIMEOUT", "15") or 15))
+        self.info = Info(url, skip_ws=True, timeout=tmo)
+        self.ex = Exchange(wallet, url, account_address=self.address, timeout=tmo)
         self.live = True
         self._snap_t = None
         self._meta = self.info.meta()
@@ -392,16 +396,25 @@ class HLBroker:
         return {a["name"] for a in self._meta["universe"] if not a.get("isDelisted")}
 
     def order(self, coin: str, dq: float, cloid: str | None = None) -> float:
-        if coin not in self._lev_done:
-            self.ex.update_leverage(EXCH_LEVERAGE, coin, is_cross=True)
-            self._lev_done.add(coin)
-        r = self.ex.market_open(coin, dq > 0, abs(dq), None, 0.01, self._cl(cloid))
+        try:      # 주문 전 준비(레버리지 설정·시세 조회)가 실패하면 주문은 나가지 않았다
+            if coin not in self._lev_done:
+                lr = self.ex.update_leverage(EXCH_LEVERAGE, coin, is_cross=True)
+                if not (isinstance(lr, dict) and lr.get("status") == "ok"):
+                    raise RuntimeError(f"레버리지 설정 응답 이상: {str(lr)[:120]}")
+                self._lev_done.add(coin)
+            px = self.ex._slippage_price(coin, dq > 0, 0.01)
+        except Exception as e:  # noqa: BLE001
+            raise NotSent(f"{coin} 주문 준비 실패(주문 안 나감): {e}") from e
+        r = self.ex.order(coin, dq > 0, abs(dq), px, {"limit": {"tif": "Ioc"}}, reduce_only=False, cloid=self._cl(cloid))
         return self._got(coin, r, dq)
 
     def reduce(self, coin: str, dq: float, cloid: str | None = None) -> float:
         """줄이기 전용(reduce-only IOC). 방향은 봇이 정한다(SDK market_close는 자기 조회로 방향을 정해 지연된 조회에 속을 수 있음).
         줄일 포지션이 없으면 거래소가 거절 → NoPosition."""
-        px = self.ex._slippage_price(coin, dq > 0, 0.01)
+        try:
+            px = self.ex._slippage_price(coin, dq > 0, 0.01)
+        except Exception as e:  # noqa: BLE001
+            raise NotSent(f"{coin} 주문 준비 실패(주문 안 나감): {e}") from e
         r = self.ex.order(coin, dq > 0, abs(dq), px, {"limit": {"tif": "Ioc"}}, reduce_only=True, cloid=self._cl(cloid))
         return self._got(coin, r, dq)
 
@@ -419,7 +432,7 @@ class HLBroker:
             self.last_oid = (st.get("filled") or st.get("resting") or {}).get("oid")
         except (KeyError, IndexError, TypeError, AttributeError):
             self.last_oid = None
-        return _filled(coin, r, dq)
+        return _filled(coin, r, dq, single=True)
 
     def order_status(self, cloid: str):
         """주문 고유 번호로 조회 → {status, coin, side, orig, filled, oid}. 거래소에 없으면 'unknownOid'(모름으로 판정)."""
@@ -429,11 +442,18 @@ class HLBroker:
             return None
         if r.get("status") == "unknownOid":
             return "unknownOid"
+        if r.get("status") != "order":
+            return None
         o = r.get("order") or {}
         od = o.get("order") or {}
-        try:
+        got = od.get("cloid")
+        if got is not None and str(got).lower() != str(cloid).lower():
+            return {"status": "mismatch", "coin": od.get("coin"), "side": od.get("side"), "orig": od.get("origSz"),
+                    "filled": None, "oid": od.get("oid"), "cloid": got}      # 다른 주문이 돌아옴 → 이상 증거(격리)
+        try:   # 최종 상태에서 sz는 남은(취소된) 수량 → 누적 체결 = origSz − sz
             return {"status": o.get("status"), "coin": od["coin"], "side": od["side"], "orig": od["origSz"],
-                    "filled": float(od["origSz"]) - float(od["sz"]), "oid": od.get("oid")}
+                    "filled": float(od["origSz"]) - float(od["sz"]), "oid": od.get("oid"), "cloid": got,
+                    "status_time": o.get("statusTimestamp")}
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -442,10 +462,23 @@ class HLBroker:
 
     def fills_since(self, ms: int) -> list[dict]:
         """ms(거래소 시각) 이후 이 계좌의 모든 체결(내 주문·수동 주문·강제 청산). 실패하면 예외."""
-        raw = self.info.user_fills_by_time(self.address, int(ms))
-        if not isinstance(raw, list):
-            raise RuntimeError("체결 기록 응답 형식 이상")
-        return raw
+        out, seen, start = [], set(), int(ms)
+        for _ in range(FILL_PAGES):
+            raw = self.info.user_fills_by_time(self.address, start)
+            if not isinstance(raw, list):
+                raise RuntimeError("체결 기록 응답 형식 이상")
+            for f in raw:
+                k = (f.get("tid"), f.get("time"), f.get("oid"), f.get("sz")) if isinstance(f, dict) else None
+                if k not in seen:
+                    seen.add(k)
+                    out.append(f)
+            if len(raw) < FILL_PAGE:       # 마지막 쪽
+                return out
+            last = max(int(f.get("time", 0)) for f in raw if isinstance(f, dict))
+            if last <= start:              # 같은 밀리초에 한 쪽을 넘는 체결 → 경계를 믿을 수 없음
+                raise RuntimeError("체결 기록이 한 쪽(2,000개)을 넘어 같은 시각에 몰림 — 확인 필요")
+            start = last                   # 같은 밀리초 체결이 잘리지 않게 겹쳐 읽고 tid로 중복 제거
+        raise RuntimeError(f"체결 기록이 {FILL_PAGES}쪽을 넘음 — 확인 필요")
 
     def _fills_since(self, since: int) -> list[dict]:
         raw = self.info.user_fills_by_time(self.address, since) if since else self.info.user_fills(self.address)
@@ -477,15 +510,42 @@ class NoPosition(Rejected):
     """줄이기 전용 주문을 거래소가 '줄일 포지션 없음'으로 거절(= 그 코인 포지션이 0이라는 거래소의 확답)."""
 
 
-def _filled(coin: str, r, dq: float) -> float:
-    """거래소 응답 → 실제 체결 수량(부호 포함). 거절·오류면 예외."""
-    r = r or {}
+class NotSent(RuntimeError):
+    """주문 전 준비 단계에서 실패해 거래소로 주문이 나가지 않았다(원장에서 CANCELLED_LOCAL)."""
+
+
+class UnclearResult(RuntimeError):
+    """응답이 왔지만 체결·거절을 입증하지 못함(형식 이상·JSON 해석 실패 등). 결과 모름(UNKNOWN)으로 남긴다."""
+
+
+FILL_PAGE, FILL_PAGES = 2000, 5
+
+
+def _filled(coin: str, r, dq: float, single: bool = False) -> float:
+    """거래소 응답 → 실제 체결 수량(부호 포함).
+    - 정상: {"status":"ok","response":{"type":"order","data":{"statuses":[{"filled":{"totalSz":..}}]}}}
+    - 입증된 거절: 최상위 {"status":"err","response":"글"} 또는 주문 상태 {"error":"글"} → Rejected(체결 0)
+    - 그 밖(SDK의 {"error":"Could not parse JSON…"}, 빈 응답, 항목 누락, resting 등) → UnclearResult(모름)"""
+    if not isinstance(r, dict):
+        raise UnclearResult(f"{coin} 주문 응답 형식 이상: {str(r)[:120]}")
+    if r.get("status") == "err" and isinstance(r.get("response"), str):
+        raise Rejected(f"{coin} 주문 거절: {r['response'][:200]}")
     resp = r.get("response")
-    st = resp.get("data", {}).get("statuses", []) if isinstance(resp, dict) else []
-    if r.get("status") != "ok" or not st or any("error" in s for s in st):
-        msg = f"{coin} 주문 거절: {st or resp}"
+    st = resp.get("data", {}).get("statuses") if isinstance(resp, dict) and isinstance(resp.get("data"), dict) else None
+    if r.get("status") != "ok" or not isinstance(st, list) or not st or (single and len(st) != 1):
+        raise UnclearResult(f"{coin} 주문 응답을 해석할 수 없음: {str(r)[:160]}")
+    if all(isinstance(s, dict) and isinstance(s.get("error"), str) and len(s) == 1 for s in st):
+        msg = f"{coin} 주문 거절: {st}"
         raise NoPosition(msg) if "Reduce only" in msg else Rejected(msg)
-    filled = sum(float(s.get("filled", {}).get("totalSz", 0)) for s in st)
+    filled = 0.0
+    for s in st:
+        f = s.get("filled") if isinstance(s, dict) else None
+        if not isinstance(f, dict):
+            raise UnclearResult(f"{coin} 주문 응답에 체결 정보 없음(IOC인데 대기·이상): {str(s)[:120]}")
+        try:
+            filled += float(f["totalSz"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise UnclearResult(f"{coin} 체결 수량 해석 불가: {str(f)[:120]}") from e
     return math.copysign(filled, dq)
 
 
@@ -575,7 +635,25 @@ def to_exit(st: dict, bk: dict, coins, why: str) -> list[str]:
         if not e["qty"]:
             ex.pop(c)
         moved.append(c)
+    if moved:
+        persist_book(st)
     return moved
+
+
+def persist_book(st: dict) -> None:
+    """정리 결정(손절·정지·전부 정리)을 주문보다 먼저 주문 원장에 남긴다. JSON 저장 전에 꺼져도 되살아난다."""
+    if not st.get("ledger_id"):
+        return                      # 원장을 아직 안 쓴 장부(첫 대조 전)
+    try:
+        s = order_engine.open_store(st)
+        try:
+            with s.tx() as db:
+                st["book_seq"] = int(st.get("book_seq") or 0) + 1
+                s.set_state(db, book_json=order_engine.book_snapshot(st))
+        finally:
+            s.close()
+    except Exception as e:  # noqa: BLE001  (원장 이상은 reconcile이 막고 알린다)
+        log.warning("장부를 원장에 남기지 못함: %s", e)
 
 
 def to_orphan(st: dict, bk: dict) -> None:
@@ -586,25 +664,40 @@ def to_orphan(st: dict, bk: dict) -> None:
     st["orphan"] = {c: q for c, q in orphan.items() if q}
 
 
-def start_flatten(st: dict, why: str) -> None:
-    """계좌 전체 정리 시작: 모든 전략 몫을 '정리 중'으로, 새 진입 금지. 주문 원장에 바로 기록(증가 금지·세대 증가·청산 요청).
-    실제 0이 확인되기 전에는 끝나지 않는다."""
-    for bk in st.get("book", {}).values():
-        to_exit(st, bk, list(bk.get("hold") or {}), why)
-    st["flatten"] = why
+def start_flatten(st: dict, why: str, cmd_id: str | None = None) -> str | None:
+    """계좌 전체 정리 시작: 명령 번호·새 진입 금지·세대 증가·청산 요청을 주문 원장에 한 트랜잭션으로 먼저 기록하고,
+    그다음 모든 전략 몫을 '정리 중'으로 옮긴다. 실제 0이 확인되기 전에는 끝나지 않는다.
+    같은 명령 번호가 이미 끝났으면 그 결과(글)를 돌려주고 아무것도 바꾸지 않는다. 처리 중이던 번호는 이어서 정리한다."""
     try:
         s = order_engine.open_store(st)
         t = now().isoformat(timespec="seconds")
-        with s.tx() as db:
-            ep = s.state()["epoch"] + 1
-            s.set_state(db, flatten=why, epoch=ep, killed=st.get("killed"))
-            db.execute("INSERT OR IGNORE INTO exits(account, exit_id, scope, phase, origin_epoch, reason, created_at) "
-                       "VALUES(?,?,?,?,?,?,?)", (s.account, f"flat:{ep}", "account", "ACTIVE", ep, why[:200], t))
-            s.event(db, None, "flatten_requested", t, cause=why[:200])
-        s.close()
+        try:
+            with s.tx() as db:
+                if cmd_id:
+                    r = db.execute("SELECT outcome FROM commands WHERE account=? AND cmd_id=?",
+                                   (s.account, cmd_id)).fetchone()
+                    if r and r[0]:
+                        return r[0]
+                    if not r:
+                        db.execute("INSERT INTO commands VALUES(?,?,?,?,NULL)", (s.account, cmd_id, "closeall", t))
+                cur = s.state()
+                if not (cur["flatten"] and s.exits()):         # 이미 정리 중이면 세대를 다시 올리지 않음
+                    ep = cur["epoch"] + 1
+                    s.set_state(db, flatten=why, epoch=ep, killed=st.get("killed"))
+                    db.execute("INSERT OR IGNORE INTO exits(account, exit_id, scope, phase, origin_epoch, reason, "
+                               "created_at) VALUES(?,?,?,?,?,?,?)", (s.account, f"flat:{ep}", "account", "ACTIVE", ep,
+                                                                    why[:200], t))
+                    s.event(db, None, "flatten_requested", t, cause=why[:200])
+        finally:
+            s.close()
     except LedgerError as e:
         note(st, f"주문 원장에 전부 정리 요청을 적지 못함({e}) — 장부에는 적음, 계속 정리")
+    order_engine._crash("flatten")
+    st["flatten"] = st.get("flatten") or why
+    for bk in st.get("book", {}).values():
+        to_exit(st, bk, list(bk.get("hold") or {}), why)
     note(st, f"{why} — 전부 정리 시작(거래소에서 0이 확인될 때까지 계속 추적)")
+    return None
 
 
 def blocked(st: dict) -> str:
@@ -647,6 +740,7 @@ def _engine(st: dict, b, t: datetime | None = None):
     """주문 원장 실행기. 원장에 남은 정지·전부 정리 의도가 장부(JSON)에 없으면 되살린다(JSON을 잃어도 풀리지 않게)."""
     e = order_engine.Engine(st, b, t or now(), note)
     ast = e.store.state()
+    _restore_book(st, ast)
     if ast["killed"] and not st.get("killed"):
         st["killed"] = ast["killed"]
         note(st, "주문 원장에 정지가 남아 있어 장부에 되살림")
@@ -656,6 +750,25 @@ def _engine(st: dict, b, t: datetime | None = None):
             to_exit(st, bk, list(bk.get("hold") or {}), ast["flatten"])
         note(st, "주문 원장에 전부 정리 요청이 남아 있어 장부에 되살림")
     return e
+
+
+def _restore_book(st: dict, ast: dict) -> None:
+    """주문을 보낸 뒤 장부(JSON)를 저장하기 전에 꺼졌으면, 주문과 함께 원장에 남긴 장부(손절·정리 결정)로 되살린다."""
+    raw = ast.get("book_json")
+    if not raw:
+        return
+    try:
+        snap = json.loads(raw)
+    except ValueError:
+        return
+    if int(snap.get("book_seq") or 0) <= int(st.get("book_seq") or 0):
+        return
+    for k in order_engine.BOOK_KEYS:
+        if k in snap:
+            st[k] = snap[k]
+        else:
+            st.pop(k, None)
+    note(st, "장부 저장 전에 멈춘 기록이 있어 주문 원장에 남긴 장부(손절·정리 결정)로 되살림")
 
 
 def _block_reason(e) -> str:
@@ -685,6 +798,10 @@ def _flat_done(st: dict, e) -> bool:
         return False
     if any(v for v in e.verified().values()) or any(abs(q) > 0 for q in e.snap.values()):
         return False
+    if getattr(e.b, "fills_since", None) is not None and not e.fills_ok:
+        return False                 # 체결 기록을 못 읽으면 늦게 들어온 체결을 놓칠 수 있음
+    if getattr(e.b, "snapshot_time", None) is not None and e.snap_time is None:
+        return False                 # 거래소 조회 시각이 없는 0은 완료 근거가 아님(로컬 시각으로 채우지 않음)
     # 전부 정리 요청 뒤에 찍힌 조회여야 한다(지연된 옛 조회의 0으로 끝내지 않음)
     seen = e.snap_time if e.snap_time is not None else int(e.t.timestamp() * 1000)
     for x in e.store.exits():
@@ -866,9 +983,12 @@ def kill_check(st: dict, b, eq: float) -> bool:
     return True
 
 
-def close_all(st: dict, b, why: str) -> list:
-    """수동 전부 정리: 모든 포지션을 줄이기 전용으로 닫기 시작. 0이 확인될 때까지 매 분 추적한다."""
-    start_flatten(st, why)
+def close_all(st: dict, b, why: str, cmd_id: str | None = None):
+    """수동 전부 정리: 모든 포지션을 줄이기 전용으로 닫기 시작. 0이 확인될 때까지 매 분 추적한다.
+    반환: 주문 낸 코인 목록. 같은 명령 번호가 이미 끝났으면 그때 결과(글)."""
+    seen = start_flatten(st, why, cmd_id)
+    if seen is not None:
+        return seen
     return reconcile(st, b, force=True)
 
 
@@ -1125,8 +1245,9 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     def lot(c):
         return 10 ** -dec.get(c, 6)
 
-    def send(eng, c, dq, red):
-        r = eng.send(c, dq, red, f"r{rev}:{c}:{'red' if red else 'inc'}", "rebal", leg="red" if red else "inc")
+    def send(eng, c, dq, red, base=None):
+        r = eng.send(c, dq, red, f"r{rev}:{c}:{'red' if red else 'inc'}", "rebal", leg="red" if red else "inc",
+                     plan_rev=None if red else rev, base=base)
         if r is None:
             return None
         nsent.append(c)
@@ -1152,6 +1273,7 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     inc = []
     if not held_back:
         held2 = e.positions()
+        base = {c: v[0] for c, v in e.store.state()["verified"].items()}   # 계획 때 확정 수량(보내기 직전 다시 비교)
         for c, dq, _ in orders(weights, eq, held2, mids, b.tradable(), dec):
             have = held2.get(c, 0.0)
             if not (have and dq * have < 0):
@@ -1162,9 +1284,12 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
                     or st.get("flatten"):
                 fails.append(f"{c}: 앞 주문 결과를 몰라 이번 묶음의 남은 진입을 멈춤")
                 break
-            r = send(e, c, dq, False)
-            if r is not None and r["state"] != "FINAL_PENDING":
-                fails.append(f"{c}: 결과를 몰라 남은 진입 멈춤")
+            r = send(e, c, dq, False, base=base.get(c, 0))
+            if r is None:
+                continue                                   # 보낼 것이 없음(수량 0·이미 보낸 의도)
+            if r["state"] != "FINAL_PENDING":
+                why = "보내기 직전 확인에서 취소(계획·정지·수량 변경)" if r["state"] == "CANCELLED_LOCAL" else "결과를 몰라"
+                fails.append(f"{c}: {why} — 남은 진입 멈춤")
                 break
         e.store.close()
         e = _engine(st, b)

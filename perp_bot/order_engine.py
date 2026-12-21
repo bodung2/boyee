@@ -51,6 +51,15 @@ def open_store(st: dict) -> Store:
     return s
 
 
+BOOK_KEYS = ("book", "killed", "flatten", "settle", "orphan", "book_seq")
+
+
+def book_snapshot(st: dict) -> str:
+    """원장에 같이 남기는 전략 장부(손절·정리 의도·전략 귀속). 재시작 때 JSON보다 새로우면 이것으로 되살린다."""
+    import json
+    return json.dumps({k: st.get(k) for k in BOOK_KEYS if k in st}, ensure_ascii=False, default=str)
+
+
 def _accepts_cloid(fn) -> bool:
     try:
         return "cloid" in inspect.signature(fn).parameters
@@ -179,6 +188,7 @@ class Engine:
         f = getattr(self.b, "fills_since", None)
         if f is None:
             return
+        self.fills_ok, self.fills_err = False, ""
         ast = self.store.state()
         live = self.store.orders(LIVE_PHASES)
         since = ast["last_verified_cursor"] or int(self.t.timestamp() * 1000)
@@ -188,15 +198,17 @@ class Engine:
             raw = f(since - 3_600_000)                       # 1시간 겹쳐 읽고 고유 번호로 중복 제거
             if not isinstance(raw, list):
                 raise RuntimeError("체결 기록 응답 형식 이상")
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            self.fills_err = str(e)[:160]
             return
-        good = []
+        good, bad = [], []
         for r in raw:
             try:
                 x = norm_fill(r, self.lot(str(r.get("coin"))))
             except BadEvidence as e:
                 with self.store.tx() as db:
                     self.store.event(db, None, "bad_fill", self.now(), evidence=r, cause=str(e))
+                bad.append(str(e))
                 continue
             good.append(x)
         cur = ast["last_verified_cursor"]
@@ -211,6 +223,9 @@ class Engine:
                     db.execute("INSERT OR IGNORE INTO fills(account, coin, tid, oid, cloid, lots, venue_time, source, applied) "
                                "VALUES(?,?,?,?,?,?,?,?,1)", (self.store.account, x["coin"], x["tid"], x["oid"],
                                                             x.get("cloid"), x["lots"], x["t"], "venue"))
+        if bad:      # 식별할 수 없는 체결이 섞임: 격리하고 새 진입을 막는다(나머지는 정상 반영)
+            self.alert("fills:bad", f"체결 기록에 식별할 수 없는 항목 {len(bad)}개 — 새 진입 금지, 확인 필요: {bad[0][:80]}")
+            return
         self.fills_ok = True
 
     # ------------------------------------------------------------ 대조
@@ -312,7 +327,18 @@ class Engine:
         for c, q in (self.st.get("orphan") or {}).items():
             want[c] = want.get(c, 0.0) + float(q)
         legacy = self.store.orders(("REVIEW",))
+        # 옛(6차 이전) 판정 장치에 미결이 남아 있으면 그 주문 결과를 이 원장이 모른다 → 운영자 대조 전까지 막음
+        old = []
+        if self.st.get("pending"):
+            old.append("이전 정리 재시도(pending)")
+        if self.st.get("settle") and "rev" not in self.st["settle"]:
+            old.append("이전 주문 뒤 확인(settle)")
+        if any((bk.get("exit") or {}) for bk in self.st.get("book", {}).values()):
+            old.append("정리 중인 몫(exit)")
         bad, ver = [], {}
+        with self.store.tx() as db:     # 운영자 대조(order_review accept)에 쓸 종목 단위
+            for c in set(want) | set(snap):
+                self.store.set_meta(db, f"lot:{c}", repr(self.lot(c)))
         for c in set(want) | set(snap):
             lot = self.lot(c)
             try:
@@ -325,6 +351,12 @@ class Engine:
                 bad.append(c)
             if s:
                 ver[c] = [s, lot]
+        if old:
+            for c in set(want) | set(snap):
+                self.diff.setdefault(c, (round(snap.get(c, 0.0) / self.lot(c)), round(want.get(c, 0.0) / self.lot(c))))
+            self.alert("baseline", "주문 원장 시작: 이전 방식의 미결이 남아 있음(" + ", ".join(old)
+                       + ") — 새 진입 금지, 거래소 주문 내역을 보고 order_review accept로 대조")
+            return
         if bad or legacy:
             for c in bad:
                 self.diff[c] = (round(snap.get(c, 0.0) / self.lot(c)), round(want.get(c, 0.0) / self.lot(c)))
@@ -352,6 +384,8 @@ class Engine:
             return "포지션 조회 전"
         if ast["verified_at"] is None:
             return "주문 원장 시작 대조 전"
+        if getattr(self.b, "fills_since", None) is not None and not self.fills_ok:
+            return "체결 기록 확인 전" + (f"({self.fills_err})" if getattr(self, "fills_err", "") else "")
         busy = sorted(set(self.unresolved) | set(self.waiting) | set(self.diff)
                       | {o["coin"] for o in self.store.orders(LIVE_PHASES)})
         if busy:
@@ -362,7 +396,7 @@ class Engine:
 
     # ------------------------------------------------------------ 보내기
     def send(self, coin: str, q: float, reduce_only: bool, intent: str, kind: str, strategy: str | None = None,
-             reason: str = "", leg: str = "0") -> dict | None:
+             reason: str = "", leg: str = "0", plan_rev: int | None = None, base: int | None = None) -> dict | None:
         """원장에 먼저 적고(PREPARED) → 보내기 직전 다시 확인하고 DISPATCHING → 한 번만 호출 → 응답 기록.
         같은 의도(intent)는 두 번 보내지 않는다. 반환: {got, state} 또는 None(안 보냄)."""
         lot = self.lot(coin)
@@ -380,10 +414,15 @@ class Engine:
         ast = self.store.state()
         epoch = ast["epoch"]
         cloid = "0x" + secrets.token_hex(16)
-        base = ast["verified"].get(coin, [0, lot])[0]
+        have = ast["verified"].get(coin, [0, lot])[0]
+        if base is None:
+            base = have
         with self.store.tx() as db:
             if self.store.intent_exists(intent):
                 return None
+            # 전략 장부(JSON)를 주문과 같은 트랜잭션으로 원장에 남긴다: 손절·정리 결정이 주문보다 먼저 영구 저장됨
+            self.st["book_seq"] = int(self.st.get("book_seq") or 0) + 1
+            self.store.set_state(db, book_json=book_snapshot(self.st))
             seq = db.execute("SELECT COUNT(*) FROM orders WHERE account=? AND intent_id=?",
                              (self.store.account, intent)).fetchone()[0]
             db.execute("INSERT INTO orders(account, cloid, intent_id, leg, seq, epoch, coin, side, qty_lots, lot_size, "
@@ -396,10 +435,18 @@ class Engine:
             cur = self.store.state()
             ok = cur["epoch"] == epoch and (reduce_only or not (cur["killed"] or cur["flatten"] or self.st.get("killed")
                                                                  or self.st.get("flatten")))
+            if ok and not reduce_only:      # 늘리는 주문: 계획 번호·계획 때 확정 수량이 그대로여야(오래된 계획 폐기)
+                ok = (plan_rev is None or cur["plan_rev"] == plan_rev) and \
+                    cur["verified"].get(coin, [0, lot])[0] == base and not self.store.orders(
+                        ("DISPATCHING", "UNKNOWN", "REVIEW"))
             if not ok or not self.store.move(db, cloid, "PREPARED", "DISPATCHING"):
                 self.store.move(db, cloid, "PREPARED", "CANCELLED_LOCAL")
-                self.store.event(db, cloid, "cancel_local", self.now(), cause="보내기 직전 정지·정리 요청·세대 변경")
-                return None
+                self.store.event(db, cloid, "cancel_local", self.now(), cause="보내기 직전 정지·정리 요청·세대·계획 변경")
+                cancelled = True
+            else:
+                cancelled = False
+        if cancelled:
+            return {"got": 0.0, "state": "CANCELLED_LOCAL", "err": None, "cloid": cloid}
         _crash("dispatching")
         fn = self.b.reduce if reduce_only else self.b.order
         try:
@@ -412,7 +459,12 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             got, err = None, e
         _crash("sent")
-        from .live import NoPosition, Rejected          # 순환 참조 피하기
+        from .live import NoPosition, NotSent, Rejected          # 순환 참조 피하기
+        if isinstance(err, NotSent):                    # 주문 전 준비 실패: 거래소로 나가지 않음
+            with self.store.tx() as db:
+                self.store.move(db, cloid, "DISPATCHING", "CANCELLED_LOCAL", last_check=self.now())
+                self.store.event(db, cloid, "not_sent", self.now(), cause=str(err)[:200])
+            return {"got": 0.0, "state": "CANCELLED_LOCAL", "err": err, "cloid": cloid}
         state = "UNKNOWN"
         filled = None
         if err is None:
@@ -423,8 +475,9 @@ class Engine:
                 filled, state = g, "FINAL_PENDING"
             except BadEvidence as e:
                 err = e
-        elif isinstance(err, (Rejected, NoPosition, ValueError)) and not isinstance(err, BadEvidence):
-            filled, state = 0, "FINAL_PENDING"                # 이 주문의 응답으로 받은 분명한 거절: 체결 0
+        elif isinstance(err, (Rejected, NoPosition)):
+            filled, state = 0, "FINAL_PENDING"                # 거래소가 이 주문을 분명히 거절: 체결 0
+        # 그 밖(시간 초과·연결 끊김·응답 해석 실패·ValueError)은 체결됐을 수 있음 → UNKNOWN, 같은 cloid로 조회만
         oid = getattr(self.b, "last_oid", None)
         with self.store.tx() as db:
             self.store.move(db, cloid, "DISPATCHING", state, confirmed_lots=filled,

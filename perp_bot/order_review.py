@@ -72,7 +72,7 @@ def main(argv=None) -> int:
     lot = None
     for o in s.orders(coin=x.coin)[-1:]:
         lot = o["lot_size"]
-    lot = lot or s.state()["verified"].get(x.coin, [0, None])[1]
+    lot = lot or s.state()["verified"].get(x.coin, [0, None])[1] or (float(s.meta(f"lot:{x.coin}") or 0) or None)
     if not lot:
         print("이 코인의 최소 단위를 모릅니다(원장에 기록 없음).")
         return 2

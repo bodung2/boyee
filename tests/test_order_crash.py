@@ -105,7 +105,7 @@ def test_C02_single_writer_duplicate_command_and_stale_epoch(env, monkeypatch, t
     ctl = {"mode": "run", "risk": 1.0, "done": [], "log": []}
     m1 = C.apply({"id": "cmd-1", "type": "closeall"}, ctl, tmp_path / "s.json", C.BotConfig(), broker=v)
     m2 = C.apply({"id": "cmd-1", "type": "closeall"}, ctl, tmp_path / "s.json", C.BotConfig(), broker=v)
-    assert "이미 받음" in m2 and "이미 받음" not in m1 and ctl["mode"] == "pause"
+    assert "이미 처리함" in m2 and "이미 처리함" not in m1 and ctl["mode"] == "pause"
 
 
 def test_C03_corrupt_or_missing_ledger_never_starts_empty(env, monkeypatch):

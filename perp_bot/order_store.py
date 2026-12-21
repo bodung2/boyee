@@ -110,13 +110,16 @@ class Store:
             if expect_id and not path.exists():
                 raise LedgerError(f"주문 원장 파일이 없음({path.name}) — 빈 계좌로 새로 만들지 않음")
             path.parent.mkdir(parents=True, exist_ok=True)
+            self.db = None
             try:
                 self.db = sqlite3.connect(str(path), isolation_level=None, timeout=30)
                 ok = self.db.execute("PRAGMA integrity_check").fetchone()[0]
-            except sqlite3.DatabaseError as e:
-                raise LedgerError(f"주문 원장을 열 수 없음: {e}") from e
-            if ok != "ok":
-                raise LedgerError(f"주문 원장 손상: {ok}")
+                if ok != "ok":
+                    raise LedgerError(f"주문 원장 손상: {ok}")
+            except (sqlite3.DatabaseError, LedgerError) as e:
+                if self.db is not None:      # 손상 파일을 붙잡고 있지 않게(윈도우 파일 잠금)
+                    self.db.close()
+                raise e if isinstance(e, LedgerError) else LedgerError(f"주문 원장을 열 수 없음: {e}") from e
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA synchronous=FULL")
@@ -124,10 +127,12 @@ class Store:
         lid = self.meta("ledger_id")
         if lid is None:
             if expect_id:
+                self._fail()
                 raise LedgerError("주문 원장이 비어 있음(장부는 원장이 있었다고 함) — 빈 계좌로 새로 만들지 않음")
             lid = uuid.uuid4().hex
             self.db.execute("INSERT INTO meta VALUES('ledger_id', ?)", (lid,))
         elif expect_id and lid != expect_id:
+            self._fail()
             raise LedgerError("다른 주문 원장 파일(장부와 번호가 다름) — 계정 전환·파일 교체로 보고 멈춤")
         self.ledger_id = lid
         self.db.execute("INSERT OR IGNORE INTO account_state(account) VALUES(?)", (account,))
@@ -142,6 +147,10 @@ class Store:
             return False
         self.lock = lk
         return True
+
+    def _fail(self) -> None:
+        if self.path != ":memory:":
+            self.db.close()
 
     def close(self) -> None:
         if self.lock:
@@ -159,6 +168,9 @@ class Store:
             self.db.execute("ROLLBACK")
             raise
         self.db.execute("COMMIT")
+
+    def set_meta(self, db, k: str, v: str) -> None:
+        db.execute("INSERT OR REPLACE INTO meta VALUES(?, ?)", (k, v))
 
     def meta(self, k: str):
         r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()

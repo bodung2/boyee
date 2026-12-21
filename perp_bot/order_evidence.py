@@ -50,6 +50,8 @@ def status_verdict(order: dict, ev) -> tuple[str, int | None, str]:
     if ev is None or ev == "unknownOid" or not isinstance(ev, dict):
         return "unknown", None, "주문 조회 결과 없음(모름)"
     st = ev.get("status")
+    if st == "mismatch":
+        return "bad", None, f"다른 주문 번호가 돌아옴({ev.get('cloid')!r})"
     if st not in TERMINAL and st not in OPEN:
         return "unknown", None, f"처음 보는 주문 상태({st!r})"
     try:
@@ -78,6 +80,8 @@ def status_verdict(order: dict, ev) -> tuple[str, int | None, str]:
 def norm_fill(raw: dict, lot: float) -> dict:
     """체결 하나 → {tid, oid, coin, lots(부호), t}. 식별 불가·형식 이상이면 BadEvidence."""
     try:
+        if raw.get("tid") in (None, ""):
+            raise BadEvidence("체결 번호(tid) 없음")
         tid = str(raw["tid"])
         coin = str(raw["coin"])
         side = {"B": 1, "A": -1}[raw["side"]]

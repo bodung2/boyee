@@ -93,9 +93,35 @@ def allow_entries(st: dict) -> bool:
     return st.get("mode", "run") == "run"
 
 
+def _pid_alive(pid: int) -> bool:
+    """그 번호의 프로그램이 아직 살아 있나(모르면 살아 있다고 본다)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return k.GetLastError() == 5                 # 권한 없음 = 살아 있음
+        try:
+            code = ctypes.c_ulong()
+            return not k.GetExitCodeProcess(h, ctypes.byref(code)) or code.value == 259   # STILL_ACTIVE
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 @contextmanager
-def state_lock(path: Path = LOCK, wait: float = 120.0, stale: float = 600.0):
-    """모의투자 상태 파일을 고치는 동안 다른 쪽(4시간 봇·관리자)이 기다리게 한다."""
+def state_lock(path: Path | None = None, wait: float = 120.0, stale: float = 600.0):
+    """모의투자 상태 파일을 고치는 동안 다른 쪽(4시간 봇·관리자)이 기다리게 한다.
+    살아 있는 프로그램의 잠금은 시간이 지나도 빼앗지 않는다. 잠금을 남기고 죽은 프로그램의 잠금만 지운다."""
+    path = Path(path or LOCK)
     path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     while True:
@@ -106,7 +132,10 @@ def state_lock(path: Path = LOCK, wait: float = 120.0, stale: float = 600.0):
             break
         except FileExistsError:
             try:
-                if time.time() - path.stat().st_mtime > stale:   # 꺼진 프로그램이 남긴 잠금
+                raw = path.read_text().strip()
+                pid = int(raw) if raw.isdigit() else None
+                if (pid is not None and pid != os.getpid() and not _pid_alive(pid)) or \
+                        (pid is None and time.time() - path.stat().st_mtime > stale):   # 번호도 못 적고 죽은 잠금
                     path.unlink()
                     continue
             except OSError:
@@ -199,27 +228,19 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
             with state_lock():
                 lst = live.load_state()
                 cid = str(cmd.get("id") or "")
-                seen = None
-                if cid:
+                # 명령 번호·진입 금지·세대·청산 요청을 원장 한 트랜잭션에 기록(처리 중이던 같은 번호는 이어서 정리)
+                done = live.close_all(lst, broker, "수동 전부 정리", cmd_id=cid or None)
+                if isinstance(done, str):
+                    multi_msg = f" 전략 운용: 같은 명령을 이미 처리함({done})."
+                    done = []
+                elif cid:
                     try:
                         from .order_engine import open_store
                         s_ = open_store(lst)
-                        seen = s_.command(cid, "closeall", pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"))
+                        s_.command_done(cid, "전부 정리 시작: " + (", ".join(done) or "보낸 주문 없음"))
                         s_.close()
                     except Exception:  # noqa: BLE001
-                        seen = None
-                if seen is not None:
-                    done = []
-                    multi_msg = f" 전략 운용: 같은 명령을 이미 받음({seen})."
-                else:
-                    done = live.close_all(lst, broker, "수동 전부 정리")
-                    if cid:
-                        try:
-                            s_ = open_store(lst)
-                            s_.command_done(cid, "전부 정리 시작: " + (", ".join(done) or "보낸 주문 없음"))
-                            s_.close()
-                        except Exception:  # noqa: BLE001
-                            pass
+                        pass
                 live.save_state(lst)
             multi_msg = multi_msg or f" 전략 운용: {', '.join(done) or '정리할 포지션 없음'}."
         with state_lock():

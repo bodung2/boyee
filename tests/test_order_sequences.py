@@ -93,6 +93,10 @@ def _run(env, monkeypatch, seed):
             v.set(liquidity=rnd.choice([None, 0.5]))
         elif r < 0.66:
             v.set(pos_fail=rnd.choice([1, 3]))
+        elif r < 0.70:
+            v.set(garble=1)                                  # 다음 주문 응답 본문 깨짐(체결은 됨)
+        elif r < 0.73:
+            bot.crash()                                      # 장부(JSON)를 저장하지 못하고 죽음
         if m % 17 == 16:
             v.set(status_down=False, status_lag=0, pos_lag=0, fills_lag=0, liquidity=None)   # 증거 복구 구간
         bot.tick(m)
