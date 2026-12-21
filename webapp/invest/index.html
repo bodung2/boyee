@@ -424,6 +424,7 @@ function drawBot() {
     <div class="tile"><span class="muted">7일</span><b class="${cls(r.d7)}">${pct(r.d7, 1)}</b></div>
     <div class="tile"><span class="muted">30일</span><b class="${cls(r.d30)}">${pct(r.d30, 1)}</b></div>
     <div class="tile"><span class="muted">시작 이후</span><b class="${cls(r.all)}">${pct(r.all, 1)}</b><span class="muted small">${eq != null && m.start ? sgnUsd(eq - m.start) : ""}</span></div>
+    <div class="tile" title="입출금과 상관없이 매매로 번 돈: 실현 손익 − 수수료 + 펀딩 + 들고 있는 포지션 평가 손익"><span class="muted">지금까지 수익금</span>${m.pnl ? `<b class="${cls(m.pnl.total)}">${sgnUsd(m.pnl.total)}</b><span class="muted small">실현 ${sgnUsd(m.pnl.realized)} · 보유 ${sgnUsd(m.pnl.unreal)} · 수수료 −${usd(m.pnl.fees, 2)} · 펀딩 ${sgnUsd(m.pnl.funding)}${m.since ? ` · ${esc(m.since)}부터` : ""}</span>` : `<b class="${cls(eq != null && m.start ? eq - m.start : null)}">${eq != null && m.start ? sgnUsd(eq - m.start) : "–"}</b><span class="muted small">잔고 − 시작 잔고</span>`}</div>
     <div class="tile"><span class="muted">하한까지 여유</span><b>${usd(room)}</b><span class="muted small">하한 ${usd(m.floor)}</span></div>
     <div class="tile"><span class="muted">총 배율</span><b>${m.gross == null ? "–" : nf(m.gross, 2) + "배"}</b><span class="muted small">${(m.positions || []).length}개 코인 · 한도 10배</span></div>
   </div>
@@ -440,7 +441,7 @@ function drawBot() {
   <div class="card tscroll">${(m.positions || []).length ? `<table class="t"><tr><th>코인</th><th>방향</th><th>지금 금액</th><th>목표 금액</th><th>수량</th><th>시세</th></tr>
     ${m.positions.map(p => `<tr><td>${esc(p.coin)}</td><td class="${p.usd > 0 ? "up" : "down"}">${p.usd > 0 ? "롱" : "숏"}</td><td>${usd(Math.abs(p.usd))}</td><td>${usd(Math.abs(p.target))}</td><td>${nf(Math.abs(p.qty), 4)}</td><td>${px(p.price)}</td></tr>`).join("")}</table>` : `<p class="empty">보유 포지션 없음</p>`}</div>
 
-  <h2>🧾 매매 이력 <span class="muted">${m.live ? "거래소 실제 체결" : "연습 장부"} · 최근 ${(m.fills || []).length}건 · 수수료 합 ${usd(m.fees, 2)}</span></h2>
+  <h2>🧾 매매 이력 <span class="muted">${m.live ? "거래소 실제 체결" : "연습 장부"}${m.since ? ` · ${esc(m.since)} 이후` : ""} · 최근 ${(m.fills || []).length}건 · 수수료 합 ${usd(m.fees, 2)}</span></h2>
   <div class="card tscroll">${(m.fills || []).length ? `<table class="t"><tr><th>시간(한국)</th><th>코인</th><th>매매</th><th>가격</th><th>수량</th><th>금액</th><th>수수료</th>${m.live ? "<th>실현 손익</th>" : ""}</tr>
     ${m.fills.map(f => `<tr><td>${esc(kst(f.t))}</td><td>${esc(f.coin)}</td><td class="${f.side === "B" ? "up" : "down"}">${f.side === "B" ? "매수" : "매도"}</td><td>${px(f.px)}</td><td>${nf(f.sz, 4)}</td><td>${usd(f.px * f.sz)}</td><td>${usd(f.fee, 3)}</td>${m.live ? `<td class="${cls(f.pnl)}">${f.pnl ? sgnUsd(f.pnl) : "–"}</td>` : ""}</tr>`).join("")}</table>` : `<p class="empty">아직 체결 기록이 없어요</p>`}</div>
 

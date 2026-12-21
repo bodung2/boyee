@@ -46,6 +46,19 @@ STATE = ROOT / "data" / "perp" / "live_state.json"
 PAPER = ROOT / "data" / "perp" / "live_paper.json"
 SIMS = ROOT / "data" / "perp" / "sims"
 MIN_ORDER = 10.0
+# 실거래 시작(한국 시간 날짜). 매매 이력·누적 수익금은 이때부터만 센다(그 전 손으로 한 거래·연습 기록 제외). .env PERP_LIVE_SINCE로 바꿀 수 있다.
+LIVE_SINCE_DEFAULT = "2026-12-20"
+
+
+def live_since_ms() -> int:
+    d = os.environ.get("PERP_LIVE_SINCE", "").strip() or LIVE_SINCE_DEFAULT
+    try:
+        t = datetime.fromisoformat(d)
+    except ValueError:
+        t = datetime.fromisoformat(LIVE_SINCE_DEFAULT)
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone(timedelta(hours=9)))
+    return int(t.timestamp() * 1000)
 BAND = 0.10                 # 목표의 10%보다 작은 차이는 건너뛴다
 FEE, SLIP = 0.00045, 0.0005
 EXCH_LEVERAGE = 5
@@ -260,8 +273,11 @@ class PaperBroker:
         del f[:-300]
         return dq
 
-    def fills(self, n: int = 50) -> list[dict]:
-        return list(self.d.get("fills", []))[-n:][::-1]
+    def fills(self, n: int = 50, since: int = 0) -> list[dict]:
+        return [f for f in self.d.get("fills", []) if f.get("t", 0) >= since][-n:][::-1]
+
+    def pnl_since(self, since: int) -> dict | None:
+        return None                       # 연습 장부는 잔고 − 시작 잔고로 본다
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -339,12 +355,23 @@ class HLBroker:
         filled = sum(float(s.get("filled", {}).get("totalSz", 0)) for s in st)
         return math.copysign(filled, dq)
 
-    def fills(self, n: int = 50) -> list[dict]:
-        """거래소의 실제 체결 기록(최근 것부터)."""
-        raw = sorted(self.info.user_fills(self.address) or [], key=lambda f: -int(f.get("time", 0)))
+    def _fills_since(self, since: int) -> list[dict]:
+        raw = self.info.user_fills_by_time(self.address, since) if since else self.info.user_fills(self.address)
+        return sorted(raw or [], key=lambda f: -int(f.get("time", 0)))
+
+    def fills(self, n: int = 50, since: int = 0) -> list[dict]:
+        """거래소의 실제 체결 기록(최근 것부터, since 이후만)."""
+        raw = [f for f in self._fills_since(since) if int(f.get("time", 0)) >= since]
         return [{"t": int(f.get("time", 0)), "coin": f.get("coin"), "side": f.get("side"),
                  "px": float(f.get("px", 0)), "sz": float(f.get("sz", 0)), "fee": float(f.get("fee", 0) or 0),
                  "pnl": float(f.get("closedPnl", 0) or 0)} for f in raw[:n]]
+
+    def pnl_since(self, since: int) -> dict:
+        """since 이후 매매로 번 돈(입출금과 상관없이): 실현 손익 − 수수료 + 펀딩 + 지금 들고 있는 포지션의 평가 손익."""
+        fl = [f for f in self._fills_since(since) if int(f.get("time", 0)) >= since]
+        fund = self.info.user_funding_history(self.address, since) or []
+        unreal = sum(float(p.get("position", {}).get("unrealizedPnl", 0) or 0) for p in self._state().get("assetPositions", []))
+        return pnl_sum(fl, fund, unreal)
 
     def save(self) -> None:
         pass
@@ -630,6 +657,16 @@ def record(st: dict, eq: float, t: datetime | None = None) -> None:
     del daily[:-400]
 
 
+def pnl_sum(fills: list[dict], funding: list[dict], unreal: float) -> dict:
+    """거래소 기록으로 누적 수익금. 펀딩은 받으면 +, 내면 −(거래소 delta.usdc 그대로)."""
+    realized = sum(float(f.get("closedPnl", 0) or 0) for f in fills)
+    fees = sum(float(f.get("fee", 0) or 0) for f in fills)
+    fnd = sum(float((x.get("delta") or {}).get("usdc", 0) or 0) for x in funding)
+    out = {"realized": realized, "fees": fees, "funding": fnd, "unreal": float(unreal)}
+    out["total"] = realized - fees + fnd + unreal
+    return {k: round(v, 2) for k, v in out.items()}
+
+
 def returns(st: dict, eq: float) -> dict:
     """오늘(어제 마감 대비)·7일·30일·시작 이후 수익률. 입출금이 있으면 그 날 수익률에 섞인다."""
     daily = st.get("eq_daily", [])
@@ -683,11 +720,17 @@ def status(st: dict, b) -> dict:
         eq, held, mids = b.equity(), b.positions(), b.mids()
     except Exception as e:  # noqa: BLE001
         return {"mode": mode, "error": str(e)[:200], "selected": list(st.get("cfg", {}))}
+    since = live_since_ms()
     try:
-        fills = b.fills(50)
+        fills = b.fills(50, since=since)
     except Exception as e:  # noqa: BLE001
         fills = []
         log.warning("체결 기록 실패: %s", e)
+    try:
+        pnl = b.pnl_since(since) if hasattr(b, "pnl_since") else None
+    except Exception as e:  # noqa: BLE001
+        pnl = None
+        log.warning("누적 수익금 계산 실패: %s", e)
     pos = [{"coin": c, "qty": q, "usd": round(q * mids.get(c, 0), 2), "price": mids.get(c),
             "target": round(st.get("targets", {}).get(c, 0) * eq, 2)}
            for c, q in sorted(held.items(), key=lambda x: -abs(x[1] * mids.get(x[0], 0)))]
@@ -699,6 +742,7 @@ def status(st: dict, b) -> dict:
             "returns": returns(st, eq), "eq_daily": st.get("eq_daily", [])[-365:],
             "eq_hourly": st.get("eq_hourly", [])[-24 * 7:],
             "fills": fills, "fees": round(sum(f.get("fee", 0) for f in fills), 2),
+            "pnl": pnl, "since": datetime.fromtimestamp(since / 1000, timezone(timedelta(hours=9))).strftime("%Y-%m-%d"),
             "max_total": cap, "budget": round(max(min(eq, cap) if cap else eq, 0.0), 2),
             "alloc": {k: round(v, 2) for k, v in allocate(st, eq).items()},
             "strategies": strat_rows(st, mids),

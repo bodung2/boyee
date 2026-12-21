@@ -374,3 +374,36 @@ def test_telegram_status_shows_real_money_first():
     assert txt.startswith("[자동 투자·실거래] 잔고 585.73$") and "전략4" in txt and "BTC 숏 90$" in txt
     assert "[4시간 봉 봇·모의(실험실)]" in txt
     assert C.status_line({**s, "multi": None}).startswith("[4시간 봉 봇·모의(실험실)]")
+
+
+def test_profit_counts_only_trading_since_live_start(paths, monkeypatch):
+    """누적 수익금 = 실현 손익 − 수수료 + 펀딩 + 평가 손익(입출금 무관). 매매 이력·수익금은 실거래 시작일 이후만."""
+    monkeypatch.setenv("PERP_LIVE_SINCE", "2026-12-20")
+    since = live.live_since_ms()
+    assert since == int(datetime(2026, 12, 19, 15, tzinfo=timezone.utc).timestamp() * 1000)   # 한국 0시
+    old, new = since - 3_600_000, since + 3_600_000
+    fills = [{"time": old, "coin": "ETH", "side": "B", "px": "3000", "sz": "1", "fee": "5", "closedPnl": "100"},
+             {"time": new, "coin": "BTC", "side": "B", "px": "100", "sz": "1", "fee": "0.05", "closedPnl": "0"},
+             {"time": new + 1, "coin": "SOL", "side": "A", "px": "10", "sz": "2", "fee": "0.01", "closedPnl": "1.5"}]
+
+    class Info:
+        def user_fills_by_time(self, a, t):
+            return [f for f in fills if f["time"] >= t]
+
+        def user_fills(self, a):
+            return fills
+
+        def user_funding_history(self, a, t):
+            return [{"time": new, "delta": {"type": "funding", "coin": "BTC", "usdc": "-0.2"}}]
+
+        def user_state(self, a):
+            return {"assetPositions": [{"position": {"coin": "BTC", "szi": "1", "unrealizedPnl": "2.0"}}]}
+
+    b = live.HLBroker.__new__(live.HLBroker)
+    b.info, b.address = Info(), "0x0"
+    p = b.pnl_since(since)
+    assert p == {"realized": 1.5, "fees": 0.06, "funding": -0.2, "unreal": 2.0, "total": 3.24}
+    assert [f["coin"] for f in b.fills(50, since=since)] == ["SOL", "BTC"]
+    pb = FakeBroker(paths / "p.json", {"BTC": 100.0})
+    pb.d["fills"] = [{"t": old, "coin": "ETH"}, {"t": new, "coin": "BTC"}]
+    assert [f["coin"] for f in pb.fills(50, since=since)] == ["BTC"] and pb.pnl_since(since) is None
