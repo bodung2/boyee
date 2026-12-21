@@ -35,7 +35,8 @@ from pathlib import Path
 
 from naver_autopost.config import ROOT as _ROOT, _load_dotenv
 
-from . import hl, multi
+from . import hl, multi, order_engine
+from .order_store import LIVE_PHASES, LedgerError
 
 # 어디서 불러도(python -c 등) 같은 .env를 본다 — 안 읽으면 '연습'으로 보고 실전 장부를 연습으로 바꿔 버린다
 _load_dotenv(_ROOT / ".env")
@@ -121,6 +122,7 @@ def load_state(path: Path | None = None, account: str | None = None) -> dict:
             st.pop(k, None)
         note(st, "입금 전 잔고 0 때문에 걸린 정지를 풀었음(입금되면 그 잔고를 시작 잔고로 잡음)")
     st["selected"] = list(st["cfg"])
+    st["_file"] = str(path) if isinstance(path, Path) else None      # 주문 원장 위치(같은 폴더의 *.orders.sqlite)
     return st
 
 
@@ -262,7 +264,7 @@ class PaperBroker:
     def tradable(self) -> set[str]:
         return set(self.mids())
 
-    def order(self, coin: str, dq: float) -> float:
+    def order(self, coin: str, dq: float, cloid: str | None = None) -> float:
         px = self.mids()[coin] * (1 + SLIP * (1 if dq > 0 else -1))
         fee = abs(dq * px) * FEE
         self.d["cash"] -= dq * px + fee
@@ -275,25 +277,39 @@ class PaperBroker:
             self.d["entry"][coin] = px
         f = self.d.setdefault("fills", [])
         self.d["seq"] = self.d.get("seq", 0) + 1
+        oid = self.d["seq"]
         f.append({"t": int(now().timestamp() * 1000), "coin": coin, "side": "B" if dq > 0 else "A",
-                  "px": round(px, 8), "sz": round(abs(dq), 8), "fee": round(fee, 6), "m": self.d["seq"]})
+                  "px": round(px, 8), "sz": round(abs(dq), 8), "fee": round(fee, 6), "m": oid, "oid": oid, "tid": oid})
         del f[:-300]
+        self.last_oid = oid
+        if cloid:
+            o = self.d.setdefault("orders", {})
+            o[cloid] = {"status": "filled", "coin": coin, "side": "B" if dq > 0 else "A", "orig": abs(dq),
+                        "filled": abs(dq), "oid": oid}
+            for k in list(o)[:-300]:
+                o.pop(k)
         return dq
 
-    def reduce(self, coin: str, dq: float) -> float:
+    def reduce(self, coin: str, dq: float, cloid: str | None = None) -> float:
         """줄이기 전용: 들고 있는 방향의 반대로만, 들고 있는 양까지만. 줄일 포지션이 없으면 거래소처럼 거절."""
         have = self.d["qty"].get(coin, 0.0)
         if not have or have * dq >= 0:
+            if cloid:
+                self.d.setdefault("orders", {})[cloid] = {"status": "reduceOnlyRejected", "coin": coin,
+                                                          "side": "B" if dq > 0 else "A", "orig": abs(dq), "filled": 0.0}
             raise NoPosition(f"{coin} Reduce only order would increase position")
-        return self.order(coin, math.copysign(min(abs(dq), abs(have)), dq))
+        got = math.copysign(min(abs(dq), abs(have)), dq)
+        self.order(coin, got)
+        if cloid:
+            self.d.setdefault("orders", {})[cloid] = {"status": "filled", "coin": coin, "side": "B" if dq > 0 else "A",
+                                                      "orig": abs(dq), "filled": abs(got), "oid": self.last_oid}
+        return got
 
-    def fill_mark(self):
-        """체결 기록 커서(이 뒤의 체결만 fills_after로 읽는다)."""
-        return self.d.get("seq", 0)
+    def order_status(self, cloid: str):
+        return dict(self.d.get("orders", {}).get(cloid) or {}) or None
 
-    def fills_after(self, mark) -> list[dict]:
-        return [{"coin": f["coin"], "sz": f["sz"] if f["side"] == "B" else -f["sz"], "m": f["m"]}
-                for f in self.d.get("fills", []) if f.get("m", 0) > mark]
+    def fills_since(self, ms: int) -> list[dict]:
+        return [f for f in self.d.get("fills", []) if f.get("t", 0) >= ms and "tid" in f]
 
     def fills(self, n: int = 50, since: int = 0) -> list[dict]:
         return [f for f in self.d.get("fills", []) if f.get("t", 0) >= since][-n:][::-1]
@@ -334,6 +350,7 @@ class HLBroker:
         self.info = Info(url, skip_ws=True)
         self.ex = Exchange(wallet, url, account_address=self.address)
         self.live = True
+        self._snap_t = None
         self._meta = self.info.meta()
         self._lev_done: set[str] = set()
         try:   # 통합 계정(unifiedAccount·portfolioMargin)이면 USDC가 현물 쪽에 있고 선물 accountValue는 0으로 나온다
@@ -353,6 +370,7 @@ class HLBroker:
     def positions(self) -> dict[str, float]:
         """필드가 빠지거나 형식이 이상한 응답은 '빈 포지션'이 아니라 조회 실패로 본다."""
         s = self._state()
+        self._snap_t = int(s["time"]) if isinstance(s, dict) and isinstance(s.get("time"), (int, float)) else None
         ap = s.get("assetPositions") if isinstance(s, dict) else None
         if not isinstance(ap, list):
             raise RuntimeError("포지션 응답 형식 이상(assetPositions 없음)")
@@ -373,54 +391,61 @@ class HLBroker:
     def tradable(self) -> set[str]:
         return {a["name"] for a in self._meta["universe"] if not a.get("isDelisted")}
 
-    def order(self, coin: str, dq: float) -> float:
+    def order(self, coin: str, dq: float, cloid: str | None = None) -> float:
         if coin not in self._lev_done:
             self.ex.update_leverage(EXCH_LEVERAGE, coin, is_cross=True)
             self._lev_done.add(coin)
-        return _filled(coin, self.ex.market_open(coin, dq > 0, abs(dq), None, 0.01, self._cloid()), dq)
+        r = self.ex.market_open(coin, dq > 0, abs(dq), None, 0.01, self._cl(cloid))
+        return self._got(coin, r, dq)
 
-    def _cloid(self):
-        """주문마다 고유 번호를 붙여 둔다(응답이 사라져도 order_filled로 그 주문의 최종 체결량을 확인)."""
-        import secrets
-        from hyperliquid.utils.types import Cloid
-        self.last_ref = "0x" + secrets.token_hex(16)
-        return Cloid.from_str(self.last_ref)
-
-    def order_filled(self, ref: str) -> float | None:
-        """고유 번호로 주문 최종 체결량(부호 포함). 아직 끝나지 않았거나 응답이 이상하면 None, 거래소에 없는 주문이면 0."""
-        from hyperliquid.utils.types import Cloid
-        r = self.info.query_order_by_cloid(self.address, Cloid.from_str(ref))
-        if not isinstance(r, dict):
-            return None
-        if r.get("status") == "unknownOid":
-            return 0.0
-        o = (r.get("order") or {})
-        if o.get("status") in (None, "open", "triggered"):
-            return None
-        od = o.get("order") or {}
-        try:
-            got = float(od["origSz"]) - float(od["sz"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        return got if od.get("side") == "B" else -got
-
-    def reduce(self, coin: str, dq: float) -> float:
+    def reduce(self, coin: str, dq: float, cloid: str | None = None) -> float:
         """줄이기 전용(reduce-only IOC). 방향은 봇이 정한다(SDK market_close는 자기 조회로 방향을 정해 지연된 조회에 속을 수 있음).
         줄일 포지션이 없으면 거래소가 거절 → NoPosition."""
         px = self.ex._slippage_price(coin, dq > 0, 0.01)
-        r = self.ex.order(coin, dq > 0, abs(dq), px, {"limit": {"tif": "Ioc"}}, reduce_only=True, cloid=self._cloid())
+        r = self.ex.order(coin, dq > 0, abs(dq), px, {"limit": {"tif": "Ioc"}}, reduce_only=True, cloid=self._cl(cloid))
+        return self._got(coin, r, dq)
+
+    @staticmethod
+    def _cl(cloid):
+        """실행기가 원장에 먼저 적어 둔 주문 고유 번호(SDK 자동 재시도는 쓰지 않는다)."""
+        if not cloid:
+            return None
+        from hyperliquid.utils.types import Cloid
+        return Cloid.from_str(cloid)
+
+    def _got(self, coin, r, dq):
+        try:
+            st = r["response"]["data"]["statuses"][0]
+            self.last_oid = (st.get("filled") or st.get("resting") or {}).get("oid")
+        except (KeyError, IndexError, TypeError, AttributeError):
+            self.last_oid = None
         return _filled(coin, r, dq)
 
-    def fill_mark(self):
-        return int(time.time() * 1000)
+    def order_status(self, cloid: str):
+        """주문 고유 번호로 조회 → {status, coin, side, orig, filled, oid}. 거래소에 없으면 'unknownOid'(모름으로 판정)."""
+        from hyperliquid.utils.types import Cloid
+        r = self.info.query_order_by_cloid(self.address, Cloid.from_str(cloid))
+        if not isinstance(r, dict):
+            return None
+        if r.get("status") == "unknownOid":
+            return "unknownOid"
+        o = r.get("order") or {}
+        od = o.get("order") or {}
+        try:
+            return {"status": o.get("status"), "coin": od["coin"], "side": od["side"], "orig": od["origSz"],
+                    "filled": float(od["origSz"]) - float(od["sz"]), "oid": od.get("oid")}
+        except (KeyError, TypeError, ValueError):
+            return None
 
-    def fills_after(self, mark) -> list[dict]:
-        """mark(밀리초) 뒤 이 계좌의 모든 체결(내 주문·청산·자동 상계 포함). 실패하면 예외."""
-        raw = self.info.user_fills_by_time(self.address, int(mark) + 1)
+    def snapshot_time(self):
+        return self._snap_t
+
+    def fills_since(self, ms: int) -> list[dict]:
+        """ms(거래소 시각) 이후 이 계좌의 모든 체결(내 주문·수동 주문·강제 청산). 실패하면 예외."""
+        raw = self.info.user_fills_by_time(self.address, int(ms))
         if not isinstance(raw, list):
             raise RuntimeError("체결 기록 응답 형식 이상")
-        return [{"coin": f["coin"], "sz": float(f["sz"]) * (1 if f["side"] == "B" else -1), "m": int(f["time"])}
-                for f in raw if int(f["time"]) > mark]
+        return raw
 
     def _fills_since(self, since: int) -> list[dict]:
         raw = self.info.user_fills_by_time(self.address, since) if since else self.info.user_fills(self.address)
@@ -562,38 +587,38 @@ def to_orphan(st: dict, bk: dict) -> None:
 
 
 def start_flatten(st: dict, why: str) -> None:
-    """계좌 전체 정리 시작: 모든 전략 몫을 '정리 중'으로, 새 진입 금지. 실제 0 확인 뒤에 끝난다."""
+    """계좌 전체 정리 시작: 모든 전략 몫을 '정리 중'으로, 새 진입 금지. 주문 원장에 바로 기록(증가 금지·세대 증가·청산 요청).
+    실제 0이 확인되기 전에는 끝나지 않는다."""
     for bk in st.get("book", {}).values():
         to_exit(st, bk, list(bk.get("hold") or {}), why)
     st["flatten"] = why
-    s = st.get("settle")
-    if s:
-        _settle_cut(st, s)
+    try:
+        s = order_engine.open_store(st)
+        t = now().isoformat(timespec="seconds")
+        with s.tx() as db:
+            ep = s.state()["epoch"] + 1
+            s.set_state(db, flatten=why, epoch=ep, killed=st.get("killed"))
+            db.execute("INSERT OR IGNORE INTO exits(account, exit_id, scope, phase, origin_epoch, reason, created_at) "
+                       "VALUES(?,?,?,?,?,?,?)", (s.account, f"flat:{ep}", "account", "ACTIVE", ep, why[:200], t))
+            s.event(db, None, "flatten_requested", t, cause=why[:200])
+        s.close()
+    except LedgerError as e:
+        note(st, f"주문 원장에 전부 정리 요청을 적지 못함({e}) — 장부에는 적음, 계속 정리")
     note(st, f"{why} — 전부 정리 시작(거래소에서 0이 확인될 때까지 계속 추적)")
 
 
-def _settle_cut(st: dict, s: dict) -> None:
-    """주문 결과 확인 대기(settle)를 끝내고 그 코인별 기록을 정리 추적(pending)으로 넘긴다."""
-    t = now().isoformat(timespec="seconds")
-    pend = st.setdefault("pending", {})
-    for c, r in (s.get("recs") or {}).items():
-        if r["lo"] or r["hi"] or r["unk"]:
-            pend.setdefault(c, {"since": t, "tries": 0})["rec"] = r
-    st.pop("settle", None)
-    st.pop("settle_warned", None)
-
-
 def blocked(st: dict) -> str:
-    """새 진입·다시 맞추기를 막아야 하는 이유(없으면 빈 글)."""
+    """새 진입·다시 맞추기를 막아야 하는 이유(없으면 빈 글). 작은 잔여도 예외 없이 막는다."""
     if st.get("settle"):
         return "지난 주문 결과(포지션) 확인 전"
     if st.get("flatten"):
         return "전부 정리 확인 전"
+    if st.get("ledger_block"):
+        return st["ledger_block"]
     pend = st.get("pending") or {}
-    big = [c for c, p in pend.items() if p.get("usd") is None or p["usd"] >= MIN_ORDER]
-    new = [c for c in exits(st) if c not in pend]
-    if big or new:
-        return "정리 확인 전: " + ", ".join(sorted(set(big + new))[:6])
+    left = sorted(set(pend) | set(exits(st)))
+    if left:
+        return "정리 확인 전: " + ", ".join(left[:6])
     return ""
 
 
@@ -613,356 +638,209 @@ def _drop_exit(st: dict, c: str) -> None:
     (st.get("orphan") or {}).pop(c, None)
 
 
-# ---- 주문 결과와 거래소 조회 대조
-# 코인마다 기록(rec): base=주문 전 수량, lo~hi=지금 있어야 할 수량 범위, unk=응답 없는 주문이 있음, inc=그 주문이 포지션을 늘리는 쪽,
-# mark=주문 전 체결 기록 커서(브로커가 체결 기록을 주면), obs=같은 조회 값이 이어진 기록.
-# 원칙: 체결 응답·분명한 거절로 정해진 수량은 조회 한두 번으로 뒤집지 않는다. 같은 값이 5분 넘게·3번 이상 이어질 때만
-# 그 값을 따르고 알린다. 응답 없는 매수는 주문 전 값이 계속 보여도 '안 샀다'로 보지 않는다(체결 기록이 있으면 그것으로 확정).
-CONFIRM_MIN, CONFIRM_N = 5, 3
-WARN_MIN = (30, 120, 720)
-FILL_LAG_MIN = 15                # 응답 없는 매수를 '안 채워짐'으로 볼 때: 체결 기록·조회가 모두 그대로인 채 지나야 하는 시간(분)        # 확인 대기 알림을 다시 보내는 경과 시간(분)
-
-
-def _rec(base: float, mark=None) -> dict:
-    return {"base": base, "lo": base, "hi": base, "unk": False, "inc": False, "mark": mark}
-
-
-def _apply(rec: dict, q: float, got: float | None = None, err: Exception | None = None, reduce: bool = False,
-           ref: str | None = None, t: datetime | None = None) -> None:
-    """주문 하나의 결과를 기록에 더한다. ops=[고유 번호, 체결량(모르면 None)]."""
-    rec.pop("obs", None)
-    ops = rec.setdefault("ops", [])
-    if err is None:
-        rec.pop("viaf", None)                    # 체결 응답이 가장 확실: 체결 기록으로 정한 값보다 우선
-        if reduce and abs(got) < 1e-12:
-            rec["lo"] = rec["hi"] = 0.0           # 줄이기 전용이 하나도 안 채워짐 = 줄일 포지션이 없음
-            rec["unk"] = False
-            ops.clear()
-        elif reduce and rec["hi"] - rec["lo"] > 1e-12:
-            # 수량이 불확실한 채로 줄이기 전용을 냈고 응답이 옴: 0을 넘어 반대로 갈 수 없으니 남은 양은 0 ~ (최대 - 체결)
-            sgn = -1.0 if q > 0 else 1.0
-            lo, hi = sorted(v if v * sgn > 0 else 0.0 for v in (rec["lo"] + got, rec["hi"] + got))
-            rec.update({"lo": lo, "hi": hi, "unk": False})
-            ops.clear()
-        else:
-            rec["lo"] += got
-            rec["hi"] += got
-            ops.append([None, got])
-    elif isinstance(err, NoPosition):
-        rec["lo"] = rec["hi"] = 0.0
-        rec["unk"] = False
-        ops.clear()
-    elif isinstance(err, (Rejected, ValueError)):
-        pass                                     # 분명한 거절: 그대로
-    else:                                        # 응답 없음: 0 ~ 주문량 사이 어딘가
-        rec["lo"], rec["hi"] = min(rec["lo"], rec["lo"] + q), max(rec["hi"], rec["hi"] + q)
-        rec["unk"] = True
-        rec["inc"] = rec["inc"] or not reduce
-        rec["at"] = (t or now()).isoformat(timespec="seconds")
-        ops.append([ref, None])
-
-
-def _ref(b):
-    """방금 낸 주문의 고유 번호(브로커가 주면)."""
-    return getattr(b, "last_ref", None)
-
-
-def _send(b, fn, c: str, q: float):
-    try:
-        b.last_ref = None
-    except Exception:  # noqa: BLE001
-        pass
-    return fn(c, q)
-
-
-def _fills_of(b, coin: str, mark) -> float | None:
-    """mark 뒤 체결 합계. 기록 API가 없거나 실패하면 None. 빈 목록은 0(= '체결 없음'의 증거가 아니라 '증거 없음'으로 쓴다)."""
-    f = getattr(b, "fills_after", None)
-    if f is None or mark is None:
-        return None
-    try:
-        return sum(x["sz"] for x in f(mark) if x["coin"] == coin)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _status_of(b, rec: dict, t: datetime) -> float | None:
-    """응답 없는 주문을 고유 번호로 조회해 모두 끝났으면 base + 체결 합계(1분 지난 뒤부터)."""
-    f = getattr(b, "order_filled", None)
-    ops = rec.get("ops") or []
-    if f is None or not rec.get("at") or t - datetime.fromisoformat(rec["at"]) < timedelta(minutes=1):
-        return None
-    total = rec["base"]
-    for ref, got in ops:
-        if got is None:
-            if not ref:
-                return None
-            try:
-                got = f(ref)
-            except Exception:  # noqa: BLE001
-                return None
-            if got is None:
-                return None
-        total += got
-    return total
-
-
-def _steady(rec: dict, a: float, t: datetime, lot: float) -> bool:
-    """같은 조회 값이 CONFIRM_MIN분 넘게, CONFIRM_N번 이상 이어졌나(값이 바뀌면 처음부터)."""
-    o = rec.get("obs")
-    if o and abs(o[0] - a) < lot / 2:
-        o[2] += 1
-    else:
-        o = rec["obs"] = [a, t.isoformat(timespec="seconds"), 1]
-    return o[2] >= CONFIRM_N and t - datetime.fromisoformat(o[1]) > timedelta(minutes=CONFIRM_MIN)
-
-
-def _pin(rec: dict, v: float, **kw) -> None:
-    rec.update({"lo": v, "hi": v, "unk": False, **kw})
-    rec["ops"] = []
-    rec.pop("obs", None)
-
-
-def judge(st: dict, rec: dict, coin: str, a: float, lot: float, b, t: datetime) -> tuple[float, bool]:
-    """(믿을 수량, 조회 값을 믿어도 되나). 못 믿으면 믿을 수량은 기록의 범위 중 포지션이 가장 큰 쪽(정리는 줄이기 전용이라 안전).
-    확정 순서: 주문 고유 번호 조회(최종 상태) > 체결 응답 > 체결 기록(0이 아닌 값만) > 같은 조회 값이 5분·3번 이어짐.
-    빈 체결 기록은 '안 채워짐'의 증거로 쓰지 않는다(기록이 늦게 올라올 수 있음)."""
-    if rec["unk"]:
-        v = _status_of(b, rec, t)
-        if v is not None:
-            _pin(rec, v, viaf=True)              # 주문 최종 상태로 확정: 옛 조회로 뒤집지 않는다
-    f = _fills_of(b, coin, rec.get("mark"))
-    fv = rec["base"] + f if f is not None and abs(f) >= lot / 2 else None
-    if fv is not None and (rec["unk"] or rec.get("viaf")) and rec["lo"] - lot / 2 <= fv <= rec["hi"] + lot / 2:
-        _pin(rec, fv, viaf=True)                 # 응답 없는 주문을 체결 기록으로 확정(조회가 옛 값이어도 이 값을 지킨다)
-    point = not rec["unk"] and rec["hi"] - rec["lo"] < lot / 2
-    if point and abs(a - rec["lo"]) < lot / 2:
-        rec.pop("obs", None)
-        return a, True
-    if fv is not None and abs(a - fv) < lot / 2:
-        _pin(rec, a, base=a)                     # 조회와 체결 기록이 같은 값(수동 주문·강제 청산 등도 여기서 반영)
-        return a, True
-    if rec["unk"] and abs(a - rec["base"]) < lot / 2:
-        rec.pop("obs", None)
-        if rec["inc"] and f is not None and abs(f) < lot / 2:
-            # 응답 없는 매수: 체결 기록(작동 중)도 비어 있고 조회도 주문 전 값 — 두 가지가 주문 뒤 FILL_LAG_MIN분 넘게, 3번 이상 같으면 안 채워짐
-            q = rec["quiet"] = (rec.get("quiet") or 0) + 1
-            if q >= CONFIRM_N and t - datetime.fromisoformat(rec["at"]) >= timedelta(minutes=FILL_LAG_MIN):
-                note(st, f"{coin} 응답 없던 주문: {FILL_LAG_MIN}분 넘게 체결 기록·포지션 조회 모두 변화 없음 — 안 채워진 것으로 봄")
-                _pin(rec, rec["base"])
-                return a, True
-            return max(rec["lo"], rec["hi"], key=abs), False
-        rec.pop("quiet", None)
-        if not rec["inc"]:                       # 응답 없는 '줄이기' 뒤 주문 전 값 그대로: 안 줄었다고 보고 다시 줄인다(줄이기 전용이라 안전)
-            _pin(rec, rec["base"])
-            return rec["base"], False
-        return max(rec["lo"], rec["hi"], key=abs), False
-    rec.pop("quiet", None)
-    if _steady(rec, a, t, lot):
-        if point and (f is not None or rec.get("viaf")):
-            # 체결 응답·체결 기록으로 확정된 수량과 조회가 계속 다름: 조회를 따르지 않고(옛 조회일 수 있음) 알리고 계속 막는다
-            if not rec.get("warned"):
-                rec["warned"] = True
-                note(st, f"{coin} 거래소 조회({a:g})가 확정된 주문 결과({rec['lo']:g})와 {CONFIRM_MIN}분 넘게 다름 — 새 진입을 막고 계속 확인. 직접 확인 필요")
-            return rec["lo"], False
-        if not (rec["lo"] - lot / 2 <= a <= rec["hi"] + lot / 2):
-            note(st, f"{coin} 거래소 조회({a:g})가 주문 결과({rec['lo']:g}~{rec['hi']:g})와 {CONFIRM_MIN}분 넘게 다르게 이어져 그 값을 따름 — 직접 확인 필요")
-        _pin(rec, a, base=a)
-        return a, True
-    return max(rec["lo"], rec["hi"], key=abs), False
-
-
 def _retry_at(t: datetime, tries: int) -> str:
     mins = SLOW_RETRY_MIN if tries >= MAX_TRIES else 2 ** (tries - 1)
     return (t + timedelta(minutes=mins)).isoformat(timespec="seconds")
 
 
-def _mark(b):
-    f = getattr(b, "fill_mark", None)
-    try:
-        return f() if f else None
-    except Exception:  # noqa: BLE001
-        return None
+def _engine(st: dict, b, t: datetime | None = None):
+    """주문 원장 실행기. 원장에 남은 정지·전부 정리 의도가 장부(JSON)에 없으면 되살린다(JSON을 잃어도 풀리지 않게)."""
+    e = order_engine.Engine(st, b, t or now(), note)
+    ast = e.store.state()
+    if ast["killed"] and not st.get("killed"):
+        st["killed"] = ast["killed"]
+        note(st, "주문 원장에 정지가 남아 있어 장부에 되살림")
+    if ast["flatten"] and not st.get("flatten"):
+        st["flatten"] = ast["flatten"]
+        for bk in st.get("book", {}).values():
+            to_exit(st, bk, list(bk.get("hold") or {}), ast["flatten"])
+        note(st, "주문 원장에 전부 정리 요청이 남아 있어 장부에 되살림")
+    return e
 
 
-def settle_now(st: dict, b, t: datetime | None = None) -> bool:
-    """주문 뒤 포지션 확인이 밀려 있으면 지금 확인해서 장부를 맞춘다(모든 코인이 주문 결과와 맞아야). 성공하면 True."""
-    if not st.get("settle"):
+def _block_reason(e) -> str:
+    why = e.clear()
+    return "" if why in ("정지", "전부 정리 확인 전") else why
+
+
+def settle_now(st: dict, b, t: datetime | None = None, e=None) -> bool:
+    """다시 맞추기 주문들이 모두 장부 반영(RECONCILED)되고 어떤 코인에도 미확정·불일치가 없으면 전략 장부를 실제 수량으로 나눈다."""
+    s = st.get("settle")
+    if not s:
         return True
-    t = t or now()
-    s = st["settle"]
-    try:
-        snap = b.positions()
-    except Exception as e:  # noqa: BLE001
-        if not st.get("settle_warned"):
-            st["settle_warned"] = True
-            note(st, f"주문 뒤 포지션 확인 실패 — 확인될 때까지 새 진입을 막음: {e}")
+    if e is None:
+        e = _engine(st, b, t)
+        if not e.refresh():
+            return False
+    rev = s.get("rev")
+    mine = [o for o in e.store.orders() if o["intent_id"].startswith(f"r{rev}:")]
+    if any(o["phase"] in LIVE_PHASES for o in mine) or e.unresolved or e.waiting or e.diff:
         return False
-    after, bad = {}, []
-    for c in set(s.get("recs", {})) | set(snap):
-        lot = 10 ** -s.get("dec", {}).get(c, 6)
-        rec = s.setdefault("recs", {}).setdefault(c, _rec(0.0))
-        v, ok = judge(st, rec, c, snap.get(c, 0.0), lot, b, t)
-        after[c] = v
-        if not ok:
-            bad.append(f"{c} 조회 {snap.get(c, 0.0):g} / 주문 결과 {rec['lo']:g}~{rec['hi']:g}")
-    if bad:
-        age = t - datetime.fromisoformat(s.get("at") or t.isoformat())
-        lvl = 1 + sum(age >= timedelta(minutes=m) for m in WARN_MIN)
-        if lvl > int(st.get("settle_warned") or 0):
-            st["settle_warned"] = lvl
-            when = f"{int(age.total_seconds() // 60)}분째 " if lvl > 1 else ""
-            note(st, f"{when}주문 뒤 포지션 조회가 주문 결과와 다름 — 맞을 때까지 장부를 바꾸지 않고 새 진입을 막음: " + "; ".join(bad)[:300]
-                 + (" · 거래소 화면에서 직접 확인 필요(풀려면 '전부 정리': 줄이기 전용으로 확인하며 닫음)" if lvl > 1 else ""))
-        return False
-    _settle(st, {c: v for c, v in after.items() if v})
+    _settle(st, e.positions())
     return True
 
 
-def _scan_due(st: dict, t: datetime) -> bool:
-    """정지 중(계속)·최근 정리한 코인(1시간)은 10분마다 실제 잔량을 대조한다. 조회 실패면 다음 분에 다시."""
-    st["audit"] = {c: u for c, u in (st.get("audit") or {}).items() if t < datetime.fromisoformat(u)}
-    if not st.get("killed") and not st["audit"]:
+def _flat_done(st: dict, e) -> bool:
+    if e.live_orders() or e.unresolved or e.waiting or e.diff or e.snap is None:
         return False
-    last = st.get("kill_scan")
-    return not last or t >= datetime.fromisoformat(last) + timedelta(minutes=10)
+    if any(v for v in e.verified().values()) or any(abs(q) > 0 for q in e.snap.values()):
+        return False
+    # 전부 정리 요청 뒤에 찍힌 조회여야 한다(지연된 옛 조회의 0으로 끝내지 않음)
+    seen = e.snap_time if e.snap_time is not None else int(e.t.timestamp() * 1000)
+    for x in e.store.exits():
+        try:
+            asked = int(datetime.fromisoformat(x["created_at"]).timestamp() * 1000)
+        except (TypeError, ValueError):
+            return False
+        if seen < asked:
+            return False
+    return True
 
 
 def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, force: bool = False) -> list[str]:
-    """매 분(정지 중에도): 정리 중인 코인을 거래소 포지션과 맞춘다. 반환: 주문 낸 코인.
-    - 계좌 전체 정리(잔고 하한·수동 전부 정리): 모든 포지션을 0으로(줄이기 전용). 주문 결과 확인 대기 중이어도 바로 한다.
-    - 전략 하나 정리: 남은 전략 hold 합까지만 줄인다(상계). 포지션을 늘리는 주문은 내지 않는다.
-    - 조회 값이 주문 결과와 다르면 믿지 않는다(judge). 정리는 주문 결과 쪽 수량으로 줄이기 전용을 내고(없으면 거래소가 거절 = 0 확답),
-      장부에서 지우는 것은 조회와 주문 결과가 맞을 때만.
-    - 실패·부분 체결은 남은 양을 그대로 들고 1·2·4·8분 뒤 다시, 5번 넘으면 1시간마다(알림 유지)."""
+    """매 분(정지·멈춤 중에도): 주문 원장 대조 → 다시 맞추기 장부 반영 → 정리 요청 처리. 반환: 주문 낸 코인.
+    - 주문 결과를 모르는 코인은 같은 주문을 다시 내지 않는다(주문 번호로 조회만). 전부 정리 중이면 가능한 최대 수량을
+      줄이기 전용으로 한 번만 낸다(실제 양까지만 체결, 반대 포지션 없음).
+    - 전략 하나 정리: 새 축소량 = min(정리 몫 E, 실제 Q − 다른 전략 몫 K) (진행 중인 축소가 있으면 0). 늘리는 주문은 없다.
+    - 끝났다고 보는 것은 원장 대조가 끝나고(미확정 없음) 마지막 확인 수량이 0(또는 남은 전략 몫)일 때뿐이다. 작은 잔여도 계속 추적."""
     t = t or now()
-    if not st.get("flatten") and not settle_now(st, b, t):
-        return []
-    ex = exits(st)
-    flat = st.get("flatten")
-    pend = st.setdefault("pending", {})
-    if not ex and not flat and not pend:
-        if not _scan_due(st, t):
-            return []
-        try:
-            held, dec = b.positions(), b.sz_decimals()
-        except Exception:  # noqa: BLE001
-            return []                                         # 실패: 주기를 갱신하지 않아 다음 분에 다시
-        st["kill_scan"] = t.isoformat(timespec="seconds")
-        want = {} if st.get("killed") else intent(st)
-        left = []
-        for c, q in held.items():
-            if c not in (st.get("audit") or {}) and not st.get("killed"):
-                continue
-            i = want.get(c, 0.0)
-            x = q - i if (i and q * i > 0 and abs(q) > abs(i)) else (q if not (i and q * i > 0) else 0.0)
-            if abs(x) >= 10 ** -dec.get(c, 6):
-                left.append(c)
-                st.setdefault("orphan", {})[c] = x
-        if not left:
-            return []
-        if st.get("killed"):
-            start_flatten(st, f"정지 중인데 거래소에 포지션이 남아 있음({', '.join(left)})")
-        else:
-            note(st, f"정리했던 코인에 포지션이 다시 보임({', '.join(left)}) — 다시 정리")
-        ex, flat = exits(st), st.get("flatten")
     try:
-        held = b.positions()
-        mids = mids or b.mids()
-        dec = b.sz_decimals()
-    except Exception as e:  # noqa: BLE001
-        if not st.get("pos_fail"):
-            st["pos_fail"] = t.isoformat(timespec="seconds")
-            note(st, f"포지션 조회 실패 — 정리 확인을 미루고 새 진입을 막음: {e}")
+        e = _engine(st, b, t)
+    except LedgerError as err:
+        st["ledger_block"] = f"주문 원장 이상: {err}"
+        if st.get("ledger_err") != str(err):
+            st["ledger_err"] = str(err)
+            note(st, f"[확인 필요] 주문 원장을 믿을 수 없음 — 주문을 내지 않음: {err}")
         return []
-    st.pop("pos_fail", None)
+    st.pop("ledger_err", None)
+    if not e.refresh():
+        st["ledger_block"] = "포지션 조회 실패"
+        sent = []
+        if st.get("flatten"):
+            # 포지션 조회가 안 돼도 전부 정리는 멈추지 않는다: 마지막 확인 수량을 줄이기 전용으로 세대마다 한 번(반대 포지션 불가)
+            ep = e.store.state()["epoch"]
+            for c, n in e.verified().items():
+                if n and not e.live_orders(c) and e.send(c, -n * e.lot(c), True, f"flat:{ep}:{c}:blind:{n}", "flatten",
+                                                         reason=st["flatten"]):
+                    sent.append(c)
+        e.store.close()
+        return sent
+    settle_now(st, b, t, e)
+    sent = _exits(st, e, mids, t, force)
+    if sent:                                   # 보낸 결과를 바로 다시 대조(거래소가 이미 반영했으면 이번 분에 끝난다)
+        e.store.close()
+        e = _engine(st, b, t)
+        if e.refresh():
+            settle_now(st, b, t, e)
+            _exits(st, e, mids, t, force, send=False)
+    if st.get("flatten") and _flat_done(st, e):
+        for bk in st.get("book", {}).values():
+            bk["exit"] = {}
+        st.pop("flatten", None)
+        st.pop("orphan", None)
+        st["pending"] = {}
+        with e.store.tx() as db:
+            e.store.set_state(db, flatten=None)
+            db.execute("UPDATE exits SET phase='DONE', done_at=? WHERE account=? AND scope='account' AND phase!='DONE'",
+                       (t.isoformat(timespec="seconds"), e.store.account))
+            e.store.event(db, None, "flatten_done", t.isoformat(timespec="seconds"), cause="원장 대조 끝, 모든 포지션 0")
+        note(st, "전부 정리 확인(거래소 포지션 0, 미확정 주문 없음)")
+    st["ledger_block"] = _block_reason(e)
+    for k in [k for k, bk in st.get("book", {}).items() if bk.get("drop") and not bk.get("exit") and not bk.get("hold")]:
+        st["book"].pop(k)
+    e.store.close()
+    if sent:
+        b.save()
+    return sent
+
+
+def _exits(st: dict, e, mids: dict | None, t: datetime, force: bool, send: bool = True) -> list[str]:
+    flat = st.get("flatten")
+    ver = e.verified()
+    snap = e.snap or {}
     want = {} if flat else intent(st)
+    ex = exits(st)
+    pend = st.setdefault("pending", {})
+    epoch = e.store.state()["epoch"]
+    coins = set(ex) | set(pend)
+    if flat:
+        coins |= set(ver) | {c for c, q in snap.items() if q} | set(e.unresolved) | set(e.diff) \
+            | {o["coin"] for o in e.live_orders()}
     sent = []
-    for c in sorted(set(ex) | set(pend) | (set(held) if flat else set())):
-        nd = dec.get(c, 6)
-        lot = 10 ** -nd
-        i = want.get(c, 0.0)
-        p = pend.get(c)
-        snap = held.get(c, 0.0)
-        if p and p.get("rec"):
-            a, trusted = judge(st, p["rec"], c, snap, lot, b, t)
+    for c in sorted(coins):
+        lot = e.lot(c)
+        live_c = e.live_orders(c)
+        if c in e.unresolved or c in e.diff:
+            if c in e.unresolved:
+                lo, hi = e.unresolved[c]
+            else:
+                lo = hi = e.diff[c][0]
+            if flat and send and not any(o["reduce_only"] for o in live_c if o["phase"] != "FINAL_PENDING") and lo * hi >= 0:
+                n = hi if hi > 0 else lo                      # 방향이 확실할 때만: 가능한 최대 수량을 줄이기 전용으로 한 번
+                if n and e.send(c, -n * lot, True, f"flat:{epoch}:{c}:max:{n}", "flatten", reason=flat):
+                    sent.append(c)
+            elif flat and lo * hi < 0:
+                e.alert(f"coin:{c}:dir", f"{c} 가능한 수량이 롱·숏 양쪽에 걸침({lo * lot:g}~{hi * lot:g}) — 추정 주문 금지, 직접 확인 필요")
+            pend.setdefault(c, {"since": t.isoformat(timespec="seconds"), "tries": 0})
+            continue
+        if c in e.waiting or live_c:
+            pend.setdefault(c, {"since": t.isoformat(timespec="seconds"), "tries": 0})
+            continue
+        v = ver.get(c, 0)
+        i = round(want.get(c, 0.0) / lot)
+        sides = {math.copysign(1, h["qty"]) for bk in st.get("book", {}).values()
+                 for part in ("hold", "exit") for cc, h in (bk.get(part) or {}).items() if cc == c and h["qty"]}
+        if flat:
+            n = v
+        elif len(sides) > 1:
+            # 서로 반대 방향 전략이 상계된 코인: 어느 쪽 몫인지 분명하지 않아 자동 정리하지 않는다(다른 전략 몫 보호)
+            e.alert(f"coin:{c}:net", f"{c} 서로 반대 방향 전략이 상계돼 있어 전략 정리량을 정할 수 없음 — 자동 정리하지 않음, 대조 필요")
+            pend.setdefault(c, {"since": t.isoformat(timespec="seconds"), "tries": 0})
+            continue
         else:
-            a, trusted = snap, True
-            if c in ex and not flat and p is None and abs(snap) < lot and abs(ex[c]) >= lot:
-                trusted = False                               # 주문 전인데 이미 0으로 보임: 확인 주문(줄이기 전용)으로 확답을 받는다
-                a = ex[c] + i
-        if a and i and a * i > 0:
-            excess = a - i if abs(a) > abs(i) else 0.0
-        else:
-            excess = a                                  # 원하는 양이 0이거나 반대 방향이면 0까지만(줄이기 전용)
-        e = ex.get(c, 0.0)
-        if not flat:                                   # 전략 정리는 정리 중인 몫까지만(설명 안 되는 포지션은 다시 맞추기가 다룬다)
-            excess = math.copysign(min(abs(excess), abs(e)), excess) if e and e * excess > 0 else 0.0
-        if abs(excess) < lot:
-            if not trusted:                            # 주문 결과로는 끝났지만 조회가 아직 다름: 지우지 않고 다시 확인
-                continue
-            if i and (a * i <= 0 or abs(a) < abs(i) - lot):
-                f = max(0.0, a / i) if a * i > 0 else 0.0    # 남은 전략 몫이 실제보다 크면 장부를 실제에 맞춰 줄인다(늘리는 주문 대신)
+            E = round(ex.get(c, 0.0) / lot)
+            K = i if i * v > 0 else 0
+            room = abs(v) - abs(K)
+            n = 0
+            if v and E and E * v > 0 and room > 0:
+                n = int(math.copysign(min(abs(E), room), v))
+                if abs(E) > room:
+                    _scale_exit(st, c, room / abs(E))        # 실제로 남은 것보다 큰 정리 몫은 실제에 맞춰 줄인다
+            if i and (v * i <= 0 or abs(v) < abs(i)):
+                f = max(0.0, v / i) if v * i > 0 else 0.0     # 남은 전략 몫이 실제보다 크면 장부를 실제에 맞춰 줄인다
                 for bk in st.get("book", {}).values():
                     h = (bk.get("hold") or {}).get(c)
                     if h:
                         h["qty"] *= f
                         if abs(h["qty"]) < 1e-12:
                             bk["hold"].pop(c)
+        if not n:
             if c in ex or c in pend:
-                note(st, f"{c} 정리 확인(거래소 남은 양 {a:g}, 원하는 양 {i:g})")
-                if not st.get("killed"):
-                    st.setdefault("audit", {})[c] = (t + timedelta(hours=1)).isoformat(timespec="seconds")
+                note(st, f"{c} 정리 확인(마지막 확인 수량 {v * lot:g}, 원하는 양 {i * lot:g})")
             _drop_exit(st, c)
             pend.pop(c, None)
             continue
-        if e and e * excess > 0 and abs(excess) < abs(e):
-            _scale_exit(st, c, excess / e)             # 일부 체결된 만큼 정리 중인 몫을 줄인다(남은 몫은 계속 추적)
-        elif not e:
-            st.setdefault("orphan", {})[c] = excess    # 장부에 없던 포지션도 추적
         p = pend.setdefault(c, {"since": t.isoformat(timespec="seconds"), "tries": 0})
-        p.update({"qty": excess, "usd": round(abs(excess * mids.get(c, 0.0)), 2) if mids.get(c) else None})
-        if p.get("rec") and p["rec"]["unk"] and not (flat and p["rec"]["inc"]):
-            continue                                   # 응답 없는 주문의 결과를 모르는 동안 다시 내지 않는다(응답 없는 매수 뒤 전부 정리는 줄이기 전용으로 바로)
-        if p.get("wait") and t < datetime.fromisoformat(p["wait"]):
-            continue                                   # 불확실한 양을 줄이기 전용으로 이미 냄: 조회로 확인될 때까지 잠깐 기다림
-        if not force and p.get("next") and t < datetime.fromisoformat(p["next"]):
-            continue
-        q = _trunc(-excess, nd)
-        if not q:
+        p.update({"qty": n * lot, "usd": round(abs(n * lot * mids[c]), 2) if mids and mids.get(c) else None})
+        if not send or (not force and p.get("next") and t < datetime.fromisoformat(p["next"])):
             continue
         p["tries"] = 0 if force else p["tries"]
         p["tries"] += 1
         p["next"] = _retry_at(t, p["tries"])
+        r = e.send(c, -n * lot, True, f"exit:{epoch}:{c}:{v}:{p['tries']}:{t.isoformat(timespec='minutes')}",
+                   "flatten" if flat else "exit", reason=flat or "전략 정리")
+        if r is None:
+            continue
         sent.append(c)
-        # 믿을 수 있으면 새 기록, 아니면 기존 기록(범위·체결 기록 커서)을 그대로 이어 쓴다(옛 주문의 체결을 놓치지 않게)
-        rec = p["rec"] = _rec(a, _mark(b)) if trusted or not p.get("rec") else p["rec"]
-        p.pop("wait", None)
-        try:
-            got = _send(b, b.reduce, c, q)
-            _apply(rec, q, got, reduce=True, t=t)
-            if rec["hi"] - rec["lo"] >= lot / 2:
-                p["wait"] = (t + timedelta(minutes=CONFIRM_MIN + 3)).isoformat(timespec="seconds")
-            p.pop("err", None)
-            if abs(got) < abs(q) - lot / 2 and abs(got) > 1e-12:
-                note(st, f"{c} 정리 일부 체결 {abs(got):g}/{abs(q):g} — 남은 양 계속 추적({p['tries']}번째)")
-        except Exception as err:  # noqa: BLE001
-            _apply(rec, q, err=err, reduce=True, ref=_ref(b), t=t)
-            p["err"] = str(err)[:200]
-            if isinstance(err, NoPosition):
-                continue
+        if r["err"] is not None or r["got"] is None:
+            p["err"] = str(r["err"])[:200]
             if p["tries"] <= MAX_TRIES or p["tries"] % 6 == 0:
-                tail = (f" — 자동 재시도 {MAX_TRIES}번 넘음, 1시간마다 다시 시도. 직접 확인 필요"
-                        if p["tries"] >= MAX_TRIES else f" — {_retry_at(t, p['tries'])[11:16]}(UTC)에 다시")
-                note(st, f"{c} 정리 실패 {p['tries']}번째(남은 {abs(excess):g}, 약 {p['usd'] or 0:.0f}$): {err}{tail}")
-    if sent:
-        b.save()
-    if flat and not pend and not exits(st):
-        st.pop("flatten", None)
-        st.pop("orphan", None)
-        note(st, "전부 정리 확인(거래소 포지션 0)")
-    for k in [k for k, bk in st.get("book", {}).items() if bk.get("drop") and not bk.get("exit") and not bk.get("hold")]:
-        st["book"].pop(k)
+                note(st, f"{c} 정리 주문 {p['tries']}번째 — 결과 {r['state']}: {r['err']}"
+                         + (" (결과를 모름: 같은 주문을 다시 내지 않고 주문 번호로 확인)" if r["state"] == "UNKNOWN" else ""))
+        else:
+            p.pop("err", None)
+            if abs(r["got"]) < abs(n * lot) - lot / 2:
+                note(st, f"{c} 정리 일부 체결 {abs(r['got']):g}/{abs(n * lot):g} — 남은 양 계속 추적")
     return sent
 
 
@@ -1218,77 +1096,84 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         total = {c: v * f for c, v in total.items()}
         scale *= f
     weights = {c: v / eq for c, v in total.items() if eq > 0 and abs(v) > 1e-9}
-    held = b.positions()
-    mk = _mark(b)
-    dec = b.sz_decimals()
-    pend = st.get("pending") or {}
-    # 작은 잔여(10달러 미만)가 정리 중인 코인은 이번 맞추기에서 건드리지 않는다(reconcile이 맡음)
-    skip = set(pend)
-    todo = [x for x in orders(weights, eq, held, mids, b.tradable(), dec) if x[0] not in skip]
-    wq = {k: {c: usd * scale / mids[c] for c, usd in tgt.items() if mids.get(c) and c not in skip}
-          for k, tgt in want.items()}
+    try:
+        e = _engine(st, b)
+    except LedgerError as err:
+        defer(st, f"주문 원장 이상: {err}")
+        return st
+    if not e.refresh() or e.clear():
+        why = e.clear() if e.snap is not None else "포지션 조회 실패"
+        e.store.close()
+        defer(st, why)
+        return st
+    held = e.positions()
+    dec = dict(e.dec)
+    pend: dict = {}
+    skip: set = set()
+    todo = orders(weights, eq, held, mids, b.tradable(), dec)
+    wq = {k: {c: usd * scale / mids[c] for c, usd in tgt.items() if mids.get(c)} for k, tgt in want.items()}
+    with e.store.tx() as db:
+        rev = e.store.state()["plan_rev"] + 1
+        e.store.set_state(db, plan_rev=rev)
     st["settle"] = {"wq": wq, "mids": {c: mids[c] for c in set(total) | set(held) if c in mids},
-                    "touched": [c for c, _, _ in todo], "skip": sorted(skip), "dec": {c: dec.get(c, 6) for c in set(total) | set(held)},
-                    "at": now().isoformat(timespec="seconds")}
-    fails, part = [], []
-    # 주문하지 않는 코인까지 모든 보유 코인의 '있어야 할 수량'을 기록(조회에서 한 코인이 빠져도 장부에서 사라지지 않게)
-    recs = st["settle"]["recs"] = {c: _rec(held.get(c, 0.0), mk) for c in set(held) | set(total)}
+                    "touched": [c for c, _, _ in todo], "skip": [], "dec": {c: dec.get(c, 6) for c in set(total) | set(held)},
+                    "rev": rev, "at": now().isoformat(timespec="seconds")}
+    if st.get("_file"):
+        save_state(st, Path(st["_file"]))      # 보내기 전에 계획을 먼저 저장(중간에 멈춰도 장부 반영이 이어지게)
+    fails, part, nsent = [], [], []
 
     def lot(c):
         return 10 ** -dec.get(c, 6)
 
-    def send(lst, fn):
-        for c, dq in lst:
-            try:
-                got = _send(b, fn, c, dq)
-                _apply(recs[c], dq, got, reduce=fn == b.reduce)
-                if abs(abs(dq) - abs(got)) >= lot(c) / 2:      # 거래소 수량 단위로 비교(한 단위라도 남으면 부분 체결)
-                    part.append(f"{c} {abs(got):g}/{abs(dq):g}")
-            except Exception as e:  # noqa: BLE001
-                _apply(recs[c], dq, err=e, reduce=fn == b.reduce, ref=_ref(b))
-                fails.append(f"{c}: {e}")
+    def send(eng, c, dq, red):
+        r = eng.send(c, dq, red, f"r{rev}:{c}:{'red' if red else 'inc'}", "rebal", leg="red" if red else "inc")
+        if r is None:
+            return None
+        nsent.append(c)
+        if r["got"] is None:
+            fails.append(f"{c}: {r['err']}")
+        elif abs(abs(dq) - abs(r["got"])) >= lot(c) / 2:
+            part.append(f"{c} {abs(r['got']):g}/{abs(dq):g}")
+        return r
     # 1단계: 줄이는 몫만(방향 반전은 0까지), 줄이기 전용
     red = []
     for c, dq, _ in todo:
         have = held.get(c, 0.0)
         if have and dq * have < 0:
             red.append((c, -have if abs(dq) > abs(have) else dq))
-    send(red, b.reduce)
-    held2 = held
-    if red:
-        try:
-            held2 = b.positions()
-        except Exception as e:  # noqa: BLE001
-            held2 = None
-            fails.append(f"줄인 뒤 포지션 확인 실패: {e}")
-        else:
-            for c, dq in red:                      # 줄인 코인은 이 단계의 끝 수량(줄인 뒤 목표)이어야 다음 단계로
-                if abs(held2.get(c, 0.0) - (held.get(c, 0.0) + dq)) >= lot(c) / 2:
-                    fails.append(f"{c}: 줄인 뒤 조회 {held2.get(c, 0.0):g}, 기대 {held.get(c, 0.0) + dq:g}")
-            for c, r in recs.items():              # 모든 코인이 주문 결과와 맞아야(옛 조회·빠진 코인이면 새 진입 없음)
-                if r["unk"] or abs(held2.get(c, 0.0) - r["lo"]) >= lot(c) / 2:
-                    fails.append(f"{c}: 조회 {held2.get(c, 0.0):g}가 주문 결과 {r['lo']:g}와 다름")
-            for c in set(held2) - set(recs):
-                recs[c] = _rec(held2[c], mk)
-    # 2단계: 줄이기가 모두 확인됐을 때만, 지금 포지션 기준으로 새로·더 들어가는 주문(정리 실패·부분 체결이면 이번엔 새 진입 없음)
-    held_back = bool(fails or part)
+    for c, dq in red:
+        send(e, c, dq, True)
+    e.store.close()
+    e = _engine(st, b)
+    ok = e.refresh()
+    # 2단계: 줄이기가 모두 장부 반영되고 계좌에 미확정·불일치가 없을 때만 새로·더 들어가는 주문. 주문마다 직전에 다시 확인하고,
+    # 결과를 모르는 주문이 하나라도 생기면 같은 묶음의 나머지도 멈춘다.
+    held_back = bool(fails or part) or not ok or bool(e.clear())
     inc = []
     if not held_back:
+        held2 = e.positions()
         for c, dq, _ in orders(weights, eq, held2, mids, b.tradable(), dec):
             have = held2.get(c, 0.0)
-            if c not in skip and not (have and dq * have < 0):
+            if not (have and dq * have < 0):
                 inc.append((c, dq))
         st["settle"]["touched"] = sorted(set(st["settle"]["touched"]) | {c for c, _ in inc})
-        for c, _ in inc:
-            recs.setdefault(c, _rec(held2.get(c, 0.0), mk))
-        send(inc, b.order)
+        for c, dq in inc:
+            if e.store.orders(("DISPATCHING", "UNKNOWN", "REVIEW")) or e.unresolved or e.diff or st.get("killed") \
+                    or st.get("flatten"):
+                fails.append(f"{c}: 앞 주문 결과를 몰라 이번 묶음의 남은 진입을 멈춤")
+                break
+            r = send(e, c, dq, False)
+            if r is not None and r["state"] != "FINAL_PENDING":
+                fails.append(f"{c}: 결과를 몰라 남은 진입 멈춤")
+                break
+        e.store.close()
+        e = _engine(st, b)
+        e.refresh()
     b.save()
-    sent_n = len(red) + len(inc)
-    for c in skip & (set(weights) | set(held)):
-        if pend[c].get("usd") is not None:
-            note(st, f"{c}: 작은 잔여 정리 중이라 이번 맞추기에서 뺌")
-    # 전략 장부의 코인 몫 = 목표 × (실제로 든 양 / 합친 목표). 못 산 몫은 장부에 넣지 않고, 못 판 몫은 '정리 중'으로 남긴다.
-    settled = settle_now(st, b)
+    sent_n = len(nsent) + len([f for f in fails if "멈춤" in f])
+    settled = settle_now(st, b, e=e) if e.snap is not None else False
+    st["ledger_block"] = _block_reason(e)
+    e.store.close()
     t = now()
     day = t.strftime("%Y-%m-%d")
     rt = st.get("rebal_try") or {}
@@ -1318,8 +1203,6 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
              + (", 정리가 확인되지 않아 새 진입은 보류" if held_back else "")
              + f" · 잔고 {eq:.0f}$ · {'BTC 상승장' if plans.get('btc_up') else 'BTC 하락장'}"
              + (f" · PC 상한·10배 한도로 목표의 {scale * 100:.0f}%만" if scale < 0.999 else "") + retry)
-    if settled:
-        reconcile(st, b, mids)
     return st
 
 

@@ -82,10 +82,11 @@ def test_rebalance_once_a_day_respects_pause_risk_and_kill(paths, monkeypatch):
     b._mids = {"BTC": 1.0, "ETH": 80.0}
     st["last_day"] = ""
     live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
-    assert st["killed"] and b.positions() == {} and "잔고 하한" in st["log"][-1]["text"]
+    assert st["killed"] and b.positions() == {} and any("잔고 하한" in x["text"] for x in st["log"][-4:])
 
 
 def test_strategies_command_and_closeall_reach_live(paths, tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "CONTROL", tmp_path / "control.json")
     monkeypatch.setattr(C, "LOCK", tmp_path / "state.lock")
     real_lock = C.state_lock
     monkeypatch.setattr(C, "state_lock", lambda path=None, **k: real_lock(path or tmp_path / "state.lock", **k))

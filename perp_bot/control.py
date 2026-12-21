@@ -190,13 +190,38 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
                 + (" (계좌를 똑같이 나눕니다)" if len(sel) > 1 else "") + ". 1~2분 안에 새 목표로 다시 맞춥니다.")
     if kind == "closeall":
         st["mode"] = "pause"
+        try:
+            save_state(st, CONTROL)        # 멈춤을 먼저 저장(정리 중에 프로세스가 멈춰도 새 진입이 다시 시작되지 않게)
+        except Exception:  # noqa: BLE001
+            pass
         multi_msg = ""
         if broker is not None:
             with state_lock():
                 lst = live.load_state()
-                done = live.close_all(lst, broker, "수동 전부 정리")
+                cid = str(cmd.get("id") or "")
+                seen = None
+                if cid:
+                    try:
+                        from .order_engine import open_store
+                        s_ = open_store(lst)
+                        seen = s_.command(cid, "closeall", pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"))
+                        s_.close()
+                    except Exception:  # noqa: BLE001
+                        seen = None
+                if seen is not None:
+                    done = []
+                    multi_msg = f" 전략 운용: 같은 명령을 이미 받음({seen})."
+                else:
+                    done = live.close_all(lst, broker, "수동 전부 정리")
+                    if cid:
+                        try:
+                            s_ = open_store(lst)
+                            s_.command_done(cid, "전부 정리 시작: " + (", ".join(done) or "보낸 주문 없음"))
+                            s_.close()
+                        except Exception:  # noqa: BLE001
+                            pass
                 live.save_state(lst)
-            multi_msg = f" 전략 운용: {', '.join(done) or '정리할 포지션 없음'}."
+            multi_msg = multi_msg or f" 전략 운용: {', '.join(done) or '정리할 포지션 없음'}."
         with state_lock():
             sim = paper.load(state_path, c)
             px = prices() if callable(prices) else (prices or mids(list(sim.pos)))
@@ -527,13 +552,19 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
             with state_lock():
                 lst = live.load_state()
                 mark_ = (lst.get("log") or [None])[-1]
-                eq = broker.equity()
-                bm = broker.mids()
-                live.mark(lst, bm)
-                if not live.kill_check(lst, broker, eq):
-                    live.guard(lst, broker, bm)
+                try:
+                    eq, bm = broker.equity(), broker.mids()
+                except Exception as e:  # noqa: BLE001
+                    eq = bm = None           # 잔고·시세 조회 실패: 손절 판단은 못 해도 원장 대조와 진행 중인 정리는 계속
+                    log.warning("잔고·시세 조회 실패(원장 대조·정리는 계속): %s", e)
+                if bm is not None:
+                    live.mark(lst, bm)
+                    if not live.kill_check(lst, broker, eq):
+                        live.guard(lst, broker, bm)
                 live.reconcile(lst, broker, bm)      # 정지·멈춤 중에도 정리 중인 잔여는 매 분 확인
                 live.save_state(lst)
+            if eq is None:
+                raise RuntimeError("잔고·시세 조회 실패 — 이번 분은 다시 맞추기·기록을 건너뜀")
             if not lst.get("killed") and live.due(lst) and st.get("mode") == "pause":
                 with state_lock():          # 멈춤 중: 자료를 받지 않고 '미룸'만 적는다
                     lst = live.load_state()
