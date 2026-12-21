@@ -19,6 +19,7 @@ Set-Location $Root
 $Schedule = @(
     @{ Name = "PerpBotControl";                Bat = "run_perp_control.bat";     Arg = "";                  Times = @("00:03"); Hours = 1;   Wake = $false; Every = 1; Hidden = $true; Desc = "코인 선물 봇 관리자: 휴대폰 웹앱(🤖 봇 탭)·텔레그램 명령 받기와 상태 올리기(매시간 58분씩, 창 없이)" }
     @{ Name = "PerpBotPaper";                  Bat = "run_perp_paper.bat";       Arg = "";                  Times = @("01:05"); Hours = 0.5; Wake = $false; Every = 4; Desc = "무기한 선물 봇 모의투자(4시간마다)" }
+    @{ Name = "TradingShare";                  Bat = "run_trading_share.bat";    Arg = "";                  Times = @("05:20"); Hours = 0.5; Wake = $false; Hidden = $true; Desc = "트레이딩 데이터(data\lab) 복사본을 문서\trading_share\data에 갱신(다른 AI 읽기용, 키·장부 제외, 창 없이)" }
     @{ Name = "StrategyLab";                   Bat = "run_strategy_lab.bat";     Arg = "";                  Times = @("02:10"); Hours = 2;   Wake = $false; Days = @("Sunday"); Desc = "전략 실험실: 매매 방식별 백테스트 다시 돌리고 대시보드 실험실 탭 갱신(일요일)" }
     @{ Name = "BloggerAutoPost";               Bat = "run_blogger_daily.bat";    Arg = "";                  Times = @("03:00"); Hours = 6;   Wake = $true;  Desc = "구글 블로거 1편째" }
     @{ Name = "NaverAutoPost-edu";             Bat = "run_daily.bat";            Arg = "--profile edu";     Times = @("06:00", "11:00"); Hours = 9; Wake = $true; Desc = "네이버 교육 블로그 매일 글(A·C·D·E, 11:00은 막힌 날 재시도)" }
