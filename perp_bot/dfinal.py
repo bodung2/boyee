@@ -154,7 +154,7 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     - 자료 마지막 날이 '어제(UTC, asof 기준)'가 아니면(갱신 실패로 옛 자료만 있음) 멈춘다.
     - BTC는 어제 종가·거래량이 있어야 한다.
     - 최근 7일 중 종가·펀딩이 있던 코인(=후보·보유 코인)은 어제 종가·거래량(>0)·펀딩(하루 FUND_HOURS시간 이상)이 있어야 한다.
-      빠진 코인이 아직 상장돼 있으면 장애로 보고 멈추고, 상장 폐지면 정상 탈락(목표 0)으로 본다."""
+      7일 넘게 빠진 코인도 예전에 자료가 있었으면 어제 종가·펀딩이 있어야 한다. 빠진 코인이 아직 상장돼 있으면 장애로 보고 멈추고, 상장 폐지면 정상 탈락(목표 0)으로 본다."""
     t = pd.Timestamp(asof) if asof is not None else pd.Timestamp.now(tz="UTC")
     t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
     expect = t.floor("D") - pd.Timedelta(days=1)
@@ -171,6 +171,9 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     hours = fh.reindex(index=c.index, columns=c.columns).iloc[-1].fillna(0) if fh is not None else pd.Series(24, index=c.columns)
     ok = c.iloc[-1].notna() & (vol.reindex(c.columns).fillna(0) > 0) & f.iloc[-1].notna() & (hours >= FUND_HOURS)
     lost = [k for k in c.columns if had[k] and not ok[k]]
+    # 오래 빠진 코인(7일 넘게 결측)도 예전에 종가·펀딩이 있던 코인이면 어제 종가·펀딩이 있어야 한다(상장 유지 중이면 장애)
+    ever = (c.iloc[:-1].notna() & f.iloc[:-1].notna()).any()
+    lost += [k for k in c.columns if ever[k] and not had[k] and not (c[k].iloc[-1] == c[k].iloc[-1] and f[k].iloc[-1] == f[k].iloc[-1])]
     if not lost:
         return
     live_names = set(listed) if listed is not None else _listed()

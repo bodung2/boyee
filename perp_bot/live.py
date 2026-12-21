@@ -341,12 +341,20 @@ class HLBroker:
         return hl_equity(self._state(), self.info.spot_user_state(self.address) if unified(self.mode) else None)
 
     def positions(self) -> dict[str, float]:
+        """필드가 빠지거나 형식이 이상한 응답은 '빈 포지션'이 아니라 조회 실패로 본다."""
+        s = self._state()
+        ap = s.get("assetPositions") if isinstance(s, dict) else None
+        if not isinstance(ap, list):
+            raise RuntimeError("포지션 응답 형식 이상(assetPositions 없음)")
         out = {}
-        for p in self._state().get("assetPositions", []):
-            pos = p.get("position", {})
-            sz = float(pos.get("szi", 0) or 0)
-            if sz:
-                out[pos["coin"]] = sz
+        try:
+            for p in ap:
+                pos = p["position"]
+                sz = float(pos["szi"])
+                if sz:
+                    out[str(pos["coin"])] = sz
+        except (KeyError, TypeError, ValueError) as e:
+            raise RuntimeError(f"포지션 응답 형식 이상: {e}") from e
         return out
 
     def sz_decimals(self) -> dict[str, int]:
@@ -390,13 +398,17 @@ class HLBroker:
         pass
 
 
+class Rejected(RuntimeError):
+    """거래소가 주문을 분명히 거절했다(체결 없음). 그 밖의 예외(시간 초과·연결 끊김)는 체결됐을 수도 있는 '모름'."""
+
+
 def _filled(coin: str, r, dq: float) -> float:
     """거래소 응답 → 실제 체결 수량(부호 포함). 거절·오류면 예외."""
     r = r or {}
     resp = r.get("response")
     st = resp.get("data", {}).get("statuses", []) if isinstance(resp, dict) else []
     if r.get("status") != "ok" or not st or any("error" in s for s in st):
-        raise RuntimeError(f"{coin} 주문 거절: {st or resp}")
+        raise Rejected(f"{coin} 주문 거절: {st or resp}")
     filled = sum(float(s.get("filled", {}).get("totalSz", 0)) for s in st)
     return math.copysign(filled, dq)
 
@@ -536,6 +548,31 @@ def _drop_exit(st: dict, c: str) -> None:
     (st.get("orphan") or {}).pop(c, None)
 
 
+def _outcome(q: float, got: float | None = None, err: Exception | None = None) -> list[float]:
+    """주문 하나가 거래소 수량을 바꿨을 범위 [최소, 최대]. 체결 응답이면 그 양, 분명한 거절이면 0, 응답 유실이면 0~주문량."""
+    if err is None:
+        return [got, got]
+    if isinstance(err, (Rejected, ValueError)):
+        return [0.0, 0.0]
+    return sorted([0.0, q])
+
+
+def _fits(x: float, rng, lot: float) -> bool:
+    return rng[0] - lot / 2 <= x <= rng[1] + lot / 2
+
+
+def _twice(p: dict, x: float, t: datetime, lot: float) -> bool:
+    """조회 값이 주문 결과와 어긋나거나 주문 없이 끝난 것처럼 보일 때: 1분 넘게 떨어진 두 번의 조회가 같은 값이어야 믿는다."""
+    s = p.get("seen")
+    if s and abs(s[0] - x) < lot / 2:
+        if t >= datetime.fromisoformat(s[1]) + timedelta(minutes=1):
+            p.pop("seen")
+            return True
+        return False
+    p["seen"] = [x, t.isoformat(timespec="seconds")]
+    return False
+
+
 def _retry_at(t: datetime, tries: int) -> str:
     mins = SLOW_RETRY_MIN if tries >= MAX_TRIES else 2 ** (tries - 1)
     return (t + timedelta(minutes=mins)).isoformat(timespec="seconds")
@@ -551,6 +588,21 @@ def settle_now(st: dict, b) -> bool:
         if not st.get("settle_warned"):
             st["settle_warned"] = True
             note(st, f"주문 뒤 포지션 확인 실패 — 확인될 때까지 새 진입을 막음: {e}")
+        return False
+    s = st["settle"]
+    bad = []
+    t = now()
+    for c, rng in (s.get("expect") or {}).items():
+        lot = 10 ** -s.get("dec", {}).get(c, 6)
+        a = after.get(c, 0.0)
+        if _fits(a, rng, lot):
+            continue
+        if not _twice(s.setdefault("seen", {}).setdefault(c, {}), a, t, lot):
+            bad.append(f"{c} 조회 {a:g} / 주문 결과 {rng[0]:g}~{rng[1]:g}")
+    if bad:
+        if not st.get("settle_warned"):
+            st["settle_warned"] = True
+            note(st, "주문 뒤 포지션 조회가 주문 결과와 다름 — 다시 확인될 때까지 장부를 바꾸지 않고 새 진입을 막음: " + "; ".join(bad)[:300])
         return False
     _settle(st, after)
     return True
@@ -569,7 +621,19 @@ def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, 
     flat = st.get("flatten")
     pend = st.setdefault("pending", {})
     if not ex and not flat and not pend:
-        return []
+        last = st.get("kill_scan")
+        if not st.get("killed") or (last and t < datetime.fromisoformat(last) + timedelta(minutes=10)):
+            return []
+        st["kill_scan"] = t.isoformat(timespec="seconds")       # 정지 중에도 10분마다 실제 잔량을 대조
+        try:
+            held, dec = b.positions(), b.sz_decimals()
+        except Exception:  # noqa: BLE001
+            return []
+        left = [c for c, q in held.items() if abs(q) >= 10 ** -dec.get(c, 6)]
+        if not left:
+            return []
+        start_flatten(st, f"정지 중인데 거래소에 포지션이 남아 있음({', '.join(left)})")
+        flat = st["flatten"]
     try:
         held = b.positions()
         mids = mids or b.mids()
@@ -586,6 +650,18 @@ def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, 
         a, i = held.get(c, 0.0), want.get(c, 0.0)
         nd = dec.get(c, 6)
         lot = 10 ** -nd
+        p0 = pend.get(c)
+        trusted = False
+        if p0 and p0.get("expect"):
+            if _fits(a, p0["expect"], lot):
+                trusted = True
+            elif _twice(p0, a, t, lot):
+                note(st, f"{c} 거래소 조회({a:g})가 지난 주문 결과와 달랐지만 두 번 같아 그 값을 따름")
+                p0["expect"] = [a, a]
+                trusted = True
+            else:
+                note(st, f"{c} 거래소 조회({a:g})가 지난 주문 결과({p0['expect'][0]:g}~{p0['expect'][1]:g})와 다름 — 주문·장부 정리 없이 다시 확인")
+                continue
         if a and i and a * i > 0:
             excess = a - i if abs(a) > abs(i) else 0.0
         else:
@@ -594,6 +670,10 @@ def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, 
         if not flat:                                   # 전략 정리는 정리 중인 몫까지만(설명 안 되는 포지션은 다시 맞추기가 다룬다)
             excess = math.copysign(min(abs(excess), abs(e)), excess) if e and e * excess > 0 else 0.0
         if abs(excess) < lot:                          # 확인됨: 원하는 양까지 줄었다
+            if not trusted:                            # 주문 결과로 설명되지 않는 '끝남'은 1분 뒤 같은 값을 한 번 더 봐야 믿는다
+                pp = pend.setdefault(c, {"since": t.isoformat(timespec="seconds"), "tries": 0})
+                if not _twice(pp, a, t, lot):
+                    continue
             if i and (a * i <= 0 or abs(a) < abs(i) - lot):
                 f = max(0.0, a / i) if a * i > 0 else 0.0    # 남은 전략 몫이 실제보다 크면 장부를 실제에 맞춰 줄인다(늘리는 주문 대신)
                 for bk in st.get("book", {}).values():
@@ -622,12 +702,16 @@ def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, 
         p["tries"] += 1
         p["next"] = _retry_at(t, p["tries"])
         sent.append(c)
+        p.pop("seen", None)
         try:
             got = b.reduce(c, q)
+            p["expect"] = sorted([a + got, a + got])
             p.pop("err", None)
             if abs(got) < abs(q) - lot / 2:
                 note(st, f"{c} 정리 일부 체결 {abs(got):g}/{abs(q):g} — 남은 양 계속 추적({p['tries']}번째)")
         except Exception as err:  # noqa: BLE001
+            o = _outcome(q, err=err)
+            p["expect"] = [a + o[0], a + o[1]]
             p["err"] = str(err)[:200]
             if p["tries"] <= MAX_TRIES or p["tries"] % 6 == 0:
                 tail = (f" — 자동 재시도 {MAX_TRIES}번 넘음, 1시간마다 다시 시도. 직접 확인 필요"
@@ -907,22 +991,30 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     st["settle"] = {"wq": wq, "mids": {c: mids[c] for c in set(total) | set(held) if c in mids},
                     "touched": [c for c, _, _ in todo], "skip": sorted(skip), "dec": {c: dec.get(c, 6) for c in set(total) | set(held)}}
     fails, part = [], []
+    expect = st["settle"]["expect"] = {}           # 코인별로 주문 뒤 있어야 할 수량 범위(주문 결과로 계산)
 
-    def send(lst, fn):
+    def lot(c):
+        return 10 ** -dec.get(c, 6)
+
+    def send(lst, fn, base):
         for c, dq in lst:
+            rng = expect.setdefault(c, [base.get(c, 0.0)] * 2)
             try:
                 got = fn(c, dq)
-                if abs(got) < abs(dq) * 0.999:
+                o = _outcome(dq, got)
+                if abs(abs(dq) - abs(got)) >= lot(c) / 2:      # 거래소 수량 단위로 비교(한 단위라도 남으면 부분 체결)
                     part.append(f"{c} {abs(got):g}/{abs(dq):g}")
             except Exception as e:  # noqa: BLE001
+                o = _outcome(dq, err=e)
                 fails.append(f"{c}: {e}")
+            expect[c] = [rng[0] + o[0], rng[1] + o[1]]
     # 1단계: 줄이는 몫만(방향 반전은 0까지), 줄이기 전용
     red = []
     for c, dq, _ in todo:
         have = held.get(c, 0.0)
         if have and dq * have < 0:
             red.append((c, -have if abs(dq) > abs(have) else dq))
-    send(red, b.reduce)
+    send(red, b.reduce, held)
     held2 = held
     if red:
         try:
@@ -930,6 +1022,12 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         except Exception as e:  # noqa: BLE001
             held2 = None
             fails.append(f"줄인 뒤 포지션 확인 실패: {e}")
+        else:
+            for c, dq in red:                      # 다시 읽은 수량이 이 단계의 끝 수량(줄인 뒤 목표)과 같아야 다음 단계로
+                end = held.get(c, 0.0) + dq
+                a = held2.get(c, 0.0)
+                if abs(a - end) >= lot(c) / 2 or not _fits(a, expect[c], lot(c)):
+                    fails.append(f"{c}: 줄인 뒤 조회 {a:g}, 기대 {end:g}")
     # 2단계: 줄이기가 모두 확인됐을 때만, 지금 포지션 기준으로 새로·더 들어가는 주문(정리 실패·부분 체결이면 이번엔 새 진입 없음)
     held_back = bool(fails or part)
     inc = []
@@ -939,7 +1037,7 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
             if c not in skip and not (have and dq * have < 0):
                 inc.append((c, dq))
         st["settle"]["touched"] = sorted(set(st["settle"]["touched"]) | {c for c, _ in inc})
-        send(inc, b.order)
+        send(inc, b.order, held2)
     b.save()
     sent_n = len(red) + len(inc)
     for c in skip & (set(weights) | set(held)):

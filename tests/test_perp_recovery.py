@@ -34,7 +34,7 @@ class Broker(live.PaperBroker):
     def _go(self, coin, dq, fn):
         if self.reject.get(coin):
             self.reject[coin] -= 1
-            raise RuntimeError(f"{coin} 주문 거절: 증거금 부족")
+            raise live.Rejected(f"{coin} 주문 거절: 증거금 부족")
         q = dq * self.part.get(coin, 1.0)
         got = fn(coin, q)
         if got:
@@ -194,6 +194,8 @@ def test_small_residual_closes_without_ten_dollar_rule_and_dust_below_lot_is_don
     st["orphan"] = {"ETH": 0.004}
     b.sent.clear()
     live.reconcile(st, b, t=T0 + timedelta(minutes=2))
+    assert b.sent == [] and _pending(st) == {"ETH"}       # 주문 없이 끝난 것처럼 보이면 1분 뒤 한 번 더 확인
+    live.reconcile(st, b, t=T0 + timedelta(minutes=4))
     assert b.sent == [] and not _pending(st)
 
 
@@ -397,3 +399,85 @@ def test_stop_while_settle_pending_then_lost_response_and_restart(env, monkeypat
     live.reconcile(st, b2, {"LINK": 20.0}, t=T0 + timedelta(minutes=4))
     assert b.sent == [("LINK", -3.0)] and b2.sent == []   # 다시 내지 않음
     assert not live.exits(st) and not st.get("pending") and not st["book"]["regime"]["hold"]
+
+
+# ---- 3차 재검증(D15_REVIEW_V4): 거래소 조회가 주문 결과와 어긋날 때
+def test_empty_snapshot_after_reject_is_not_trusted(env, monkeypatch):
+    st, b = _two(env, monkeypatch)
+    b.reject["BTC"] = 1
+    st["start_equity"] = 2000.0
+    live.kill_check(st, b, b.equity())                       # BTC 거절 → 거래소에 2.5 남음
+    real = live.PaperBroker.positions
+    monkeypatch.setattr(b, "positions", lambda: {})          # 한 번 빈 목록(지연된 응답)
+    live.reconcile(st, b, t=T0 + timedelta(minutes=1))
+    assert "BTC" in live.exits(st) and st["flatten"]         # 주문 결과(거절 = 그대로 2.5)와 다르므로 끝난 것으로 보지 않음
+    monkeypatch.setattr(b, "positions", lambda: real(b))
+    live.reconcile(st, b, t=T0 + timedelta(minutes=3))
+    assert real(b) == {}
+    live.reconcile(st, b, t=T0 + timedelta(minutes=5))
+    assert not _pending(st) and not st.get("flatten")
+
+
+def test_delayed_snapshot_after_buy_keeps_settle_until_it_matches(env, monkeypatch):
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(600.0)}
+    b = Broker(env / "p.json", {"LINK": 20.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"LINK": 0.1}}))
+    real = live.PaperBroker.positions
+    calls = {"n": 0}
+
+    def stale():
+        calls["n"] += 1
+        return {} if calls["n"] == 2 else real(b)            # 산 직후 첫 조회만 예전(빈) 값
+    monkeypatch.setattr(b, "positions", stale)
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert real(b) == pytest.approx({"LINK": 3.0}) and st.get("settle") and live.blocked(st) and st["last_day"] == ""
+    live.save_state(st)
+    st = live.load_state()
+    live.reconcile(st, b, t=T0 + timedelta(minutes=2))
+    assert st["book"]["regime"]["hold"]["LINK"]["qty"] == pytest.approx(3.0) and not live.blocked(st)
+    assert b.sent == [("LINK", 3.0)]                          # 더 사지 않음
+
+
+def test_stale_snapshot_after_reduce_holds_back_entries(env, monkeypatch):
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(600.0)}
+    b = Broker(env / "p.json", {"LINK": 20.0, "ETH": 100.0})
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"LINK": 1 / 6}}))
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"ETH": 0.2}}))
+    real = live.PaperBroker.positions
+    calls = {"n": 0}
+
+    def stale():
+        calls["n"] += 1
+        return {"LINK": 5.0} if calls["n"] == 2 else real(b)  # 다 판 뒤 첫 조회에 예전 5개가 보임
+    monkeypatch.setattr(b, "positions", stale)
+    st["last_day"] = ""
+    b.sent.clear()
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert b.sent == [("LINK", -5.0)] and "ETH" not in real(b)
+
+
+def test_one_lot_partial_counts_as_unfinished(env, monkeypatch):
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg(600.0)}
+    b = Broker(env / "p.json", {"BTC": 45000.0, "ETH": 100.0}, dec={"BTC": 5, "ETH": 3})
+    b.d["qty"]["BTC"] = 0.02
+    monkeypatch.setattr(multi, "plans", lambda keys, ctx: _plans({"regime": {"ETH": 0.2}}))
+    b.part["BTC"] = 0.9995                                    # 0.02 중 0.01999만 → 0.00001(한 단위) 남음
+    b.reject["BTC"] = 0
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert "ETH" not in b.positions() and all(c == "BTC" for c, _ in b.sent)
+
+
+def test_killed_account_rechecks_leftovers_every_ten_minutes(env, monkeypatch):
+    st, b = _two(env, monkeypatch)
+    st["start_equity"] = 2000.0
+    live.kill_check(st, b, b.equity())
+    for i in (1, 3):
+        live.reconcile(st, b, t=T0 + timedelta(minutes=i))
+    assert not st.get("flatten") and b.positions() == {}
+    b.d["qty"]["ETH"] = 5.0                                   # 정지 뒤에 포지션이 다시 보임
+    live.reconcile(st, b, t=T0 + timedelta(minutes=20))
+    assert "ETH" not in b.positions() and st.get("flatten")

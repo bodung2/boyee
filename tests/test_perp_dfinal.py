@@ -85,6 +85,11 @@ def test_inputs_must_reach_yesterday_with_volume_and_funding_hours():
     f3.iloc[-2:, 1] = np.nan                                                 # A 펀딩 이틀 연속 빠짐 → 그래도 잡는다
     with pytest.raises(DF.InputError, match="A"):
         DF.check_inputs(c, f3, v=v, fh=fh, asof=NOW, listed=set(cols))
+    f4 = f.copy()
+    f4.iloc[1:, 1] = np.nan                                                  # A 펀딩이 오래(7일 넘게 가정) 빠짐 → 상장이면 멈춤
+    with pytest.raises(DF.InputError, match="A"):
+        DF.check_inputs(c, f4, v=v, fh=fh, asof=NOW, listed=set(cols))
+    DF.check_inputs(c, f4, v=v, fh=fh, asof=NOW, listed={"BTC", "B", "D"})    # 상장 폐지면 정상 탈락
     f2 = f.copy()
     f2.iloc[-1, 3] = np.nan
     with pytest.raises(DF.InputError, match="D"):
