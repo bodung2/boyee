@@ -1,6 +1,7 @@
 """D15_LIVE_REVIEW 재검증용: 주문 거절·부분 체결·응답 유실·포지션 조회 실패·재시작·작은 잔여·전략 간 상계.
 지켜야 할 것: 같은 수량을 두 번 내지 않는다 / 정리 중인 몫(pending·exit)이 사라지지 않는다 /
 거래소 잔여가 0으로 확인된 뒤에만 장부에서 지운다 / 정리 확인 전에는 위험을 늘리는 주문을 내지 않는다."""
+import math
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -194,9 +195,7 @@ def test_small_residual_closes_without_ten_dollar_rule_and_dust_below_lot_is_don
     st["orphan"] = {"ETH": 0.004}
     b.sent.clear()
     live.reconcile(st, b, t=T0 + timedelta(minutes=2))
-    assert b.sent == [] and _pending(st) == {"ETH"}       # 주문 없이 끝난 것처럼 보이면 1분 뒤 한 번 더 확인
-    live.reconcile(st, b, t=T0 + timedelta(minutes=4))
-    assert b.sent == [] and not _pending(st)
+    assert b.sent == [] and not _pending(st)                # 한 단위 미만은 주문할 수 없는 먼지라 바로 끝
 
 
 def test_strategy_close_nets_against_remaining_strategies(env, monkeypatch):
@@ -481,3 +480,140 @@ def test_killed_account_rechecks_leftovers_every_ten_minutes(env, monkeypatch):
     b.d["qty"]["ETH"] = 5.0                                   # 정지 뒤에 포지션이 다시 보임
     live.reconcile(st, b, t=T0 + timedelta(minutes=20))
     assert "ETH" not in b.positions() and st.get("flatten")
+
+
+# ---- 4차 재검증(D15_REVIEW_V5): 체결 기록이 없는 거래소 흉내(Codex B와 같은 방식)에서도 안전해야 한다
+class Bare:
+    """positions 조회 순서별로 다른(옛) 값을 줄 수 있는 최소 브로커. 체결 기록·커서 없음."""
+    live = False
+
+    def __init__(self, p, events=(), poll=None):
+        self.p, self.events, self.poll, self.n, self.calls = dict(p), list(events), poll or {}, 0, []
+
+    def equity(self):
+        return 600.0
+
+    def save(self):
+        pass
+
+    def mids(self):
+        return {"LINK": 20.0, "ETH": 100.0}
+
+    def tradable(self):
+        return set(self.mids())
+
+    def sz_decimals(self):
+        return {"LINK": 2, "ETH": 3}
+
+    def positions(self):
+        self.n += 1
+        x = self.poll.get(self.n, self.p)
+        if x == "timeout":
+            raise TimeoutError()
+        return dict(x)
+
+    def reduce(self, k, q):
+        self.calls.append(("reduce", k, q))
+        e = self.events.pop(0) if self.events else 1
+        if e == "reject":
+            raise live.Rejected("거절")
+        if not self.p.get(k) or self.p[k] * q >= 0:
+            return 0.0
+        got = math.copysign(min(abs(self.p[k]), abs(q) * (1 if e == "lost" else e)), q)
+        self.p[k] = round(self.p[k] + got, 8)
+        if not self.p[k]:
+            del self.p[k]
+        if e == "lost":
+            raise TimeoutError()
+        return got
+
+    def order(self, k, q):
+        self.calls.append(("open", k, q))
+        self.p[k] = self.p.get(k, 0) + q
+        if self.events and self.events[0] == "lost_buy":
+            self.events.pop(0)
+            raise TimeoutError()
+        return q
+
+
+def _bare_state(b):
+    st = live.load_state()
+    st.update(start_equity=600.0, last_day="", cfg={"d15": live.default_cfg(600.0)},
+              book={"d15": {"start": 600.0, "val": 600.0, "peak": 600.0, "off": None,
+                            "hold": {k: {"qty": q, "entry": b.mids()[k], "px": b.mids()[k]} for k, q in b.p.items()}}})
+    return st
+
+
+def _reb(st, b, w):
+    live.rebalance(st, b, {}, plans={"strats": {"d15": {"weights": w}}})
+
+
+def _at(sec):
+    return T0 + timedelta(seconds=sec)
+
+
+def test_lost_buy_with_stale_empty_reads_never_buys_twice(env, monkeypatch):
+    b = Bare({}, ["lost_buy"], {2: {}, 3: {}})
+    st = _bare_state(b)
+    _reb(st, b, {"LINK": 0.1})                                  # 3개 체결, 응답 유실, 조회는 옛 빈 값
+    assert live.blocked(st)
+    for i in range(1, 15):
+        monkeypatch.setattr(live, "now", lambda i=i: _at(i * 60))
+        live.reconcile(st, b, t=_at(i * 60))
+        if live.due(st, _at(i * 60)) and not live.blocked(st):
+            _reb(st, b, {"LINK": 0.1})
+        assert b.p.get("LINK", 0) <= 3.0                         # 어느 순간에도 3개 초과 없음
+    assert [c for c in b.calls if c[0] == "open"] == [("open", "LINK", 3.0)]
+    assert live.intent(st) == b.p == {"LINK": 3.0}
+
+
+def test_repeated_stale_empty_after_reject_keeps_tracking_and_closes(env):
+    b = Bare({"LINK": 5}, ["reject"], {2: {}, 3: {}})
+    st = _bare_state(b)
+    live.close_all(st, b, "수동 전부 정리")
+    for sec in (1, 62):                                          # 1초·62초에 같은 빈 값 → 그래도 지우지 않음
+        live.reconcile(st, b, t=_at(sec))
+    assert not b.p or live.exits(st) or live.blocked(st)
+    for sec in (125, 190, 260):
+        live.reconcile(st, b, t=_at(sec))
+    assert not b.p and not live.exits(st) and not st.get("flatten")
+
+
+def test_lost_close_with_one_stale_empty_read_is_not_done(env):
+    b = Bare({"LINK": 5}, ["lost_nofill"], {2: {}})
+    b.reduce = lambda k, q: (b.calls.append(("reduce", k, q)), (_ for _ in ()).throw(TimeoutError()))[1]
+    st = _bare_state(b)
+    live.close_all(st, b, "수동 전부 정리")
+    live.reconcile(st, b, t=_at(1))
+    live.reconcile(st, b, t=_at(65))
+    assert b.p == {"LINK": 5} and live.exits(st) and live.blocked(st)
+
+
+def test_kill_does_not_wait_behind_unstable_settle(env):
+    b = Bare({}, [], {i: ({"LINK": 1} if i % 2 else {}) for i in range(2, 16)})
+    st = _bare_state(b)
+    _reb(st, b, {"LINK": 0.1})
+    live.kill_check(st, b, 390.0)
+    for i in range(1, 11):
+        live.reconcile(st, b, t=_at(i * 60))
+    assert not b.p
+
+
+def test_untouched_coin_missing_from_last_read_stays_in_books(env):
+    b = Bare({"LINK": 3}, [], {2: {"ETH": 0.6}})
+    st = _bare_state(b)
+    _reb(st, b, {"LINK": 0.1, "ETH": 0.1})
+    live.reconcile(st, b, t=_at(65))
+    assert live.intent(st) == b.p or live.blocked(st)
+    assert live.intent(st).get("LINK") == pytest.approx(3.0)
+
+
+def test_killed_scan_retries_next_minute_after_timeout(env):
+    b = Bare({}, [], {2: "timeout"})
+    st = _bare_state(b)
+    st["killed"] = "test"
+    live.reconcile(st, b, t=_at(0))
+    b.p = {"LINK": 5}
+    for sec in (600, 660):
+        live.reconcile(st, b, t=_at(sec))
+    assert not b.p and len(b.calls) == 1

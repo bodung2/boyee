@@ -170,10 +170,9 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     had = (c.iloc[-8:-1].notna() & f.iloc[-8:-1].notna()).any()
     hours = fh.reindex(index=c.index, columns=c.columns).iloc[-1].fillna(0) if fh is not None else pd.Series(24, index=c.columns)
     ok = c.iloc[-1].notna() & (vol.reindex(c.columns).fillna(0) > 0) & f.iloc[-1].notna() & (hours >= FUND_HOURS)
-    lost = [k for k in c.columns if had[k] and not ok[k]]
-    # 오래 빠진 코인(7일 넘게 결측)도 예전에 종가·펀딩이 있던 코인이면 어제 종가·펀딩이 있어야 한다(상장 유지 중이면 장애)
-    ever = (c.iloc[:-1].notna() & f.iloc[:-1].notna()).any()
-    lost += [k for k in c.columns if ever[k] and not had[k] and not (c[k].iloc[-1] == c[k].iloc[-1] and f[k].iloc[-1] == f[k].iloc[-1])]
+    # 오래 빠졌다가 돌아온 코인도 포함: 예전에 종가·펀딩이 있던 코인은 모두 어제 종가·거래량>0·펀딩 시간 수까지 같은 기준으로 본다
+    ever = had | (c.iloc[:-1].notna() & f.iloc[:-1].notna()).any()
+    lost = [k for k in c.columns if ever[k] and not ok[k]]
     if not lost:
         return
     live_names = set(listed) if listed is not None else _listed()
