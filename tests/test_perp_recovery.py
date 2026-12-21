@@ -617,3 +617,114 @@ def test_killed_scan_retries_next_minute_after_timeout(env):
     for sec in (600, 660):
         live.reconcile(st, b, t=_at(sec))
     assert not b.p and len(b.calls) == 1
+
+
+# ---- 5차 재검증(D15_REVIEW_V6): 체결 기록이 늦게 올라오는 거래소 흉내
+class Tape(Bare):
+    """조회는 lag분 동안 옛 빈 값, 체결 기록(fills)은 mode에 따라 정상(ok)·빈 목록(empty)·장애(down). 첫 매수는 frac만 채워지고 응답 유실."""
+
+    def __init__(self, mode, lag, frac=0.5, p=None):
+        super().__init__(p or {})
+        self.mode, self.lag, self.frac, self.tape, self.peak, self.clock = mode, lag, frac, [], 0.0, 0
+
+    def positions(self):
+        return {} if self.clock < self.lag else dict(self.p)
+
+    def fill_mark(self):
+        return len(self.tape)
+
+    def fills_after(self, m):
+        if self.mode == "down":
+            raise TimeoutError()
+        return [] if self.mode == "empty" else self.tape[m:]
+
+    def order(self, k, q):
+        first = not self.calls
+        self.calls.append(("open", k, q))
+        z = q * self.frac if first else q
+        if z:
+            self.p[k] = self.p.get(k, 0) + z
+            self.tape.append({"coin": k, "sz": z})
+            self.peak = max(self.peak, abs(self.p[k]))
+        if first:
+            raise TimeoutError("lost")
+        return z
+
+    def reduce(self, k, q):
+        x = self.p.get(k, 0)
+        try:
+            return super().reduce(k, q)
+        finally:
+            if self.p.get(k, 0) != x:
+                self.tape.append({"coin": k, "sz": self.p.get(k, 0) - x})
+
+
+def _run_entry(monkeypatch, b, minutes=19):
+    st = _bare_state(b)
+    for i in range(minutes):
+        b.clock = i
+        monkeypatch.setattr(live, "now", lambda i=i: _at(i * 60))
+        if live.due(st, _at(i * 60)) and not live.blocked(st):
+            _reb(st, b, {"LINK": 0.1})
+        live.reconcile(st, b, t=_at(i * 60))
+    return st
+
+
+@pytest.mark.parametrize("mode,lag,frac", [("empty", 11, 0.5), ("empty", 11, 1.0), ("ok", 11, 0.5), ("ok", 11, 1.0)])
+def test_lost_buy_with_lagging_fills_and_stale_positions_never_overbuys(env, monkeypatch, mode, lag, frac):
+    b = Tape(mode, lag, frac)
+    if mode == "empty":
+        b.fills_after = lambda m: [] if b.clock < 12 else b.tape[m:]      # 체결 기록이 12분 늦게 올라옴
+    st = _run_entry(monkeypatch, b)
+    assert b.peak <= 3.0 + 1e-9                                            # 빈 체결 기록·옛 0 조회로 다시 사지 않는다
+    assert b.p == {"LINK": 3.0} and not live.blocked(st)
+
+
+def test_lost_buy_not_filled_resumes_only_when_fills_and_positions_agree(env, monkeypatch):
+    b = Tape("ok", 0, 0.0)                                                 # 실제로 안 채워짐, 체결 기록 정상(빈 목록)
+    st = _run_entry(monkeypatch, b, minutes=30)
+    assert b.p == {"LINK": 3.0} and b.peak <= 3.0 and not live.blocked(st)
+    b2 = Tape("down", 0, 0.0)                                              # 체결 기록 장애: 시간만으로는 풀지 않는다
+    st2 = _run_entry(monkeypatch, b2, minutes=150)
+    assert live.blocked(st2) and b2.p == {}
+    assert any("분째" in x["text"] for x in st2["log"])                    # 오래 막히면 경과 시간과 함께 다시 알림
+
+
+def test_lost_buy_resolved_by_order_status(env, monkeypatch):
+    b = Tape("down", 30, 0.5)
+    b.order_filled = lambda ref: 1.5 if ref == "R1" else None             # 고유 번호 조회로 최종 체결량 확인
+    real = b.order
+    def order(k, q):
+        b.last_ref = "R1" if not b.calls else "R2"
+        return real(k, q)
+    b.order = order
+    st = _run_entry(monkeypatch, b, minutes=3)
+    r = st["settle"]["recs"]["LINK"]
+    assert (r["lo"], r["hi"], r["unk"]) == (1.5, 1.5, False)               # 1분 뒤 주문 상태로 1.5 확정(옛 0 조회와 무관)
+    assert b.peak <= 1.5 and live.blocked(st)                              # 조회가 맞을 때까지 새 진입은 없음
+
+
+@pytest.mark.parametrize("mode", ["empty", "down", "ok"])
+def test_flatten_after_lost_buy_closes_at_once_with_one_reduce(env, monkeypatch, mode):
+    b = Tape(mode, 16)
+    st = _bare_state(b)
+    _reb(st, b, {"LINK": 0.1})
+    live.close_all(st, b, "수동 전부 정리")
+    assert b.p == {}                                                       # 결과를 모르는 매수여도 바로 줄이기 전용으로 닫음
+    for i in range(1, 32):
+        b.clock = i
+        live.reconcile(st, b, t=_at(i * 60))
+    assert len([c for c in b.calls if c[0] == "reduce"]) == 1             # 확인용 추가 주문 없음
+    assert not st.get("flatten") and not st.get("pending")
+
+
+def test_empty_fills_do_not_undo_known_partial_strategy_close(env):
+    b = Tape("empty", 0, p={"LINK": 5.0})
+    st = _bare_state(b)
+    st["cfg"]["mom"] = live.default_cfg(600.0)
+    st["book"]["mom"] = {**st["book"]["d15"], "hold": {"LINK": {"qty": 2.0, "entry": 20.0, "px": 20.0}}}
+    st["book"]["d15"]["hold"]["LINK"]["qty"] = 3.0
+    live.to_exit(st, st["book"]["d15"], ["LINK"], "손절")
+    for i in range(12):
+        live.reconcile(st, b, t=_at(i * 60))
+    assert b.p == {"LINK": 2.0} and len(b.calls) == 1 and live.intent(st) == {"LINK": 2.0}

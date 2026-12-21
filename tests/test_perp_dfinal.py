@@ -94,6 +94,15 @@ def test_inputs_must_reach_yesterday_with_volume_and_funding_hours():
     f2.iloc[-1, 3] = np.nan
     with pytest.raises(DF.InputError, match="D"):
         DF.check_inputs(c, f2, v=v, fh=fh, asof=NOW, listed=set(cols))
+    # 펀딩 기록이 통째로 없는데 거래되던 상장 코인 → 멈춤(조용히 후보에서 빠지지 않게)
+    with pytest.raises(DF.InputError, match="A"):
+        DF.check_inputs(c, f.drop(columns="A"), v=v, fh=fh, asof=NOW, listed=set(cols))
+    f5, v5 = f.copy(), v.copy()
+    f5["A"] = np.nan
+    v5.iloc[:-1, 1] = 0.0                       # 거래량 0인 빈 일봉(상장 폐지 기간)만 있던 코인 → 장애 아님
+    f5.iloc[-1, 1] = np.nan
+    v5.iloc[-1, 1] = 0.0
+    DF.check_inputs(c, f5, v=v5, fh=fh, asof=NOW, listed=set(cols))
 
 
 def test_empty_funding_day_is_missing_not_zero():
