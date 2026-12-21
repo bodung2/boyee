@@ -162,11 +162,14 @@ def insights(spec: S.Spec, m: dict, variants: list[dict], bench: dict) -> list[s
             out.append(f"변형 {len(vs)}개 중 {pos}개만 평가 기간 플러스 — 숫자에 따라 결과가 갈린다(불안정).")
     if not m.get("vol_target", True):
         v = m.get("vt_oos") or {}
-        if v.get("cagr") is not None:
+        if v.get("cagr") is not None and (v.get("vol") or 0) >= 0.1:      # 현물(빚 없이)처럼 가격 위험은 그대로인 경우
+            out.append(f"빚을 낼 수 없는 현물이라 같은 위험으로 키우지 않고 실제 비중 그대로 쟀다: 평가 기간 1년에 계좌의 {pct(v['cagr'])}, "
+                       f"최대 낙폭 {pct(v.get('mdd'), 0)}.")
+        elif v.get("cagr") is not None:
             out.append(f"가격 위험을 거의 없앤 대신 수익이 작다: 평가 기간 1년에 계좌의 {pct(v['cagr'])}(배율 없이), 최대 낙폭 {pct(v.get('mdd'), 2)}. "
                        "위험 대비 수익 숫자가 커 보이는 것은 흔들림이 아주 작아서다.")
     vt = m.get("vt_oos") or {}
-    if vt.get("mdd") is not None and vt["mdd"] < -0.4:
+    if m.get("vol_target", True) and vt.get("mdd") is not None and vt["mdd"] < -0.4:
         out.append(f"같은 위험(연 변동성 {TARGET_VOL * 100:.0f}%)으로 맞춰도 최대 낙폭 {pct(vt['mdd'], 0)} — 실제로 버티기 어렵다.")
     tr = m.get("trades") or {}
     if tr and tr.get("n_oos", 0) < 30:
@@ -369,7 +372,7 @@ def headline(res: dict) -> list[str]:
     b = res["benchmarks"].get("bm_btc", {}).get("oos_sharpe")
     def one(r):
         t = f"{r['name']} {r['oos'].get('sharpe'):.2f}"
-        if not r.get("vol_target", True) and r["oos"].get("cagr") is not None:
+        if not r.get("vol_target", True) and r["oos"].get("cagr") is not None and (r["oos"].get("vol") or 0) < 0.1:
             t += f"(가격 위험 없는 차익, 1년 {r['oos']['cagr'] * 100:.1f}%)"
         return t
     out.append("평가 기간(2024~) 위험 대비 수익 상위: " + ", ".join(one(r) for r in top)

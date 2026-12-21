@@ -594,6 +594,27 @@ def xs_mom_long(ctx, look):
     return run_weights(data, weekly(data, score, long_short=False, gate=gate), ctx.fund("broad"))
 
 
+# ================================================================= 9. 현물 전용
+def sp_trend(ctx, tv):
+    """현물(롱만·빚 없이·펀딩 없음)용 전략4: BTC가 100일 평균 위일 때만 전략4의 추세·모멘텀 5개를 최소 분산으로 섞은
+    비중에서 롱만 남겨 산다. 아래면 전부 현금. 지난 90일 흔들림으로 연 tv에 맞추되 들고 있는 합계는 계좌의 1배까지."""
+    import math
+    from .. import multi
+    data = ctx.bars("1d", "broad")
+    R, W = multi.parts(ctx, keys=list(multi.TREND))
+    _, pos, _ = multi._mix_mv(R, W, list(multi.TREND), **multi.MV)
+    b = data["BTC"]["close"]
+    up = (b > ind.sma(b, 100)).reindex(pos.index).fillna(False).astype(bool)
+    L = pos.clip(lower=0.0).where(up, 0.0, axis=0)
+    close = pd.DataFrame({k: df["close"] for k, df in data.items()}).reindex(L.index)
+    raw = (L.reindex(columns=close.columns).fillna(0.0).shift(1) * close.pct_change(fill_method=None).fillna(0.0)).sum(axis=1)
+    v = raw.rolling(90, min_periods=60).std() * math.sqrt(365)
+    T = L.mul((tv / v).replace([np.inf, -np.inf], np.nan).fillna(0.0), axis=0)
+    T = T.div(T.sum(axis=1).clip(lower=1.0), axis=0)
+    w = {k: T[k] for k in T.columns if k in data}
+    return run_weights({k: data[k] for k in w}, w, None, vol_target=False)
+
+
 # ================================================================= 기준(비교용)
 def bm_btc(ctx):
     data = ctx.bars("1d", "btc")
@@ -628,7 +649,7 @@ class Spec:
 
 VAR = {"n": "기간", "f": "빠른 평균", "s": "느린 평균", "th": "기준", "k": "배수", "tf": "봉", "filt": "200평균 필터",
        "hold": "보유 봉", "look": "보는 기간", "rr": "손익비", "z": "z", "hours": "시가 범위(시간)", "stop_atr": "손절 ATR",
-       "session": "시간대", "follow": "따라가기", "venue": "거래소"}
+       "session": "시간대", "follow": "따라가기", "venue": "거래소", "tv": "목표 흔들림"}
 
 
 def _fmt(v):
@@ -654,6 +675,7 @@ FAMILIES = [
     ("pattern", "패턴 매매", "프랙탈·캔들 모양처럼 차트에 반복해서 나오는 모양을 보고 들어간다."),
     ("funding", "펀딩비 매매", "무기한 선물의 펀딩비(롱과 숏이 8시간마다 주고받는 돈)를 받거나, 쏠림의 반대로 건다."),
     ("xsec", "코인 고르기", "여러 코인 중 강한(약한) 코인을 골라 담는다. 시장 전체 방향보다 코인 사이 차이를 노린다."),
+    ("spot", "현물 전용", "빗썸처럼 사기만 되는 현물 거래소용. 숏·빚 없이 롱과 현금만 오간다."),
 ]
 
 SPECS: list[Spec] = [
@@ -818,6 +840,16 @@ SPECS: list[Spec] = [
          "BTC가 100일 평균 위일 때만, 지난 N일 가장 강한 20% 코인을 롱. 아니면 쉰다.",
          ["BTC 종가 > 100일 평균일 때만", "매주 N일 수익률 위 20% 코인 롱(같은 금액)"],
          [{"look": 14}, {"look": 30}, {"look": 90}], xs_mom_long, [], chart_coin=None),
+    # 9. 현물 전용
+    Spec("sp_trend", "spot", "현물 전략4 — 상승장 추세만(빗썸용)", "1d", "broad",
+         "BTC가 100일 평균 위일 때만 전략4의 추세·모멘텀 5개가 롱으로 보는 코인을 산다. 아래면 전부 현금. 숏·빚·펀딩 없음.",
+         ["BTC 종가 > 100일 평균일 때만 산다(아래면 다음 날 전부 팔고 현금)",
+          "산다면: 모멘텀 20일·이동평균 10/50·앨리게이터·30일 강한 코인·14일 상대 강도의 롱 비중을 최소 분산(지난 180일)으로 섞는다",
+          "지난 90일 흔들림으로 연 목표 흔들림에 맞추되 들고 있는 합계는 계좌의 1배까지(남는 돈은 현금)",
+          "빚을 못 내므로 다른 매매법처럼 '같은 위험'으로 키워 비교하지 않고 실제 비중 그대로 계산한다"],
+         [{"tv": 0.3}, {"tv": 0.6}], sp_trend,
+         ["빗썸 원화 가격(환율 포함)과 상장된 코인만으로 다시 계산", "빗썸 거래 전용 API로 하루 한 번 맞추는 봇"],
+         chart_coin=None, vary="목표 흔들림"),
 ]
 
 BENCHMARKS = [("bm_btc", "BTC 그냥 들고 있기", bm_btc), ("bm_ew", "코인 40개 똑같이 들고 있기", bm_ew)]
