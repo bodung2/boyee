@@ -126,11 +126,14 @@ def _capture():
         yield got
 
 
-def parts(ctx) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
-    """매매법별 하루 순수익 R(열 = 매매법)과 비중 W[매매법](행 = 날짜, 열 = 코인. 그날 종가에 정해 다음 날 들고 있을 비중)."""
+def parts(ctx, keys=None) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    """매매법별 하루 순수익 R(열 = 매매법)과 비중 W[매매법](행 = 날짜, 열 = 코인. 그날 종가에 정해 다음 날 들고 있을 비중).
+    keys를 주면 그 매매법만 계산한다."""
     sp = {s.key: s for s in S.SPECS}
     R, W = {}, {}
     for k, p in PARTS.items():
+        if keys is not None and k not in keys:
+            continue
         with _capture() as got:
             res = sp[k].fn(ctx, **p)
         R[k] = res.net()
@@ -295,7 +298,8 @@ def targets(selected, ctx) -> dict:
 # 매매법은 이 방식(선물만, 하루 한 번)으로 돌릴 수 없어 뺀다.
 LAB_OK = ("tr_tsmom", "tr_ma", "tr_donchian", "mr_rsi2", "mr_crash", "mr_xsrev", "sw_pullback", "sw_ndown", "sw_weekly",
           "pt_fractal", "pt_alligator", "pt_engulf", "fd_contra", "fd_xs", "xs_mom", "xs_mom_long")
-WHY_NOT = {"fd_carry": "현물을 같이 사야 하는 차익이라 선물만으로는 못 돌립니다",
+WHY_NOT = {"sp_trend": "빗썸 같은 현물 거래소용(롱만·빚 없이)이라 지금 자동 투자(하이퍼리퀴드 선물)로는 돌리지 않습니다",
+           "fd_carry": "현물을 같이 사야 하는 차익이라 선물만으로는 못 돌립니다",
            "fd_carry_hl": "현물을 같이 사야 하는 차익이라 선물만으로는 못 돌립니다",
            "sw_bracket": "손절·익절 주문이 매매법의 일부라 하루 한 번 맞추기로는 못 돌립니다",
            "pt_inside": "손절·익절 주문이 매매법의 일부라 하루 한 번 맞추기로는 못 돌립니다",

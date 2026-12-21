@@ -92,7 +92,7 @@ def test_fractals_are_known_only_after_confirmation():
 
 
 @pytest.mark.parametrize("key", ["tr_tsmom", "tr_donchian", "mr_rsi2", "sw_pullback", "pt_fractal", "pt_alligator",
-                                 "pt_inside", "fd_xs", "xs_mom", "fd_carry"])
+                                 "pt_inside", "fd_xs", "xs_mom", "fd_carry", "sp_trend"])
 def test_strategies_do_not_use_future(key):
     """미래 가격을 크게 바꿔도 그 전날까지의 손익은 그대로여야 한다."""
     spec = next(s for s in S.SPECS if s.key == key)
@@ -113,6 +113,25 @@ def test_strategies_do_not_use_future(key):
         assert len(ta) == len(tb) and np.allclose(ta["ret"].values, tb["ret"].values)
     else:
         assert np.allclose(na[na.index <= t].values, nb[nb.index <= t].values)
+
+
+def test_spot_trend_is_long_only_cash_in_bear_and_never_borrows(monkeypatch):
+    """현물 전략4: 롱만, 합계 1배 이하, BTC가 100일 평균 아래면 전부 현금, 펀딩 없음."""
+    ctx = FakeCtx()
+    got = {}
+    real = S.run_weights
+
+    def spy(data, w, *a, **kw):
+        got["w"], got["fund"] = w, a[0] if a else kw.get("fund")
+        return real(data, w, *a, **kw)
+    monkeypatch.setattr(S, "run_weights", spy)
+    res = S.sp_trend(ctx, tv=0.6)
+    W = pd.DataFrame(got["w"]).fillna(0.0)
+    assert got["fund"] is None and not res.vol_target and res.funding.abs().sum() == 0
+    assert (W >= 0).all().all() and (W.sum(axis=1) <= 1 + 1e-9).all() and W.to_numpy().sum() > 0
+    b = ctx.d["BTC"]["close"]
+    down = (b <= b.rolling(100).mean()).reindex(W.index).fillna(True)
+    assert (W[down].sum(axis=1) == 0).all()
 
 
 def test_evaluate_runs_end_to_end_and_page_renders(tmp_path, monkeypatch):
