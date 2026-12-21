@@ -528,24 +528,36 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                 lst = live.load_state()
                 mark_ = (lst.get("log") or [None])[-1]
                 eq = broker.equity()
-                if not lst.get("killed"):
-                    bm = broker.mids()
-                    live.mark(lst, bm)
-                    if not live.kill_check(lst, broker, eq):
-                        live.guard(lst, broker, bm)
+                bm = broker.mids()
+                live.mark(lst, bm)
+                if not live.kill_check(lst, broker, eq):
+                    live.guard(lst, broker, bm)
+                live.reconcile(lst, broker, bm)      # 정지·멈춤 중에도 정리 중인 잔여는 매 분 확인
                 live.save_state(lst)
             if not lst.get("killed") and live.due(lst) and st.get("mode") == "pause":
                 with state_lock():          # 멈춤 중: 자료를 받지 않고 '미룸'만 적는다
                     lst = live.load_state()
                     live.rebalance(lst, broker, st, plans={"strats": {}})
                     live.save_state(lst)
-            elif not lst.get("killed") and live.due(lst):
+            elif not lst.get("killed") and live.due(lst) and not live.blocked(lst):
                 # 다시 맞추기는 자료 받느라 1~2분 걸린다 → 계산은 잠금 밖에서, 주문·저장만 잠금 안에서
                 keys = list(dict.fromkeys(list(lst["cfg"]) + live.sims_due()))
                 plans = multi.plans(keys, ctx) if ctx is not None else _plans(keys)
                 with state_lock():
                     lst = live.load_state()
-                    live.rebalance(lst, broker, st, plans=plans)
+                    # 계산하는 동안 바뀌었을 수 있는 것: 정지·이미 맞춤·정리 대기·고른 전략·멈춤 → 다시 확인
+                    why = ("정지" if lst.get("killed") else "이미 맞춤" if not live.due(lst)
+                           else live.blocked(lst) or ("고른 전략이 바뀜" if any(k not in plans["strats"] for k in lst["cfg"])
+                                                      else "멈춤" if st.get("mode") == "pause" else ""))
+                    if why:
+                        log.info("다시 맞추기 건너뜀(계산 중 상태 바뀜): %s", why)
+                    else:
+                        live.rebalance(lst, broker, st, plans=plans)
+                    live.save_state(lst)
+            elif not lst.get("killed") and live.due(lst):
+                with state_lock():          # 정리 확인 전: 자료를 받지 않고 '미룸'만 적는다(하루 한 번 알림)
+                    lst = live.load_state()
+                    live.defer(lst, live.blocked(lst))
                     live.save_state(lst)
             with state_lock():
                 lst = live.load_state()

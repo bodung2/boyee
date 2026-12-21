@@ -53,18 +53,52 @@ def test_top15_only_uses_this_weeks_names(fake):
     assert ((T[on].abs() > 0) & ~top[on]).sum().sum() == 0      # TOP15 모드면 주간 명단 밖 코인은 목표 0
 
 
-def test_missing_btc_or_many_coins_stops_trading():
-    c = pd.DataFrame({"BTC": [1.0, 1.0], "A": [1.0, np.nan], "B": [1.0, np.nan], "C": [1.0, np.nan], "D": [1.0, 1.0]})
-    f = c.notna().astype(float).where(c.notna())
-    with pytest.raises(DF.InputError):
-        DF.check_inputs(c, f)
-    c2 = c.copy()
-    c2.loc[1, ["B", "C"]] = 1.0
-    DF.check_inputs(c2, c2.notna().astype(float).where(c2.notna()))     # 하나만 빠지면 정상 탈락
-    c3 = c2.copy()
-    c3.loc[1, "BTC"] = np.nan
-    with pytest.raises(DF.InputError):
-        DF.check_inputs(c3, c3.notna().astype(float).where(c3.notna()))
+def _day(cols, last="2026-12-20"):
+    ix = pd.date_range(end=last, periods=3, freq="1D", tz="UTC")
+    c = pd.DataFrame(1.0, index=ix, columns=cols)
+    return c, c.copy(), c.copy(), pd.DataFrame(24, index=ix, columns=cols)
+
+
+NOW = "2026-12-21 00:15"          # 기준 시각 → 어제 = 12-20
+
+
+def test_inputs_must_reach_yesterday_with_volume_and_funding_hours():
+    cols = ["BTC", "A", "B", "D"]
+    c, f, v, fh = _day(cols)
+    DF.check_inputs(c, f, v=v, fh=fh, asof=NOW, listed=set(cols))           # 다 있으면 통과
+    with pytest.raises(DF.InputError, match="어제"):                         # 갱신 실패로 옛 자료만(전부 하루 밀림)
+        DF.check_inputs(*[x.iloc[:-1] for x in (c, f)], v=v.iloc[:-1], fh=fh.iloc[:-1], asof=NOW, listed=set(cols))
+    c3 = c.copy()
+    c3.iloc[-1, 0] = np.nan
+    with pytest.raises(DF.InputError, match="BTC"):
+        DF.check_inputs(c3, f, v=v, fh=fh, asof=NOW, listed=set(cols))
+    fh2 = fh.copy()
+    fh2.iloc[-1, 1] = 5                                                      # A: 펀딩 5시간만 → 상장 코인이면 장애
+    with pytest.raises(DF.InputError, match="A"):
+        DF.check_inputs(c, f, v=v, fh=fh2, asof=NOW, listed=set(cols))
+    DF.check_inputs(c, f, v=v, fh=fh2, asof=NOW, listed={"BTC", "B", "D"})   # A 상장 폐지 → 정상 탈락
+    v2 = v.copy()
+    v2.iloc[-1, 2] = 0.0                                                     # B 거래량 0(코인 하나라도)
+    with pytest.raises(DF.InputError, match="B"):
+        DF.check_inputs(c, f, v=v2, fh=fh, asof=NOW, listed=set(cols))
+    f2 = f.copy()
+    f2.iloc[-1, 3] = np.nan
+    with pytest.raises(DF.InputError, match="D"):
+        DF.check_inputs(c, f2, v=v, fh=fh, asof=NOW, listed=set(cols))
+
+
+def test_empty_funding_day_is_missing_not_zero():
+    class Ctx:
+        def bars(self, *a):
+            ix = pd.date_range("2026-12-10", "2026-12-20", freq="1D", tz="UTC")
+            return {"BTC": pd.DataFrame({"close": 1.0, "volume": 1.0}, index=ix)}
+
+        def fund(self, *a):
+            ix = pd.date_range("2026-12-10", "2026-12-20 23:00", freq="1h", tz="UTC")
+            s = pd.Series(0.0001, index=ix)
+            return {"BTC": s[s.index.floor("D") != pd.Timestamp("2026-12-15", tz="UTC")]}
+    _, c, v, q, f = DF.panel(Ctx())
+    assert np.isnan(f.loc["2026-12-15", "BTC"]) and f.loc["2026-12-14", "BTC"] > 0
 
 
 def test_strategy_is_selectable_and_explained():
