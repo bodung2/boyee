@@ -443,6 +443,32 @@ def test_codex_image_missing_file_is_plain_error(cfg, tmp_path, monkeypatch):
         codex_image.generate_image(cfg, "x", tmp_path / "a.png")
 
 
+def test_codex_image_retries_with_fallback_model_when_default_is_unsupported(cfg, tmp_path, monkeypatch):
+    from naver_autopost import codex_image
+    home = tmp_path / "codex_home"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("CODEX_FALLBACK_MODEL", "good-model")
+    script = tmp_path / "codex_pick"
+    script.write_text(f"""#!{__import__('sys').executable}
+import sys, os, pathlib
+sys.stdin.read()
+if "good-model" not in sys.argv:
+    print("ERROR: The 'bad-model' model is not supported when using Codex with a ChatGPT account.")
+    sys.exit(1)
+from PIL import Image
+sid = "0199aaaa-bbbb-cccc-dddd-eeeeffff0001"
+print("session id: " + sid)
+d = pathlib.Path(os.environ["CODEX_HOME"]) / "generated_images" / sid
+d.mkdir(parents=True, exist_ok=True)
+Image.new("RGB", (1536, 1024), "#88aacc").save(d / "ig_1.png")
+""", encoding="utf-8")
+    script.chmod(0o755)
+    cfg.codex_bin = str(script)
+    cfg.codex_model = ""
+    out = codex_image.generate_image(cfg, "x", tmp_path / "a.png")
+    assert out.exists()
+
+
 def test_default_image_backend_is_codex(monkeypatch):
     monkeypatch.delenv("IMAGE_BACKEND", raising=False)
     from naver_autopost import codex_image
