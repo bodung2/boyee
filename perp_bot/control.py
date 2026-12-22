@@ -93,9 +93,35 @@ def allow_entries(st: dict) -> bool:
     return st.get("mode", "run") == "run"
 
 
+def _pid_alive(pid: int) -> bool:
+    """그 번호의 프로그램이 아직 살아 있나(모르면 살아 있다고 본다)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return k.GetLastError() == 5                 # 권한 없음 = 살아 있음
+        try:
+            code = ctypes.c_ulong()
+            return not k.GetExitCodeProcess(h, ctypes.byref(code)) or code.value == 259   # STILL_ACTIVE
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 @contextmanager
-def state_lock(path: Path = LOCK, wait: float = 120.0, stale: float = 600.0):
-    """모의투자 상태 파일을 고치는 동안 다른 쪽(4시간 봇·관리자)이 기다리게 한다."""
+def state_lock(path: Path | None = None, wait: float = 120.0, stale: float = 600.0):
+    """모의투자 상태 파일을 고치는 동안 다른 쪽(4시간 봇·관리자)이 기다리게 한다.
+    살아 있는 프로그램의 잠금은 시간이 지나도 빼앗지 않는다. 잠금을 남기고 죽은 프로그램의 잠금만 지운다."""
+    path = Path(path or LOCK)
     path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     while True:
@@ -106,7 +132,10 @@ def state_lock(path: Path = LOCK, wait: float = 120.0, stale: float = 600.0):
             break
         except FileExistsError:
             try:
-                if time.time() - path.stat().st_mtime > stale:   # 꺼진 프로그램이 남긴 잠금
+                raw = path.read_text().strip()
+                pid = int(raw) if raw.isdigit() else None
+                if (pid is not None and pid != os.getpid() and not _pid_alive(pid)) or \
+                        (pid is None and time.time() - path.stat().st_mtime > stale):   # 번호도 못 적고 죽은 잠금
                     path.unlink()
                     continue
             except OSError:
@@ -190,13 +219,30 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
                 + (" (계좌를 똑같이 나눕니다)" if len(sel) > 1 else "") + ". 1~2분 안에 새 목표로 다시 맞춥니다.")
     if kind == "closeall":
         st["mode"] = "pause"
+        try:
+            save_state(st, CONTROL)        # 멈춤을 먼저 저장(정리 중에 프로세스가 멈춰도 새 진입이 다시 시작되지 않게)
+        except Exception:  # noqa: BLE001
+            pass
         multi_msg = ""
         if broker is not None:
             with state_lock():
                 lst = live.load_state()
-                done = live.close_all(lst, broker, "수동 전부 정리")
+                cid = str(cmd.get("id") or "")
+                # 명령 번호·진입 금지·세대·청산 요청을 원장 한 트랜잭션에 기록(처리 중이던 같은 번호는 이어서 정리)
+                done = live.close_all(lst, broker, "수동 전부 정리", cmd_id=cid or None)
+                if isinstance(done, str):
+                    multi_msg = f" 전략 운용: 같은 명령을 이미 처리함({done})."
+                    done = []
+                elif cid:
+                    try:
+                        from .order_engine import open_store
+                        s_ = open_store(lst)
+                        s_.command_done(cid, "전부 정리 시작: " + (", ".join(done) or "보낸 주문 없음"))
+                        s_.close()
+                    except Exception:  # noqa: BLE001
+                        pass
                 live.save_state(lst)
-            multi_msg = f" 전략 운용: {', '.join(done) or '정리할 포지션 없음'}."
+            multi_msg = multi_msg or f" 전략 운용: {', '.join(done) or '정리할 포지션 없음'}."
         with state_lock():
             sim = paper.load(state_path, c)
             px = prices() if callable(prices) else (prices or mids(list(sim.pos)))
@@ -527,13 +573,19 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
             with state_lock():
                 lst = live.load_state()
                 mark_ = (lst.get("log") or [None])[-1]
-                eq = broker.equity()
-                bm = broker.mids()
-                live.mark(lst, bm)
-                if not live.kill_check(lst, broker, eq):
-                    live.guard(lst, broker, bm)
+                try:
+                    eq, bm = broker.equity(), broker.mids()
+                except Exception as e:  # noqa: BLE001
+                    eq = bm = None           # 잔고·시세 조회 실패: 손절 판단은 못 해도 원장 대조와 진행 중인 정리는 계속
+                    log.warning("잔고·시세 조회 실패(원장 대조·정리는 계속): %s", e)
+                if bm is not None:
+                    live.mark(lst, bm)
+                    if not live.kill_check(lst, broker, eq):
+                        live.guard(lst, broker, bm)
                 live.reconcile(lst, broker, bm)      # 정지·멈춤 중에도 정리 중인 잔여는 매 분 확인
                 live.save_state(lst)
+            if eq is None:
+                raise RuntimeError("잔고·시세 조회 실패 — 이번 분은 다시 맞추기·기록을 건너뜀")
             if not lst.get("killed") and live.due(lst) and st.get("mode") == "pause":
                 with state_lock():          # 멈춤 중: 자료를 받지 않고 '미룸'만 적는다
                     lst = live.load_state()

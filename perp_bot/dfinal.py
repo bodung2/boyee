@@ -153,8 +153,8 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     """수집 장애로 보이면 InputError(그날은 주문하지 않음).
     - 자료 마지막 날이 '어제(UTC, asof 기준)'가 아니면(갱신 실패로 옛 자료만 있음) 멈춘다.
     - BTC는 어제 종가·거래량이 있어야 한다.
-    - 그제 종가·펀딩이 있던 코인(=후보·보유 코인)은 어제 종가·거래량(>0)·펀딩(하루 FUND_HOURS시간 이상)이 있어야 한다.
-      빠진 코인이 아직 상장돼 있으면 장애로 보고 멈추고, 상장 폐지면 정상 탈락(목표 0)으로 본다."""
+    - 최근 7일 중 종가·펀딩이 있던 코인(=후보·보유 코인)은 어제 종가·거래량(>0)·펀딩(하루 FUND_HOURS시간 이상)이 있어야 한다.
+      7일 넘게 빠진 코인도 예전에 자료가 있었으면 어제 종가·펀딩이 있어야 한다. 빠진 코인이 아직 상장돼 있으면 장애로 보고 멈추고, 상장 폐지면 정상 탈락(목표 0)으로 본다."""
     t = pd.Timestamp(asof) if asof is not None else pd.Timestamp.now(tz="UTC")
     t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
     expect = t.floor("D") - pd.Timedelta(days=1)
@@ -166,10 +166,19 @@ def check_inputs(c, f, v=None, fh=None, asof=None, listed=None) -> None:
     vol = v.iloc[-1] if v is not None else pd.Series(1.0, index=c.columns)
     if pd.isna(c["BTC"].iloc[-1]) or not vol.get("BTC", 0) > 0:
         raise InputError("BTC 어제 일봉(종가·거래량)이 없습니다(수집 장애로 보고 오늘은 주문하지 않음)")
-    had = c.iloc[-2].notna() & f.iloc[-2].notna()
+    # 후보·보유 코인 = 최근 7일 중 하루라도 종가·펀딩이 있던 코인(이틀 연속 빠져도 놓치지 않게)
+    f = f.reindex(index=c.index, columns=c.columns)
+    had = (c.iloc[-8:-1].notna() & f.iloc[-8:-1].notna()).any()
     hours = fh.reindex(index=c.index, columns=c.columns).iloc[-1].fillna(0) if fh is not None else pd.Series(24, index=c.columns)
     ok = c.iloc[-1].notna() & (vol.reindex(c.columns).fillna(0) > 0) & f.iloc[-1].notna() & (hours >= FUND_HOURS)
-    lost = [k for k in c.columns if had[k] and not ok[k]]
+    # 오래 빠졌다가 돌아온 코인도 포함: 예전에 종가·펀딩이 있던 코인은 모두 어제 종가·거래량>0·펀딩 시간 수까지 같은 기준으로 본다
+    ever = had | (c.iloc[:-1].notna() & f.iloc[:-1].notna()).any()
+    # 펀딩 기록이 통째로 빠진 코인도 놓치지 않게: 그저께까지 7일 안에 실제로 거래된(가격·거래량>0) 코인은 펀딩도 있어야 한다
+    # (어제 처음 거래된 신규 상장, 거래량 0인 상장 폐지 기간의 빈 일봉은 제외. 상장 폐지는 아래에서 정상 탈락)
+    traded = c.iloc[-8:-1].notna() & (v.reindex(index=c.index, columns=c.columns).iloc[-8:-1].fillna(0) > 0) if v is not None \
+        else c.iloc[-8:-1].notna()
+    ever = ever | traded.any()
+    lost = [k for k in c.columns if ever[k] and not ok[k]]
     if not lost:
         return
     live_names = set(listed) if listed is not None else _listed()

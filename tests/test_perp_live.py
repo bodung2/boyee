@@ -75,17 +75,18 @@ def test_rebalance_once_a_day_respects_pause_risk_and_kill(paths, monkeypatch):
     assert b.sent == [] and "미룸" in st["log"][-1]["text"]
     n = len(st["log"])
     live.rebalance(st, b, {"mode": "pause", "risk": 1.0}, ctx=object())
-    assert len(st["log"]) == n and live.due(st)                # 알림은 한 번, 오늘 차례는 남아 있음
+    assert len(st["log"]) == n and live.due(st, live.now().replace(hour=12))   # 알림은 한 번, 오늘 차례는 남아 있음(시각 고정: 00:10 UTC 전에 돌려도 같게)
     live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
     assert b.sent and not live.due(st) and "paused_day" not in st   # 풀면 그날 바로 다시 맞춤
     # 잔고가 처음의 2/3 아래 → 전부 정리, 영구 정지
     b._mids = {"BTC": 1.0, "ETH": 80.0}
     st["last_day"] = ""
     live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
-    assert st["killed"] and b.positions() == {} and "잔고 하한" in st["log"][-1]["text"]
+    assert st["killed"] and b.positions() == {} and any("잔고 하한" in x["text"] for x in st["log"][-4:])
 
 
 def test_strategies_command_and_closeall_reach_live(paths, tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "CONTROL", tmp_path / "control.json")
     monkeypatch.setattr(C, "LOCK", tmp_path / "state.lock")
     real_lock = C.state_lock
     monkeypatch.setattr(C, "state_lock", lambda path=None, **k: real_lock(path or tmp_path / "state.lock", **k))

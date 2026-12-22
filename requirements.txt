@@ -13,4 +13,4 @@ qrcode>=7.4
 pywin32>=306; sys_platform == "win32"
 pypdf>=4.0                # 법령·교육청 PDF 원문 읽기(naver_autopost/pagetext.py)
 # 코인 선물 실거래(perp_bot/live.py, 하이퍼리퀴드 공식 SDK). .env PERP_LIVE=1일 때만 주문
-hyperliquid-python-sdk>=0.24
+hyperliquid-python-sdk==0.24.1   # 선물봇 주문 응답 해석을 이 판으로 검증함(바꾸면 어댑터 시험 다시)
