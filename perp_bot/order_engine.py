@@ -547,7 +547,8 @@ class Engine:
         why = None
         if old:
             why = ("주문 원장 시작: 이전 방식의 미결이 남아 있음(" + ", ".join(old)
-                   + ") — 새 진입 금지, 거래소 주문 내역을 보고 order_review accept로 대조")
+                   + ") — 새 진입 금지(전부 정리는 계속하되 완료는 미룸). 거래소 포지션·주문 내역을 보고 코인마다 "
+                   "order_review accept <코인> --qty <거래소 수량, 0 포함>으로 대조")
             self.diff.update({c: diff[c] for c in coins})
         elif bad or legacy:
             why = ("주문 원장 시작: 장부와 거래소 포지션이 다름(" + ", ".join(sorted(bad))[:120]

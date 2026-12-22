@@ -94,9 +94,11 @@ def main(argv=None) -> int:
     except BadEvidence as e:
         print(f"수량 이상: {e}")
         return 2
-    if s.orders(LIVE_PHASES, coin=x.coin):
+    live_o = s.orders(LIVE_PHASES, coin=x.coin)
+    if any(o["phase"] != "FINAL_PENDING" for o in live_o):
         print("이 코인에 결과를 모르는 주문이 있어 먼저 resolve가 필요합니다.")
         return 2
+    # 결과가 끝난 주문(FINAL_PENDING)은 운영자가 지금 본 거래소 수량에 이미 들어 있다 → 이 수량으로 함께 대조 완료
     ast = s.state()
     ver = dict(ast["verified"])
     prev = ver.get(x.coin, [0, lot])[0]
@@ -104,6 +106,12 @@ def main(argv=None) -> int:
     with s.tx() as db:
         s.set_state(db, verified=ver, verified_at=ast["verified_at"] or _now())
         db.execute("DELETE FROM meta WHERE k IN ('boot_crash','boot_open')")      # 운영자가 시작 수량을 정함
+        # 지금까지 받은 이 코인의 체결은 운영자가 본 수량에 이미 들어 있다(다시 더하지 않음)
+        db.execute("UPDATE fills SET applied=1 WHERE account=? AND coin=? AND applied=0", (s.account, x.coin))
+        for o in live_o:
+            s.move(db, o["cloid"], "FINAL_PENDING", "RECONCILED", last_check=_now())
+            s.event(db, o["cloid"], "reconciled", _now(), prev="FINAL_PENDING", new="RECONCILED",
+                    cause="운영자 대조 수량에 포함(결과가 끝난 주문)")
         s.event(db, x.coin, "operator_accept", _now(), evidence=x.evidence, prev=str(prev), new=str(n), cause="운영자 대조")
     print("기록함 — 다음 완전한 포지션 조회와 맞으면 차단이 풀립니다.")
     return 0

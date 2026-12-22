@@ -801,6 +801,10 @@ def settle_now(st: dict, b, t: datetime | None = None, e=None) -> bool:
 def _flat_done(st: dict, e) -> bool:
     if e.live_orders() or e.unresolved or e.waiting or e.diff or e.snap is None or getattr(e, "stale", ""):
         return False
+    # 계좌 전체의 시작 대조가 끝났다는 근거가 있어야 한다: 시작 대조 전·시작 대조 중 멈춘 기록·옛 원장 검토 미해결이면
+    # 빈 조회만으로 끝내지 않는다(옛 빈 조회는 코인별 불일치를 만들지 않으므로 위 검사로는 못 막음)
+    if e.store.state()["verified_at"] is None or e.store.meta("boot_crash") or e.store.meta("legacy_review"):
+        return False
     if any(v for v in e.verified().values()) or any(abs(q) > 0 for q in e.snap.values()):
         return False
     if getattr(e.b, "fills_since", None) is not None and not e.fills_ok:
