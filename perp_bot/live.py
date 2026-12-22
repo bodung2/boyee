@@ -1351,7 +1351,7 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     st.update({"asof": plans.get("asof"), "btc_up": plans.get("btc_up"),
                "targets": {c: round(v, 5) for c, v in weights.items()},
                "strats": {k: {"name": v.get("name"), "stats": v.get("stats", {}), "mix": v.get("mix", {}),
-                              "gross": v.get("gross")} for k, v in plans["strats"].items()}})
+                              "gross": v.get("gross"), "state": v.get("state")} for k, v in plans["strats"].items()}})
     retry = ""
     if not settled or fails or part:
         rt["n"] += 1
@@ -1447,6 +1447,7 @@ def strat_rows(st: dict, mids: dict) -> list[dict]:
                      "since": bk.get("since"), "holds": holds, "cut": bk.get("cut", {}),
                      "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {}),
                      "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),
+                     "state": ((st.get("strats") or {}).get(k) or {}).get("state"),
                      "explain": multi.explain(k), "reach": bk.get("reach"), "aim": bk.get("aim"),
                      "exits": [{"coin": c, "qty": round(e["qty"], 6), "why": e.get("why"), "since": e.get("since")}
                                for c, e in (bk.get("exit") or {}).items()],
@@ -1491,6 +1492,7 @@ def status(st: dict, b) -> dict:
             "choices": [{"key": k, **multi.info(k)} for k in list(multi.STRATS) + list(multi.LAB_OK)],
             "strats": [{"key": k, "name": s.name, "desc": s.desc, "explain": multi.explain(k),
                         "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),
+                        "state": ((st.get("strats") or {}).get(k) or {}).get("state"),
                         "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {})}
                        for k, s in multi.STRATS.items()],
             "pending": [{"coin": c, **{k: p.get(k) for k in ("qty", "usd", "tries", "since", "next", "err")}}

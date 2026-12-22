@@ -137,7 +137,31 @@ def plan(ctx, end=None, guard=False, asof=None, listed=None) -> dict:
     mix = (mix_top if bool(mode_top.iloc[-1]) else mix_all).iloc[-1]
     names = list(c.columns[(rank <= TOP_N).loc[c.index.weekday == 0].iloc[-1].fillna(False).to_numpy()]) if (c.index.weekday == 0).any() else []
     return {"ret": net, "target": target, "mode_top": mode_top, "up": up, "eligible": eligible,
-            "mix": {k: round(float(x), 3) for k, x in mix.items()}, "week_names": names}
+            "mix": {k: round(float(x), 3) for k, x in mix.items()}, "week_names": names,
+            "state": state(c, up, mode_top, top, eligible, mix, q30)}
+
+
+def state(c, up, mode_top, top, eligible, mix, q30) -> dict:
+    """화면용 오늘 상태(마지막 일봉 마감 기준, 주문 계산과 같은 값): 종목군 모드, 20일 상승 비율, 저변동성 롱숏, 대상 종목."""
+    top_now = bool(mode_top.iloc[-1])
+    valid = (top if top_now else eligible).iloc[-1]
+    x = c.pct_change(20, fill_method=None).iloc[-1].where(valid)
+    n = int(x.count())
+    ratio = float((x > 0).sum() / n) if n else None
+    up_now = bool(up.iloc[-1])
+    gate = (not up_now) and ratio is not None and ratio >= .3
+    mondays = c.index[c.index.weekday == 0]
+    names = list(valid[valid].index)
+    if top_now:                                   # 거래대금 순서로
+        names.sort(key=lambda k: -(q30.loc[mondays[-1], k] if len(mondays) and pd.notna(q30.loc[mondays[-1], k]) else 0))
+    else:
+        names.sort()
+    return {"day": f"{c.index[-1]:%Y-%m-%d}", "mode": f"TOP{TOP_N}" if top_now else "ALL",
+            "mode_day": f"{mondays[-1]:%Y-%m-%d}" if len(mondays) else None,
+            "mode_btc_up": bool(up.loc[mondays[-1]]) if len(mondays) else None,
+            "btc_up": up_now, "up20": None if ratio is None else round(ratio, 3), "up20_n": n, "up20_th": .3,
+            "group": 0 if up_now else (2 if gate else 1), "low_on": gate, "low_w": round(float(mix.get("low", 0.0)), 3),
+            "names": names, "cap": CAP}
 
 
 FUND_HOURS = 20   # 하루 24번 중 이만큼은 펀딩 기록이 있어야 '그날 펀딩 있음'으로 본다
