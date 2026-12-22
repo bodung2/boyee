@@ -72,9 +72,11 @@ details summary{cursor:pointer;color:var(--ink2)}
 <nav class="tabs" aria-label="투자 대시보드 탭">
   <button data-tab="lab" class="on">🧪 전략 실험실</button>
   <button data-tab="bot">🤖 자동 투자</button>
+  <button data-tab="hist">📒 투자기록</button>
 </nav>
 <section id="lab"><main id="labmain"><p class="empty">불러오는 중…</p></main></section>
 <section id="bot" hidden><main id="botmain"><p class="empty">불러오는 중…</p></main></section>
+<section id="hist" hidden><main id="histmain"><p class="empty">불러오는 중…</p></main></section>
 <div id="modal" hidden><div class="mbox" id="mbox"></div></div>
 <div id="toast" hidden></div>
 <script>
@@ -169,9 +171,9 @@ function spark(curve, w = 210, h = 44) {
 
 // ---------------------------------------------------------------- 탭
 function showTab(name) {
-  if (!["lab", "bot"].includes(name)) name = "lab";
+  if (!["lab", "bot", "hist"].includes(name)) name = "lab";
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
-  ["lab", "bot"].forEach(id => $("#" + id).hidden = id !== name);
+  ["lab", "bot", "hist"].forEach(id => $("#" + id).hidden = id !== name);
   TAB = name; draw();
 }
 let TAB = "lab";
@@ -183,7 +185,7 @@ const F = {status: "all", fam: "all", adopt: false, sort: "sharpe"};
 async function loadLab() { try { LAB = await api("getLabSummary"); LABERR = ""; } catch (e) { LABERR = e.message; } draw(); }
 async function loadBot() { try { B = await api("getBot"); BERR = ""; } catch (e) { BERR = e.message; } draw(); }
 setInterval(() => { if (!document.hidden) loadBot(); }, 20000);
-function draw() { if (TAB === "lab") drawLab(); else drawBot(); }
+function draw() { if (TAB === "lab") drawLab(); else if (TAB === "hist") drawHist(); else drawBot(); }
 
 const S = () => (B && B.status) || null;
 const M = () => (S() && S().multi) || null;
@@ -382,6 +384,51 @@ function openCard(key, builtin) {
       </div>
       <p class="muted small">채택하면 🤖 자동 투자 탭의 전략 목록으로 넘어가 다음 맞추기(1~2분 안)부터 ${M() && M().live ? "<b>실제 주문</b>이 나갑니다" : "운용합니다(지금은 연습 모드)"}. 전략 손절선은 기본 35%로 잡혀요.</p>`}
     </div>`);
+}
+
+// ---------------------------------------------------------------- 📒 투자기록: 전략별로 언제부터 언제까지 썼고 결과가 어땠는지
+const kdate = iso => iso ? new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString().slice(0, 10) : "–";
+const days = (a, b) => a ? Math.max(0, (new Date(b || Date.now()) - new Date(a)) / 864e5) : null;
+function drawHist() {
+  const el = $("#histmain");
+  if (BERR) { el.innerHTML = `<div class="card">불러오지 못했어요: ${esc(BERR)} <button class="btn" data-act="reloadbot">다시</button></div>`; return; }
+  if (!B) { el.innerHTML = `<p class="empty">불러오는 중…</p>`; return; }
+  const m = M();
+  if (!m) { el.innerHTML = `<p class="empty">아직 집 PC의 봇 관리자가 연결되지 않았어요.</p>`; return; }
+  const acct = m.live ? (String(m.mode || "").includes("테스트넷") ? "테스트넷" : "실전") : "연습";
+  // 끝난 기간 + 지금 운용 중인 기간(전략 카드의 현재 가치)
+  const rows = (m.history || []).map(h => ({...h, open: false}))
+    .concat((m.strategies || []).filter(x => x.start != null && x.val != null).map(x => ({key: x.key, name: x.name, account: acct,
+      since: x.since, until: null, start: x.start, end: x.val, pnl: x.pnl, ret: x.pnl_pct, why: x.off ? "멈춤: " + x.off : "운용 중", open: true})));
+  if (!rows.length) { el.innerHTML = `<div class="card"><p class="empty">아직 기록이 없어요. 전략을 운용하면 기간별로 쌓여요.</p></div>`; return; }
+  const by = {};
+  // 연습·실전 결과는 섞지 않는다(전략 × 계좌 종류로 묶음)
+  rows.forEach(r => { const gk = r.key + "|" + (r.account || ""); const g = by[gk] || (by[gk] = {key: r.key, name: r.name, account: r.account || "", n: 0, d: 0, pnl: 0, start: 0, g: 1, open: false, first: r.since, last: r.until}); 
+    g.n++; g.d += days(r.since, r.until) || 0; g.pnl += r.pnl || 0; g.start += r.start || 0; g.g *= 1 + (r.ret || 0); g.open = g.open || r.open;
+    if (r.since && (!g.first || r.since < g.first)) g.first = r.since; if (r.open) g.last = null; else if (g.last !== null && r.until > (g.last || "")) g.last = r.until; });
+  const real = a => a === "실전";
+  const groups = Object.values(by).sort((a, b) => real(b.account) - real(a.account) || b.pnl - a.pnl);
+  const tot = groups.filter(g => real(g.account)).reduce((a, g) => a + g.pnl, 0);
+  const sorted = rows.slice().sort((a, b) => String(b.since || "").localeCompare(String(a.since || "")));
+  el.innerHTML = `
+  <h2>📒 전략별 투자기록 <span class="muted">채택 기간 · 수익률 · 수익금</span></h2>
+  <div class="tiles">
+    <div class="tile"><span class="muted">기록된 전략</span><b>${new Set(groups.map(g => g.key)).size}개</b><span class="muted small">운용 기간 ${rows.length}번</span></div>
+    <div class="tile"><span class="muted">실전 전략 수익금 합</span><b class="${cls(tot)}">${sgnUsd(tot)}</b><span class="muted small">가격 손익 기준 · 연습 제외</span></div>
+  </div>
+  ${groups.map(g => `<div class="card" style="margin-top:8px">
+    <div class="row" style="justify-content:space-between"><b style="font-size:15px">${esc(g.name)} <span class="badge ${real(g.account) ? "b-live" : "b-paper"}">${esc(g.account)}</span></b>${g.open ? `<span class="chip on">운용 중</span>` : `<span class="muted small">끝남</span>`}</div>
+    <div class="muted small" style="margin:4px 0 8px">${kdate(g.first)} ~ ${g.last === null ? "지금" : kdate(g.last)} · ${nf(g.d, 1)}일 · ${g.n}번 운용</div>
+    <div class="row" style="gap:20px"><span><span class="muted small">누적 수익률</span><br><b class="${cls(g.g - 1)}" style="font-size:18px">${pct(g.g - 1, 2)}</b></span>
+      <span><span class="muted small">수익금</span><br><b class="${cls(g.pnl)}" style="font-size:18px">${sgnUsd(g.pnl)}</b></span></div></div>`).join("")}
+  <p class="muted small">누적 수익률은 기간별 수익률을 이어 곱한 값, 수익금은 기간별 합이에요. 운용 중인 기간은 지금 가치로 계산해 매일 바뀌어요.</p>
+
+  <h2>🗂 기간별 기록 <span class="muted">최근 순</span></h2>
+  <div class="card">${sorted.map(r => `<div class="row" style="justify-content:space-between;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap">
+      <div style="min-width:0">${esc(r.name)}<br><span class="muted small">${esc(r.account || "")} · ${kdate(r.since)} ~ ${r.open ? "지금" : kdate(r.until)} (${nf(days(r.since, r.until), 1)}일)<br>${usd(r.start, 0)} → ${usd(r.end, 0)} · ${esc(r.why || "")}</span></div>
+      <div style="text-align:right;white-space:nowrap;padding-left:8px"><b class="${cls(r.ret)}">${pct(r.ret, 2)}</b><br><span class="${cls(r.pnl)} small">${sgnUsd(r.pnl)}</span></div></div>`).join("")}</div>
+  <p class="muted small">전략 가치 = 시작 금액 + 그 전략 몫 코인의 가격 손익이에요(수수료·펀딩 제외, 🤖 탭 전략 카드와 같은 기준). 계좌 전체 실제 수익금은 🤖 탭 '지금까지 수익금'을 보세요.
+  운용 금액을 바꾸거나 손절선으로 멈춘 뒤 다시 시작하면 새 기간으로 기록해요. 이 기능을 넣기 전에 끝난 기간은 남아 있지 않아요.</p>`;
 }
 
 // ---------------------------------------------------------------- 🤖 자동 투자
@@ -586,7 +633,7 @@ async function openReport() {
 // 주소의 ?tab=lab·?tab=bot(공개 사이트의 '전략 실험실 🔒'은 ?page=lab)이면 그 탭으로 연다
 loadLab(); loadBot();
 try {
-  google.script.url.getLocation(loc => { const p = loc.parameter || {}; showTab(p.tab === "bot" ? "bot" : "lab"); });
+  google.script.url.getLocation(loc => { const p = loc.parameter || {}; showTab(["bot", "hist"].includes(p.tab) ? p.tab : "lab"); });
 } catch (e) { showTab("lab"); }
 </script>
 </body>
