@@ -67,6 +67,7 @@ PART_TEXT = {
     "xs_mom": ("14일", "매주 지난 14일 가장 많이 오른 20%는 롱, 가장 많이 빠진 20%는 숏"),
     "sw_pullback": ("RSI 30", "추세가 강한 코인이 잠깐 눌리면(3일 RSI 30 미만) 롱, 반등(RSI 70 초과)하거나 10일 지나면 정리. 하락 추세는 반대로 숏"),
     "sw_ndown": ("2일", "상승 추세 코인이 이틀 연속 내리면 롱, 5일 평균 위로 오거나 10일 지나면 정리. 하락 추세는 반대"),
+    "low": ("20일", "매주 월요일 지난 20일 하루 수익 변동(표준편차)이 가장 작은 20%는 롱, 가장 큰 20%는 숏(덜 흔들리는 코인이 오래 버팀)"),
     "fd_xs": ("3일", "매주 최근 3일 펀딩비가 가장 낮은 20%는 롱, 가장 높은 20%는 숏(쏠림 반대 + 펀딩 차이 받기)"),
 }
 _SIZING = ["묶음 안 매매법은 '같은 위험'으로 나눈다: 최근 90일 덜 흔들린 매매법에 돈을 더, 많이 흔들린 매매법엔 덜.",
@@ -104,7 +105,9 @@ EXPLAIN = {
                     "왜: Codex 검증(D_FINAL_BTC15_CAP30)에서 하이퍼리퀴드 600달러 2025-12~2026-11 +146.8%(낙폭 −10.0%), "
                     "바이낸스 2020-09~ 연 65.3%(낙폭 −36.2%). ZEC·NEAR를 빼면 +18.2%로 특정 코인 의존이 크다."],
             "groups": [{"when": "BTC가 100일 평균 위(상승장)", "keys": list(TREND)},
-                       {"when": "BTC가 100일 평균 아래(약세·횡보장)", "keys": list(CALM)}],
+                       {"when": "BTC가 100일 평균 아래(약세·횡보장) · 20일 오른 코인이 30% 미만 — 최소 분산으로 섞기", "keys": list(CALM)},
+                       {"when": "BTC가 100일 평균 아래(약세·횡보장) · 20일 오른 코인이 30% 이상 — 눌림목 합 50%·펀딩 30%·저변동성 20% 고정",
+                        "keys": [*CALM, "low"]}],
             "sizing": [_SIZING[1], "코인 하나는 마지막에 전략 가치의 ±30%로 자른다(남는 몫은 다시 나누지 않음). 합계는 3배까지.",
                        _SIZING[3]], "guard": _GUARD},
     "parity": {"how": ["장세를 보지 않고 8개 매매법을 늘 같은 위험으로 섞는다.",
@@ -114,13 +117,16 @@ EXPLAIN = {
 }
 
 
+PART_NAME = {"low": "저변동성 롱숏"}
+
+
 def explain(key: str) -> dict | None:
     """기본 전략의 투자 기준(화면용). 매매법마다 이름·설정·규칙."""
     e = EXPLAIN.get(key)
     if e is None:
         return None
     sp = {s.key: s for s in S.SPECS}
-    groups = [{"when": g["when"], "parts": [{"key": k, "name": sp[k].name if k in sp else k,
+    groups = [{"when": g["when"], "parts": [{"key": k, "name": sp[k].name if k in sp else PART_NAME.get(k, k),
                                               "setting": PART_TEXT.get(k, ("", ""))[0], "rule": PART_TEXT.get(k, ("", ""))[1]}
                                              for k in g["keys"]]} for g in e["groups"]]
     return {"how": e["how"], "groups": groups, "sizing": e["sizing"], "guard": e["guard"]}
@@ -378,7 +384,7 @@ def _d15(ctx, live: bool) -> dict:
         if live:
             raise
         return {"ret": pd.Series(dtype=float), "target": pd.DataFrame()}
-    return {"ret": p["ret"], "target": p["target"], "mix": p["mix"]}
+    return {"ret": p["ret"], "target": p["target"], "mix": p["mix"], "state": p.get("state")}
 
 
 def plans(keys, ctx) -> dict:
@@ -403,7 +409,7 @@ def plans(keys, ctx) -> dict:
         t = p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)
         t = t[(t != 0) & t.notna()]
         # 주문에 쓰는 비중은 반올림·작은 값 버리기 없이 그대로(화면 표시만 반올림) — 검증 코드도 같은 값을 쓴다
-        out[key] = {**info(key), "stats": stats(p["ret"]), "mix": p.get("mix", {}),
+        out[key] = {**info(key), "stats": stats(p["ret"]), "mix": p.get("mix", {}), "state": p.get("state"),
                     "gross": round(float(t.abs().sum()), 3),
                     "weights": {ALIAS.get(c, c): float(v) for c, v in t.items()}}
     up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])

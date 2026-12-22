@@ -152,3 +152,32 @@ def test_does_not_use_future_prices(fake):
     t = IDX[cut - 1]
     a1, b1 = p["target"].loc[:t], q["target"].loc[:t]
     assert np.allclose(a1.to_numpy(), b1.to_numpy())
+
+
+def test_today_state_matches_the_order_calculation(fake):
+    """화면의 오늘 상태가 주문 계산과 같은 값: 모드, 20일 상승 비율(그 모드 후보 기준), 저변동성 적용·비중, 대상 종목."""
+    ctx, p = fake
+    s = p["state"]
+    data, c, v, q, f = DF.panel(ctx)
+    top_now = bool(p["mode_top"].iloc[-1])
+    assert s["mode"] == ("TOP15" if top_now else "ALL") and s["btc_up"] == bool(p["up"].iloc[-1])
+    el = p["eligible"]
+    q30 = q.rolling(30, min_periods=25).mean().where(el)
+    rank = q30.rank(axis=1, ascending=False, method="first")
+    top = (rank <= DF.TOP_N).loc[c.index.weekday == 0].reindex(c.index).ffill().eq(True) & el
+    valid = (top if top_now else el).iloc[-1]
+    assert set(s["names"]) == set(valid[valid].index) and (len(s["names"]) <= 15 if top_now else True)
+    x = c.pct_change(20, fill_method=None).iloc[-1].where(valid)
+    assert s["up20"] == pytest.approx((x > 0).sum() / x.count(), abs=1e-3)
+    gate = not s["btc_up"] and s["up20"] >= .3
+    assert s["low_on"] == gate and s["group"] == (0 if s["btc_up"] else 2 if gate else 1)
+    assert s["low_w"] == (pytest.approx(.2) if gate else 0.0) and s["low_w"] == p["mix"].get("low", 0.0)
+    # 오늘 쓰는 묶음의 매매법 몫만 0보다 큼
+    grp = multi.explain("d15")["groups"][s["group"]]
+    assert {k for k, w in p["mix"].items() if w > 1e-9} <= {x["key"] for x in grp["parts"]}
+    assert len(multi.explain("d15")["groups"]) == 3 and grp["parts"][-1]["name"] if s["group"] == 2 else True
+
+
+def test_low_vol_part_is_named():
+    g = multi.explain("d15")["groups"][2]
+    assert [x["key"] for x in g["parts"]][-1] == "low" and g["parts"][-1]["name"] == "저변동성 롱숏" and g["parts"][-1]["rule"]
