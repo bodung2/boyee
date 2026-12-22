@@ -215,6 +215,18 @@ def test_strategy_stop_and_optional_coin_stops(paths, monkeypatch):
     assert set(b.positions()) == {"BTC"}
     live.apply_cfg(st, "regime", {"usd": 200.0})
     assert "regime" not in st["book"] and st["last_day"] == ""
+    # 투자기록: 멈춘 뒤 다시 시작한 기간이 남는다(시작 500 → 300, 계좌 종류만, 주소 없음)
+    h = st["history"][-1]
+    assert h["key"] == "regime" and h["start"] == 500 and h["end"] == pytest.approx(300) and h["pnl"] == pytest.approx(-200)
+    assert h["ret"] == pytest.approx(-0.4) and "손절선" in h["why"] and h["account"] == "연습" and h["since"] and h["until"]
+    # 전략에서 빼면(정리할 몫이 없을 때) 그 기간도 남고, 상태에 실린다
+    st["cfg"].pop("mom_long")
+    st["last_day"] = ""
+    live.rebalance(st, b, {"mode": "run", "risk": 1.0}, ctx=object())
+    assert "mom_long" not in st["book"] or st["book"]["mom_long"].get("drop")
+    live.reconcile(st, b, m)
+    assert [x["key"] for x in st["history"]] == ["regime", "mom_long"] and "뺌" in st["history"][-1]["why"]
+    assert live.status(st, b)["history"][-1]["key"] == "mom_long"
 
 
 def test_adopt_set_and_loosen_needs_telegram(paths, tmp_path, monkeypatch):
@@ -410,3 +422,14 @@ def test_profit_counts_only_trading_since_live_start(paths, monkeypatch):
     pb = FakeBroker(paths / "p.json", {"BTC": 100.0})
     pb.d["fills"] = [{"t": old, "coin": "ETH"}, {"t": new, "coin": "BTC"}]
     assert [f["coin"] for f in pb.fills(50, since=since)] == ["BTC"] and pb.pnl_since(since) is None
+
+
+def test_history_kept_when_account_switches(paths):
+    st = live.load_state()
+    st["cfg"] = {"regime": live.default_cfg()}
+    st["book"] = {"regime": {"val": 650.0, "start": 600.0, "peak": 650.0, "hold": {}, "off": None, "since": "2026-12-01T00:10:00+00:00"}}
+    live.save_state(st)
+    st = live.load_state(account="main:0xabcdef0123")
+    h = st["history"][-1]
+    assert st["book"] == {} and h["key"] == "regime" and h["pnl"] == 50.0 and h["account"] == "연습" and "장부 바뀜" in h["why"]
+    assert "0xabc" not in json.dumps(st["history"])

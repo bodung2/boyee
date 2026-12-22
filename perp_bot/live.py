@@ -109,6 +109,8 @@ def load_state(path: Path | None = None, account: str | None = None) -> dict:
         # 연습 → 실전처럼 장부가 바뀌면 시작 잔고·하한·정지·오늘 다시 맞추기·전략 장부를 새 계좌 기준으로 다시 잡는다
         # (예전 장부의 시작 잔고가 남으면 하한이 엉뚱해져 바로 전부 정리되거나 보호가 약해진다). 고른 전략·설정은 그대로.
         old = st.get("account", "paper")
+        for k0, bk0 in (st.get("book") or {}).items():
+            close_period(st, k0, bk0, f"장부 바뀜({_kind(old)} → {_kind(key)})")
         for k in ("start_equity", "floor", "killed", "last_day", "targets", "asof", "btc_up", "eq_hourly", "eq_daily",
                   "pending", "flatten", "orphan", "settle", "rebal_next", "rebal_try"):
             st.pop(k, None)
@@ -206,6 +208,7 @@ def apply_cfg(st: dict, key: str, new: dict) -> str:
     b = st["book"].get(key)
     restart = b is not None and (("usd" in new and cfg["usd"] != old.get("usd")) or b.get("off"))
     if restart:
+        close_period(st, key, b, "손절선으로 멈춘 뒤 다시 시작" if b.get("off") else "운용 금액 바꿈")
         to_orphan(st, b)                 # 정리 중인 몫은 계좌 몫으로 넘겨 계속 추적
         st["book"].pop(key, None)
     st["last_day"] = ""
@@ -656,6 +659,28 @@ def persist_book(st: dict) -> None:
         log.warning("장부를 원장에 남기지 못함: %s", e)
 
 
+HIST_MAX = 500
+
+
+def _kind(key: str) -> str:
+    """계좌 종류만(주소는 남기지 않음)."""
+    return "연습" if key == "paper" else {"testnet": "테스트넷", "main": "실전", "sim": "모의"}.get(key.partition(":")[0], "기타")
+
+
+def close_period(st: dict, key: str, bk: dict | None, why: str) -> None:
+    """전략 장부를 지우기 전에 그 운용 기간(시작·끝·시작 금액·끝 가치·손익)을 투자기록에 남긴다.
+    전략 가치 = 시작 금액 + 그 전략 몫 코인의 가격 손익(수수료·펀딩 제외) — 🤖 탭 전략 카드와 같은 기준."""
+    if not bk or bk.get("start") is None or bk.get("val") is None:
+        return
+    start, val = float(bk["start"]), float(bk["val"])
+    h = st.setdefault("history", [])
+    h.append({"key": key, "name": multi.info(key)["name"], "account": _kind(st.get("account", "paper")),
+              "since": bk.get("since"), "until": now().isoformat(timespec="seconds"),
+              "start": round(start, 2), "end": round(val, 2), "pnl": round(val - start, 2),
+              "ret": round(val / start - 1, 4) if start else None, "why": why, "off": bk.get("off")})
+    del h[:-HIST_MAX]
+
+
 def to_orphan(st: dict, bk: dict) -> None:
     """장부를 지우기 전에 정리 중인 몫을 계좌 몫(orphan)으로 넘긴다(잔여 추적이 끊기지 않게)."""
     orphan = st.setdefault("orphan", {})
@@ -882,6 +907,7 @@ def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, 
         note(st, "전부 정리 확인(거래소 포지션 0, 미확정 주문 없음)")
     st["ledger_block"] = _block_reason(e)
     for k in [k for k, bk in st.get("book", {}).items() if bk.get("drop") and not bk.get("exit") and not bk.get("hold")]:
+        close_period(st, k, st["book"][k], "전략에서 뺌(정리 확인)")
         st["book"].pop(k)
     e.store.close()
     if sent:
@@ -1162,6 +1188,7 @@ def _settle(st: dict, after: dict[str, float]) -> None:
         if bk.get("exit"):
             bk["drop"] = True                    # 고른 목록에서 빠진 전략: 정리가 확인될 때까지 장부를 남긴다
         else:
+            close_period(st, k, bk, "전략에서 뺌")
             st["book"].pop(k)
 
 
@@ -1460,6 +1487,7 @@ def status(st: dict, b) -> dict:
             "max_total": cap, "budget": round(max(min(eq, cap) if cap else eq, 0.0), 2),
             "alloc": {k: round(v, 2) for k, v in allocate(st, eq).items()},
             "strategies": strat_rows(st, mids),
+            "history": (st.get("history") or [])[-HIST_MAX:],
             "choices": [{"key": k, **multi.info(k)} for k in list(multi.STRATS) + list(multi.LAB_OK)],
             "strats": [{"key": k, "name": s.name, "desc": s.desc, "explain": multi.explain(k),
                         "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),

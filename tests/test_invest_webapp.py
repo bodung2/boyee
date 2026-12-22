@@ -30,8 +30,8 @@ def test_file_names_match_pc_side():
     assert f"const LAB_SUMMARY_FILE = '{summary.DRIVE_FILE}';" in GS
 
 
-def test_two_tabs_lab_and_bot_only():
-    assert re.findall(r'data-tab="(\w+)"', HTML) == ["lab", "bot"]
+def test_tabs_lab_bot_and_history_only():
+    assert re.findall(r'data-tab="(\w+)"', HTML) == ["lab", "bot", "hist"]
     for old in ("market", "quest", "assets", "growth", "timer", "camp"):
         assert f'data-tab="{old}"' not in HTML
 
