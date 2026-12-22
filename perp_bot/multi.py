@@ -244,6 +244,7 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
         ret = pd.Series(np.where(up.shift(1, fill_value=False), rt, rc), index=R.index)
         pos = pt.where(up, pc, axis=0)
         cols = list(TREND) if len(up) and up.iloc[-1] else list(CALM)
+        mixw = iv[cols].iloc[-1] / iv[cols].iloc[-1].sum() if len(iv) else None
     elif key == "regime_mv":
         rt, pt, wt = _mix_mv(R, W, list(TREND), **MV)
         rc, pc, wc = _mix_mv(R, W, list(CALM), **MV)
@@ -253,18 +254,46 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
         out = _finish(ret, pos)
         last = wt.iloc[-1] if len(up) and up.iloc[-1] else wc.iloc[-1]
         out["mix"] = {k: round(float(v), 3) for k, v in last.items()}
+        if len(out["target"]):
+            out["why"] = why({k: W[k].iloc[-1] * float(v) for k, v in last.items()}, out["target"].iloc[-1])
         return out
     elif key == "mom_long":
         ret, pos = R["xs_mom_long"], W["xs_mom_long"]
         cols = ["xs_mom_long"]
+        mixw = pd.Series({"xs_mom_long": 1.0})
     elif key == "parity":
         ret, pos = _mix(R, W, list(PARTS), iv)
         cols = list(PARTS)
+        mixw = iv[cols].iloc[-1] / iv[cols].iloc[-1].sum() if len(iv) else None
     else:
         raise KeyError(key)
     out = _finish(ret, pos)
+    if mixw is not None and mixw.notna().all() and len(out["target"]):
+        out["why"] = why({k: W[k].iloc[-1] * float(v) for k, v in mixw.items()}, out["target"].iloc[-1])
     last = iv[cols].iloc[-1] if len(iv) else pd.Series(dtype=float)
     out["mix"] = {k: round(float(v), 3) for k, v in (last / last.sum()).items()} if last.notna().all() and last.sum() else {}
+    return out
+
+
+PART_SHORT = {"tr_tsmom": "모멘텀", "tr_ma": "이평 교차", "pt_alligator": "앨리게이터", "xs_mom_long": "강한 코인",
+              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성"}
+
+
+def why(contrib: dict, target: pd.Series, min_share: float = 0.1) -> dict:
+    """코인별로 오늘 목표를 만든 매매법(화면 태그용). contrib[매매법] = 코인별 기여(그 매매법 비중 × 섞는 몫, 같은 날).
+    목표와 같은 방향의 기여 중 10% 이상인 것만, 큰 순서로 [매매법, 롱 1/숏 −1, 몫]."""
+    out = {}
+    for c, t in target.items():
+        if not t or not np.isfinite(t):
+            continue
+        sgn = 1 if t > 0 else -1
+        got = {k: float(v.get(c, 0.0)) for k, v in contrib.items()}
+        same = {k: v for k, v in got.items() if v * sgn > 1e-12}
+        tot = sum(abs(v) for v in same.values())
+        if not tot:
+            continue
+        out[c] = [[k, sgn, round(abs(v) / tot, 3)] for k, v in sorted(same.items(), key=lambda x: -abs(x[1]))
+                  if abs(v) / tot >= min_share]
     return out
 
 
@@ -384,7 +413,7 @@ def _d15(ctx, live: bool) -> dict:
         if live:
             raise
         return {"ret": pd.Series(dtype=float), "target": pd.DataFrame()}
-    return {"ret": p["ret"], "target": p["target"], "mix": p["mix"], "state": p.get("state")}
+    return {"ret": p["ret"], "target": p["target"], "mix": p["mix"], "state": p.get("state"), "why": p.get("why", {})}
 
 
 def plans(keys, ctx) -> dict:
@@ -406,10 +435,12 @@ def plans(keys, ctx) -> dict:
             r = res.net().reindex(R.index).fillna(0.0)
             w = pd.DataFrame(got.get("w", {})).fillna(0.0).reindex(R.index).ffill().fillna(0.0)
             p = _finish(r, w)
+            p["why"] = {c: [[key, 1 if v > 0 else -1, 1.0]] for c, v in (p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)).items() if v}
         t = p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)
         t = t[(t != 0) & t.notna()]
         # 주문에 쓰는 비중은 반올림·작은 값 버리기 없이 그대로(화면 표시만 반올림) — 검증 코드도 같은 값을 쓴다
         out[key] = {**info(key), "stats": stats(p["ret"]), "mix": p.get("mix", {}), "state": p.get("state"),
+                    "why": {ALIAS.get(c, c): v for c, v in (p.get("why") or {}).items()},
                     "gross": round(float(t.abs().sum()), 3),
                     "weights": {ALIAS.get(c, c): float(v) for c, v in t.items()}}
     up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])

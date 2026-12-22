@@ -181,3 +181,40 @@ def test_today_state_matches_the_order_calculation(fake):
 def test_low_vol_part_is_named():
     g = multi.explain("d15")["groups"][2]
     assert [x["key"] for x in g["parts"]][-1] == "low" and g["parts"][-1]["name"] == "저변동성 롱숏" and g["parts"][-1]["rule"]
+
+
+def test_why_tags_explain_each_target_coin(fake):
+    """코인별 매수 근거: 오늘 목표가 있는 코인마다 같은 방향의 매매법이 큰 순서로, 오늘 묶음 안의 매매법만."""
+    _, p = fake
+    t = p["target"].iloc[-1]
+    w = p["why"]
+    on = {c for c, v in t.items() if v}
+    assert set(w) <= on and len(w) >= len(on) * 0.8
+    grp = {x["key"] for x in multi.explain("d15")["groups"][p["state"]["group"]]["parts"]}
+    for c, lst in w.items():
+        sgn = 1 if t[c] > 0 else -1
+        assert lst and all(s == sgn and k in grp for k, s, _ in lst)
+        shares = [sh for *_, sh in lst]
+        assert shares == sorted(shares, reverse=True) and all(sh >= 0.1 for sh in shares)
+
+
+def test_why_helper_keeps_same_direction_parts_only():
+    t = pd.Series({"A": 0.2, "B": -0.1, "C": 0.0})
+    contrib = {"x": pd.Series({"A": 0.3, "B": 0.05}), "y": pd.Series({"A": -0.1, "B": -0.2}), "z": pd.Series({"A": 0.01})}
+    w = multi.why(contrib, t)
+    assert w == {"A": [["x", 1, 0.968]], "B": [["y", -1, 1.0]]}
+
+
+@pytest.mark.parametrize("key", ["regime", "regime_mv", "parity", "mom_long"])
+def test_why_tags_for_other_strategies(fake, key):
+    """전략1~4도 코인별 매수 근거가 나오고, 그날 쓰는 매매법에서만 나온다."""
+    ctx, _ = fake
+    R, W = multi.parts(ctx)
+    btc = ctx.bars("1d", ["BTC"])["BTC"]["close"]
+    p = multi.plan(key, R, W, btc)
+    t = p["target"].iloc[-1]
+    on = {c for c, v in t.items() if v}
+    assert set(p["why"]) <= on and (bool(p["why"]) == bool(on))
+    allowed = {"mom_long": {"xs_mom_long"}, "parity": set(multi.PARTS)}.get(key, set(multi.TREND) | set(multi.CALM))
+    for c, lst in p["why"].items():
+        assert all(k in allowed and s == (1 if t[c] > 0 else -1) for k, s, _ in lst)
