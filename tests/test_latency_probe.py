@@ -14,9 +14,10 @@ class Sess:
     """가짜 info 서버: 포지션은 lag번 조회 뒤에야 체결을 반영."""
     def __init__(self, lag=2, code=200):
         self.calls, self.lag, self.code, self.n = [], lag, code, 0
-        self.fill = {"tid": 777, "time": 2_000, "oid": 55, "sz": "3.0", "side": "B", "coin": "LINK"}
+        self.fill = {"tid": 987654321, "time": 2_000, "oid": 55443322, "sz": "7.3125", "side": "B", "coin": "ZZQX"}
 
-    def post(self, url, json=None, timeout=None):
+    def post(self, url, json=None, timeout=None, **kw):
+        assert kw.get("allow_redirects") is False
         assert url == L.URL and url.endswith("/info")
         self.calls.append(json["type"])
         t = json["type"]
@@ -35,11 +36,11 @@ class Sess:
             self.n += 1
             done = self.n > self.lag
             return R(200, {"time": 3_000 if done else 1_500,
-                           "assetPositions": [{"position": {"coin": "LINK", "szi": "3.0" if done else "0"}}]})
+                           "assetPositions": [{"position": {"coin": "ZZQX", "szi": "7.3125" if done else "0"}}]})
         raise AssertionError(t)
 
 
-def _probe(tmp_path, s, addr="0xabc"):
+def _probe(tmp_path, s, addr="0xfeedbeef"):
     clk = {"t": 0}
     p = L.Probe(tmp_path, session_factory=lambda: s, mono=lambda: clk["t"],
                 sleep=lambda w: clk.__setitem__("t", clk["t"] + int(w * 1e9) + 1_000_000), address=addr)
@@ -56,11 +57,18 @@ def test_only_info_requests_and_no_ids_written(tmp_path):
     assert len(new) == 1                                          # 중복은 한 번만
     p.sample(new)
     txt = p.path.read_text(encoding="utf-8")
-    for bad in ("777", "0xabc", '"55"', "3.0", "LINK"):
+    for bad in ("987654321", "0xfeedbeef", "55443322", "7.3125", "ZZQX"):    # 시각 문자열과 겹치지 않는 고유 표식
         assert bad not in txt, bad
+    allowed = {"run", "utc", "kind", "first_or_reconnect", "ms", "http", "ok", "parse_ms", "valid", "items", "error",
+               "action", "book_age_ms_incl_clock", "time_backwards", "fills", "coins", "result", "why", "first_match",
+               "last_miss", "status_minus_fill_ms", "status_after_notice_ms", "any_pos_older", "any_qty_bad",
+               "any_backwards", "checks", "skipped", "n"}
+    for r in (json.loads(x) for x in txt.splitlines()):
+        assert set(r) <= allowed, set(r) - allowed                       # 필드 허용 목록
     rows = [json.loads(x) for x in txt.splitlines()]
     smp = [r for r in rows if r["kind"] == "fill_sample"][0]
-    assert smp["result"] == "match" and smp["last_miss"]["pos_older"] is True
+    assert smp["result"] == "match" and smp["last_miss"]["pos_older"] is True and smp["any_pos_older"]
+    assert s.calls == [r["kind"] for r in rows if r["kind"] != "fill_sample"]   # 모든 요청이 정확히 한 번 기록됨
     assert set(s.calls) <= {"allMids", "l2Book", "userFillsByTime", "orderStatus", "clearinghouseState"}
     code = Path(L.__file__).read_text(encoding="utf-8").split('"""', 2)[2]     # 설명문 제외
     for bad in ("Exchange", "PRIVATE_KEY", "/exchange", "hyperliquid.exchange", "live.", "order_engine"):

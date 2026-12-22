@@ -40,7 +40,8 @@ def clock_status() -> str:
         return "윈도우 아님(확인 안 함)"
     try:
         r = subprocess.run(["w32tm", "/query", "/status"], capture_output=True, text=True, timeout=10)
-        keep = [x.strip() for x in r.stdout.splitlines() if x.strip()][:8]
+        drop = ("Source", "원본", "Reference", "참조", "Root", "루트")     # 시간 서버 이름·주소가 든 줄은 빼고 상태만
+        keep = [x.strip() for x in r.stdout.splitlines() if x.strip() and not any(d in x for d in drop)][:6]
         return " | ".join(keep)[:400] or f"응답 없음(코드 {r.returncode})"
     except Exception as e:  # noqa: BLE001
         return f"확인 실패: {e}"[:200]
@@ -87,8 +88,9 @@ class Probe:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
     # ---- 요청 1건
-    def call(self, kind: str, body: dict, extra_w: int = 0):
-        """(json 또는 None, 기록). 응답시간 = 호출 직전 ~ 본문 전체 수신(파싱 제외)."""
+    def call(self, kind: str, body: dict, extra_w: int = 0, extra=None):
+        """(json 또는 None, 기록). 응답시간 = 호출 직전 ~ 본문 전체 수신(파싱 제외).
+        모든 시도를 이 함수에서 정확히 한 번 기록한다. extra(data) → 기록에 덧붙일 익명 필드(valid 등)."""
         now = time.monotonic()
         if now < self.paused_until:
             return None, None
@@ -101,7 +103,7 @@ class Probe:
         rec = {"kind": kind, "first_or_reconnect": fresh}
         t0 = self.mono()
         try:
-            r = self.s.post(URL, json=body, timeout=TIMEOUT)
+            r = self.s.post(URL, json=body, timeout=TIMEOUT, allow_redirects=False)
             raw = r.content
             t1 = self.mono()
         except Exception as e:  # noqa: BLE001
@@ -124,7 +126,20 @@ class Probe:
             self._fail(rec)
             return None, rec
         rec.update(ok=True, parse_ms=round((self.mono() - p0) / 1e6, 3))
+        if extra is not None:
+            try:
+                rec.update(extra(data))
+            except Exception:  # noqa: BLE001
+                rec["valid"] = False
+        if rec.get("valid") is False:
+            rec["ok"] = False
+            rec["error"] = "shape"
+            self._fail(rec)
+            return None, rec
+        if kind == "userFillsByTime" and isinstance(data, list):
+            self.budget.take(len(data) // 20, time.monotonic())     # 반환 건수 추가 가중치(사후 정산)
         self.errs = 0
+        self.log(**rec)
         return data, rec
 
     def _fail(self, rec: dict) -> None:
@@ -142,54 +157,43 @@ class Probe:
     # ---- A: 공개 시세
     def public(self, i: int) -> None:
         if i % 2 == 0:
-            data, rec = self.call("allMids", {"type": "allMids"})
-            if rec and rec.get("ok"):
-                rec["valid"] = isinstance(data, dict) and "BTC" in data
-                self.log(**rec)
+            self.call("allMids", {"type": "allMids"}, extra=lambda d: {"valid": isinstance(d, dict) and "BTC" in d})
         else:
-            data, rec = self.call("l2Book", {"type": "l2Book", "coin": "BTC"})
-            if rec and rec.get("ok"):
-                bt = data.get("time") if isinstance(data, dict) else None
-                rec["valid"] = isinstance(bt, int)
-                if rec["valid"]:      # 호가 나이 = PC 시계 − 호가 시각(시계 차이 포함, 네트워크 지연 아님)
-                    rec["book_age_ms_incl_clock"] = int(time.time() * 1000) - bt
-                self.log(**rec)
+            def ex(d):
+                bt = d.get("time") if isinstance(d, dict) else None
+                if not isinstance(bt, int):
+                    return {"valid": False}
+                # 호가 나이 = PC 시계 − 호가 시각(시계 차이 포함, 네트워크 지연 아님)
+                return {"valid": True, "book_age_ms_incl_clock": int(time.time() * 1000) - bt}
+            self.call("l2Book", {"type": "l2Book", "coin": "BTC"}, extra=ex)
 
     # ---- B: 계좌(읽기 전용)
     def _positions(self):
-        data, rec = self.call("clearinghouseState", {"type": "clearinghouseState", "user": self.address})
+        box = {}
+
+        def ex(d):
+            box["p"] = {"t": int(d["time"]),
+                        "pos": {a["position"]["coin"]: float(a["position"]["szi"]) for a in d["assetPositions"]}}
+            back = self.last_pos is not None and box["p"]["t"] < self.last_pos["t"]
+            return {"valid": True, "time_backwards": back}
+        data, rec = self.call("clearinghouseState", {"type": "clearinghouseState", "user": self.address}, extra=ex)
         if not (rec and rec.get("ok")):
             return None, rec
-        try:
-            pos = {a["position"]["coin"]: float(a["position"]["szi"]) for a in data.get("assetPositions", [])}
-            return {"t": int(data["time"]), "pos": pos}, rec
-        except Exception:  # noqa: BLE001
-            rec.update(ok=False, error="shape")
-            self.log(**rec)
-            return None, rec
+        return box["p"], rec
 
     def baseline(self) -> None:
         p, rec = self._positions()
-        if p is not None:
-            if self.last_pos and p["t"] < self.last_pos["t"]:
-                rec["time_backwards"] = True
-            else:
-                self.last_pos = p
-            self.log(**rec)
+        if p is not None and not rec.get("time_backwards"):
+            self.last_pos = p
 
     def fills(self) -> list[dict]:
         if self.fill_cursor is None:
             self.fill_cursor = int(time.time() * 1000) - 60_000
         data, rec = self.call("userFillsByTime", {"type": "userFillsByTime", "user": self.address,
-                                                  "startTime": self.fill_cursor - 120_000, "aggregateByTime": False})
+                                                  "startTime": self.fill_cursor - 120_000, "aggregateByTime": False},
+                              extra=lambda d: {"valid": isinstance(d, list), "items": len(d) if isinstance(d, list) else 0})
         if not (rec and rec.get("ok")):
             return []
-        if not isinstance(data, list):
-            rec.update(ok=False, error="shape")
-            self.log(**rec)
-            return []
-        rec["items"] = len(data)
-        self.log(**rec)
         new = []
         for f in data:
             try:
@@ -217,15 +221,19 @@ class Probe:
             self.log(**smp)
             self.baseline()
             return
-        oid = new[-1]["oid"]
-        st, srec = self.call("orderStatus", {"type": "orderStatus", "user": self.address, "oid": oid})
-        if srec and srec.get("ok") and isinstance(st, dict) and isinstance(st.get("order"), dict):
-            ts = st["order"].get("statusTimestamp")
-            if isinstance(ts, int):
-                smp["status_minus_fill_ms"] = ts - fill_t
-            smp["status_after_notice_ms"] = round((self.mono() - t_notice) / 1e6, 1)
+        last_fill = max(new, key=lambda x: x["t"])
         prev_miss = None
+        smp.update(any_pos_older=False, any_qty_bad=False, any_backwards=False, checks=0)
+        status_done = False
         for off in OFFSETS:
+            if off > 0 and not status_done:      # 0초 포지션 확인 뒤에 주문 상태 1회(가장 늦은 체결의 주문)
+                status_done = True
+                st, srec = self.call("orderStatus", {"type": "orderStatus", "user": self.address, "oid": last_fill["oid"]})
+                if srec and srec.get("ok") and isinstance(st, dict) and isinstance(st.get("order"), dict):
+                    ts = st["order"].get("statusTimestamp")
+                    if isinstance(ts, int):
+                        smp["status_minus_fill_ms"] = ts - last_fill["t"]
+                    smp["status_after_notice_ms"] = round((self.mono() - t_notice) / 1e6, 1)
             wait = off - (self.mono() - t_notice) / 1e9
             if wait < 0:
                 continue                                    # 앞 요청이 그 시점을 넘김 → 건너뜀
@@ -239,8 +247,14 @@ class Probe:
             exp = {c: base["pos"].get(c, 0.0) + sum(x["q"] for x in new if x["coin"] == c and x["t"] > base["t"])
                    for c in coins}
             qty_ok = all(abs(p["pos"].get(c, 0.0) - exp[c]) < 1e-9 * max(1.0, abs(exp[c])) for c in coins)
-            obs = {"at_ms": t_req, "got_ms": round((self.mono() - t_notice) / 1e6, 1), "pos_minus_fill_ms": p["t"] - fill_t,
-                   "pos_older": bool(late), "qty_ok": qty_ok, "backwards": p["t"] < base["t"]}
+            # 문서 기준 부호: 체결 시각 − 포지션 시각(양수 = 포지션이 더 오래됨)
+            obs = {"at_ms": t_req, "got_ms": round((self.mono() - t_notice) / 1e6, 1), "fill_minus_pos_ms": fill_t - p["t"],
+                   "pos_older": bool(late), "qty_ok": qty_ok, "backwards": bool(rec.get("time_backwards"))}
+            smp["checks"] += 1
+            if not (not late and qty_ok):
+                smp["any_pos_older"] |= obs["pos_older"]
+                smp["any_qty_bad"] |= (not qty_ok and not late)       # 시각은 충분한데 수량이 다름
+                smp["any_backwards"] |= obs["backwards"]
             if not late and qty_ok:
                 smp.update(result="match", first_match=obs, last_miss=prev_miss)
                 self.last_pos = p
@@ -269,6 +283,11 @@ class Probe:
                         self.baseline()                              # 2분마다 체결 전 기준 갱신
                 i += 1
                 nxt += 30
+                now = time.monotonic()
+                if nxt < now:                                       # 계좌 관찰로 밀린 주기는 건너뜀(보충 호출 없음)
+                    miss = int((now - nxt) // 30) + 1
+                    self.log(kind="skipped_cycles", n=miss)
+                    nxt += 30 * miss
                 self.sleep(max(0.0, nxt - time.monotonic()))
         except KeyboardInterrupt:
             pass
@@ -299,7 +318,8 @@ def summarize(paths: list[Path]) -> dict:
                 clocks.append(r.get("clock"))
             if k in WEIGHT:
                 a = api.setdefault(k, {"tries": 0, "ok": 0, "timeout": 0, "429": 0, "5xx": 0, "parse": 0, "other": 0,
-                                       "skipped_budget": 0, "reconnect": 0, "_ms": [], "time_backwards": 0})
+                                       "skipped_budget": 0, "reconnect": 0, "_ms": [], "time_backwards": 0,
+                                       "shape": 0})
                 if r.get("skipped"):
                     a["skipped_budget"] += 1
                     continue
@@ -311,7 +331,7 @@ def summarize(paths: list[Path]) -> dict:
                     a["_ms"].append(r["ms"])
                 else:
                     e = r.get("error")
-                    a[e if e in ("timeout", "429", "5xx", "parse") else "other"] += 1
+                    a[e if e in ("timeout", "429", "5xx", "parse", "shape") else "other"] += 1
             if k == "fill_sample":
                 samples.append(r)
     for a in api.values():
@@ -324,15 +344,28 @@ def summarize(paths: list[Path]) -> dict:
             "samples": len(samples), "match": len(m),
             "unconfirmed_60s": sum(s.get("result") == "unconfirmed_60s" for s in samples),
             "ambiguous": sum(s.get("result") == "ambiguous" for s in samples),
-            "pos_older_than_fill": sum(bool((s.get("last_miss") or {}).get("pos_older")) for s in samples),
-            "qty_mismatch_seen": sum((s.get("last_miss") or {}).get("qty_ok") is False for s in samples),
-            "time_backwards": sum(bool((s.get("last_miss") or {}).get("backwards")) for s in samples),
+            "pos_older_than_fill": sum(bool(s.get("any_pos_older")) for s in samples),
+            "qty_mismatch_seen": sum(bool(s.get("any_qty_bad")) for s in samples),
+            "time_backwards": sum(bool(s.get("any_backwards")) for s in samples),
             # 최초 일치 관측 구간: (직전 불일치 수신, 최초 일치 수신] ms. 첫 조회부터 맞으면 하한 0
             "match_windows_ms": [[(s.get("last_miss") or {}).get("got_ms", 0), s["first_match"]["got_ms"]] for s in m],
-            "pos_minus_fill_ms_at_match": [s["first_match"]["pos_minus_fill_ms"] for s in m],
+            "fill_minus_pos_ms_at_match": [s["first_match"]["fill_minus_pos_ms"] for s in m],
             "status_minus_fill_ms": [s["status_minus_fill_ms"] for s in samples if "status_minus_fill_ms" in s],
         },
     }
+
+
+def _env_address() -> str:
+    """.env에서 HL_ACCOUNT_ADDRESS 한 줄만 읽는다(다른 값·비밀은 읽지 않음)."""
+    f = Path(__file__).resolve().parents[1] / ".env"
+    try:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == "HL_ACCOUNT_ADDRESS":
+                return v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
 
 
 def main(argv=None) -> int:
@@ -347,12 +380,7 @@ def main(argv=None) -> int:
     if x.cmd == "run":
         addr = None
         if x.account:
-            try:
-                from naver_autopost.config import _load_dotenv
-                _load_dotenv()
-            except Exception:  # noqa: BLE001
-                pass
-            addr = os.environ.get("HL_ACCOUNT_ADDRESS", "").strip() or None
+            addr = os.environ.get("HL_ACCOUNT_ADDRESS", "").strip() or _env_address() or None
             if not addr:
                 print("HL_ACCOUNT_ADDRESS가 없어 계좌 관찰(B)은 하지 않고 공개 시세(A)만 잽니다.")
         p = Probe(OUT, address=addr)

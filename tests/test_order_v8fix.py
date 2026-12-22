@@ -43,6 +43,9 @@ live.now = lambda: v.t()
 st = live.load_state(tmp / "live_state.json", account="paper")
 live.reconcile(st, v, v.mids(), t=v.t())
 live.rebalance(st, v, {{"mode": "run", "risk": 1.0}}, plans=plans({w!r}))
+v.at(2)                       # 체결보다 뒤의 조회(같은 ms 조회는 체결이 들어 있다고 보지 않음)
+live.now = lambda: v.t()
+live.reconcile(st, v, v.mids(), t=v.t())
 order_engine._crash("json_save")
 live.save_state(st, tmp / "live_state.json")
 '''
@@ -89,7 +92,7 @@ def test_V8_1_crash_inside_reconcile_is_all_or_nothing(env, monkeypatch, point, 
     assert ok, f"RECONCILED {rec} lots인데 확정 {ver} lots"
     v.set(pos_lag=lag)                                        # 재시작 뒤 조회가 늦게 오는 경우도
     bot.crash()
-    bot.run(2, 20)
+    bot.run(3, 20)
     v.set(pos_lag=0)
     bot.run(20, 40)
     assert len(v.opens()) == 1 and bot.peak <= 3.0 + 1e-9

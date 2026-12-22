@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import secrets
 from datetime import datetime
@@ -72,6 +73,16 @@ def _accepts_cloid(fn) -> bool:
         return "cloid" in inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return False
+
+
+def _subset_sums(xs: list[int], cap: int = 12) -> set:
+    """같은 ms 체결 중 일부만 지난 조회에 들어 있었을 때 가능한 '이번에 새로 들어온 양'. 너무 많으면 판단 안 함."""
+    if len(xs) > cap:
+        return set()
+    out = {0}
+    for x in xs:
+        out |= {y + x for y in out}
+    return out
 
 
 class _Changed(Exception):
@@ -187,6 +198,10 @@ class Engine:
                                     oid=str(ev.get("oid")) if ev.get("oid") is not None else o["oid"], last_check=self.now())
                     self.store.event(db, o["cloid"], "status_final", self.now(), evidence=ev, prev="UNKNOWN",
                                      new="FINAL_PENDING", cause=why)
+                    stt = ev.get("status_time") if isinstance(ev, dict) else None
+                    if isinstance(stt, int):
+                        k = f"ft:{o['coin']}"
+                        self.store.set_meta(db, k, str(max(int(self.store.meta(k) or 0), stt)))
                 elif kind == "open":
                     db.execute("UPDATE orders SET confirmed_lots=?, last_check=? WHERE account=? AND cloid=?",
                                (filled, self.now(), self.store.account, o["cloid"]))
@@ -234,7 +249,13 @@ class Engine:
         old = [x for x in good if cur is not None and x["t"] < cur]
         new = [x for x in good if not (cur is not None and x["t"] < cur)]
         self.store.add_fills(new, "venue")
-        if old:   # 마지막 확인 조회 전에 일어난 체결은 이미 그 조회에 들어 있음
+        if old:   # 마지막 확인 조회 전에 일어난 체결은 그 조회에 들어 있었어야 함 — 늦게 처음 본 것이니 더 새 조회 한 번으로 확인
+            hw = int(self.store.meta("snap_hwm") or cur)
+            with self.store.tx() as db:
+                for c in {x["coin"] for x in old if not self.store.db.execute(
+                        "SELECT 1 FROM fills WHERE account=? AND coin=? AND tid=?", (self.store.account, x["coin"], x["tid"])
+                ).fetchone()}:
+                    self.store.set_meta(db, f"late:{c}", str(max(int(self.store.meta(f"late:{c}") or 0), hw)))
             for x in old:
                 x["applied"] = 1
             with self.store.tx() as db:
@@ -268,10 +289,25 @@ class Engine:
         if self.snap_time < hwm:
             out["*"] = f"포지션 조회 시각이 전에 받은 조회보다 앞(역행 {hwm - self.snap_time}ms)"
             return out
+        dt = self.store.meta("diff_t")          # 불일치를 본 조회(원장에 저장 → 재시작해도 유지)
+        if dt is not None and self.snap_time <= int(dt):
+            out["*"] = "불일치를 본 조회보다 새 조회가 아님(같은 시각 재응답으로 풀지 않음)"
+            return out
+        known: dict[str, int] = {}
         for r in self.store.db.execute("SELECT coin, MAX(venue_time) AS t FROM fills WHERE account=? GROUP BY coin",
                                        (self.store.account,)):
-            if r["t"] is not None and r["t"] > self.snap_time:
-                out[r["coin"]] = f"포지션 조회가 이미 받은 체결보다 {r['t'] - self.snap_time}ms 오래됨"
+            if r["t"] is not None:
+                known[r["coin"]] = int(r["t"])
+        for r in self.store.db.execute("SELECT k, v FROM meta WHERE k LIKE 'ft:%'"):
+            c = r["k"][3:]
+            known[c] = max(known.get(c, 0), int(r["v"]))
+        for r in self.store.db.execute("SELECT k, v FROM meta WHERE k LIKE 'late:%'"):
+            if self.snap_time <= int(r["v"]):
+                out[r["k"][5:]] = "마지막 확인 조회보다 앞선 체결을 늦게 처음 받음 — 더 새 조회로 확인 전"
+        for c, t in known.items():
+            # 조회 시각이 체결·주문 종결 시각보다 '뒤'여야 그 사건이 들어 있다고 본다(같은 ms는 입증 안 됨)
+            if t >= self.snap_time:
+                out[c] = f"포지션 조회가 이미 받은 체결·주문 종결보다 오래됨({t - self.snap_time}ms, 같은 ms 포함)"
         return out
 
     def _reconcile(self, snap: dict) -> None:
@@ -289,6 +325,8 @@ class Engine:
                 self.alert("snap:stale", f"주문 원장 시작 대조를 미룸 — {self.stale}")
                 return
             self._baseline(snap)
+            self._hwm(self.snap_time)
+            self._diff_mark()
             return
         ver = dict(ast["verified"])
         live = self.store.orders(LIVE_PHASES)
@@ -303,10 +341,6 @@ class Engine:
             lot = self.lot(c)
             base, vlot = ver.get(c, [0, lot])
             os_ = [o for o in live if o["coin"] == c]
-            if c in stale:                                 # 이 코인은 옛 조회: 대조·확정하지 않음
-                self.waiting[c] = (None, base)
-                self.alert(f"coin:{c}:stale", f"{c} {stale[c]} — 장부 반영·새 진입·정리 완료를 미룸")
-                continue
             if any(abs(o["lot_size"] - lot) > lot * 1e-9 for o in os_) or (base and abs(vlot - lot) > lot * 1e-9):
                 self.diff[c] = (0, base)
                 self.alert(f"coin:{c}:lot", f"{c} 최소 주문 단위가 바뀜 — 자동 변환하지 않고 대조 필요")
@@ -333,12 +367,16 @@ class Engine:
                 self.alert(f"coin:{c}:unknown", f"{c} 주문 결과 확인 전({kinds}) — 가능한 수량 {lo * lot:g}~{hi * lot:g}, "
                                                 f"조회 {s * lot:g}. 같은 주문을 다시 보내지 않고 주문 번호로 계속 조회")
                 continue
+            if c in stale:                                 # 이 코인은 옛 조회: 대조·확정하지 않음
+                self.waiting[c] = (None, base)
+                self.alert(f"coin:{c}:stale", f"{c} {stale[c]} — 장부 반영·새 진입·정리 완료를 미룸")
+                continue
             after, edge = [], []
             if self.fills_ok:
                 for f in self.store.fills(coin=c, applied=0):
                     if f["oid"] in oids or f["cloid"] in cloids:
                         continue                               # 우리 주문의 체결은 주문 쪽에서 셈(외부로 두 번 세지 않음)
-                    if self.snap_time is not None and f["venue_time"] is not None and f["venue_time"] > self.snap_time:
+                    if self.snap_time is not None and f["venue_time"] is not None and f["venue_time"] >= self.snap_time:
                         continue
                     # 지난 확인 조회와 같은 밀리초의 체결: 그 조회에 들었는지 시각만으로 모름 → 수량으로 둘 다 대조
                     (edge if prev_cur is not None and f["venue_time"] == prev_cur else after).append(f)
@@ -347,8 +385,8 @@ class Engine:
                 after, edge = [], []
             ext_a = sum(f["lots"] for f in after)
             ext_e = sum(f["lots"] for f in edge)
-            # A: 같은 밀리초 체결은 지난 조회(=확정 수량)에 이미 들어 있었음 / B: 이번 조회에 처음 들어옴
-            if s == exp + ext_a or (edge and s == exp + ext_a + ext_e):
+            # 지난 확인 조회와 같은 ms 체결은 그 조회에 일부·전부·하나도 안 들어 있었을 수 있다 → 수량이 맞는 경우가 있을 때만
+            if s == exp + ext_a or (edge and (s - exp - ext_a) in _subset_sums([f["lots"] for f in edge])):
                 rows = after + edge
                 for o in fin:
                     moves.append((o["cloid"], {"snapshot": s, "expected": exp}))
@@ -381,7 +419,8 @@ class Engine:
         if clean:
             kw["last_verified_cursor"] = cursor          # 모든 코인이 맞을 때만 '여기까지 확인' 표시를 옮긴다
         if not (kw or moves or applied):
-            self._hwm(cursor)
+            self._hwm(self.snap_time)
+            self._diff_mark()
             return
         with self.store.tx() as db:
             if self.store.state()["version"] != ast["version"]:
@@ -404,15 +443,26 @@ class Engine:
                 _crash("reconcile_precommit")
         if moves:
             _crash("reconcile_committed")
+        self._diff_mark()
         for n in notes:
             self.note(n)
 
     def _hwm(self, t) -> None:
+        if t is None:
+            return
+        if int(self.store.meta("snap_hwm") or 0) < t:
+            with self.store.tx() as db:
+                self.store.set_meta(db, "snap_hwm", str(t))
+
+    def _diff_mark(self) -> None:
+        """설명되지 않는 불일치를 본 조회 시각을 원장에 남긴다. 그보다 새 조회로만 풀린다(모든 코인이 맞을 때 지움)."""
         if self.snap_time is None:
             return
-        if int(self.store.meta("snap_hwm") or 0) < self.snap_time:
-            with self.store.tx() as db:
-                self.store.set_meta(db, "snap_hwm", str(self.snap_time))
+        with self.store.tx() as db:
+            if self.diff:
+                self.store.set_meta(db, "diff_t", str(max(int(self.store.meta("diff_t") or 0), self.snap_time)))
+            elif not (self.unresolved or self.waiting):
+                db.execute("DELETE FROM meta WHERE k='diff_t'")
 
     def _baseline(self, snap: dict) -> None:
         """원장을 처음 쓸 때: 장부(JSON)가 기대하는 수량과 거래소 조회가 같으면 그대로 시작점으로, 다르면 대조 필요."""
@@ -425,13 +475,20 @@ class Engine:
             want[c] = want.get(c, 0.0) + float(q)
         legacy = self.store.orders(("REVIEW",))
         # 옛(6차 이전) 판정 장치에 미결이 남아 있으면 그 주문 결과를 이 원장이 모른다 → 운영자 대조 전까지 막음
-        old = []
-        if self.st.get("pending"):
-            old.append("이전 정리 재시도(pending)")
-        if self.st.get("settle") and "rev" not in self.st["settle"]:
-            old.append("이전 주문 뒤 확인(settle)")
-        if any((bk.get("exit") or {}) for bk in self.st.get("book", {}).values()):
-            old.append("정리 중인 몫(exit)")
+        # 판정은 원장을 처음 연 때 한 번만(그 뒤의 pending·exit는 이 원장이 직접 만든 것이라 옛 미결이 아님)
+        seen = self.store.meta("legacy_old")
+        if seen is None:
+            old = []
+            if self.st.get("pending"):
+                old.append("이전 정리 재시도(pending)")
+            if self.st.get("settle") and "rev" not in self.st["settle"]:
+                old.append("이전 주문 뒤 확인(settle)")
+            if any((bk.get("exit") or {}) for bk in self.st.get("book", {}).values()):
+                old.append("정리 중인 몫(exit)")
+            with self.store.tx() as db:
+                self.store.set_meta(db, "legacy_old", json.dumps(old, ensure_ascii=False))
+        else:
+            old = json.loads(seen)
         bad, ver = [], {}
         with self.store.tx() as db:     # 운영자 대조(order_review accept)에 쓸 종목 단위
             for c in set(want) | set(snap):
@@ -460,7 +517,30 @@ class Engine:
             self.alert("baseline", "주문 원장 시작: 장부와 거래소 포지션이 다름(" + ", ".join(sorted(bad))[:120]
                        + (", 이전 미확정 주문 있음" if legacy else "") + ") — 새 진입 금지, order_review baseline으로 대조")
             return
+        # 시작 대조 전(불일치로 막힌 동안)에 보낸 줄이기 전용 정리 주문: 결과가 끝났고 그 체결이 이 조회보다 앞이면
+        # 이 조회에 이미 들어 있다 → 같은 트랜잭션에서 대조 완료. 결과를 모르는 주문이 있으면 시작 대조를 미룬다.
+        pend_o = self.store.orders(LIVE_PHASES)
+        if any(o["phase"] != "FINAL_PENDING" for o in pend_o):
+            self.alert("baseline:orders", "주문 원장 시작 대조 전에 보낸 주문의 결과 확인 전 — 시작 대조를 미룸")
+            return
+        inside = []
+        for o in pend_o:
+            fs = [f for f in self.store.fills(coin=o["coin"]) if f["cloid"] == o["cloid"] or (o["oid"] and f["oid"] == o["oid"])]
+            got = sum(f["lots"] for f in fs)
+            if not o["confirmed_lots"]:
+                inside.append(o)                              # 체결 0으로 끝난 주문
+            elif fs and got == o["confirmed_lots"] and self.snap_time is not None \
+                    and all(f["venue_time"] is not None and f["venue_time"] < self.snap_time for f in fs):
+                inside.append(o)
+            else:
+                self.alert("baseline:orders", f"{o['coin']} 시작 대조 전에 보낸 주문의 체결 기록 확인 전 — 시작 대조를 미룸")
+                return
         with self.store.tx() as db:
+            for o in inside:
+                if not self.store.move(db, o["cloid"], "FINAL_PENDING", "RECONCILED", last_check=self.now()):
+                    raise _Changed()
+                self.store.event(db, o["cloid"], "reconciled", self.now(), prev="FINAL_PENDING", new="RECONCILED",
+                                 cause="시작 대조 조회에 이미 들어 있음(체결이 조회보다 앞)", cursor=self.snap_time)
             self.store.set_state(db, verified=ver, verified_at=self.now(),
                                  last_verified_cursor=self.snap_time or int(self.t.timestamp() * 1000))
             self.store.event(db, None, "baseline", self.now(), evidence=ver, cause="장부와 거래소 포지션 일치")
