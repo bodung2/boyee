@@ -611,6 +611,21 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                     lst = live.load_state()
                     live.defer(lst, live.blocked(lst))
                     live.save_state(lst)
+            if plans is None and live.needs_display(lst):
+                # 화면용 오늘 상태가 없으면(새 코드 첫 실행 등) 다음 맞추기를 기다리지 않고 한 번 계산(주문·목표는 건드리지 않음)
+                with state_lock():
+                    lst = live.load_state()
+                    lst["disp_try"] = live.now().isoformat(timespec="seconds")
+                    live.save_state(lst)
+                keys = list(lst["cfg"])
+                try:
+                    p2 = multi.plans(keys, ctx) if ctx is not None else _plans(keys)
+                    with state_lock():
+                        lst = live.load_state()
+                        live.set_display(lst, p2)
+                        live.save_state(lst)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("화면용 오늘 상태 계산 실패(1시간 뒤 다시): %s", e)
             with state_lock():
                 lst = live.load_state()
                 live.record(lst, broker.equity())

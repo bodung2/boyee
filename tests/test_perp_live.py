@@ -433,3 +433,30 @@ def test_history_kept_when_account_switches(paths):
     h = st["history"][-1]
     assert st["book"] == {} and h["key"] == "regime" and h["pnl"] == 50.0 and h["account"] == "연습" and "장부 바뀜" in h["why"]
     assert "0xabc" not in json.dumps(st["history"])
+
+
+def test_today_state_shows_without_waiting_for_rebalance(paths, tmp_path, monkeypatch):
+    """전략5를 골랐는데 화면용 오늘 상태가 없으면 한 번 계산해 싣는다. 주문·목표는 그대로, 실패·성공 모두 1시간에 한 번만."""
+    _ctl_env(tmp_path, monkeypatch)
+    b = FakeBroker(tmp_path / "paper.json", {"BTC": 100.0, "ETH": 10.0})
+    st = live.load_state()
+    st["cfg"] = {"d15": live.default_cfg()}
+    st["last_day"] = live.now().strftime("%Y-%m-%d")               # 오늘은 이미 맞춤
+    st["targets"] = {"ETH": 0.1}
+    st["strats"] = {"d15": {"name": "전략5", "mix": {"fd_xs": 1.0}}}
+    live.save_state(st)
+    calls = []
+
+    def fake_plans(keys, ctx):
+        calls.append(list(keys))
+        return {"asof": "x", "btc_up": False, "strats": {"d15": {"name": "전략5", "stats": {}, "mix": {"low": 0.2},
+                "gross": 1.0, "weights": {"BTC": 0.3}, "state": {"mode": "ALL", "names": ["BTC"]}}}}
+    monkeypatch.setattr(multi, "plans", fake_plans)
+    C.live_tick({"mode": "run", "risk": 1.0}, b, ctx=object(), sim_mids={})
+    after = live.load_state()
+    assert calls == [["d15"]] and after["strats"]["d15"]["state"]["mode"] == "ALL" and after["strats"]["d15"]["mix"] == {"low": 0.2}
+    assert after["targets"] == {"ETH": 0.1} and b.sent == []
+    C.live_tick({"mode": "run", "risk": 1.0}, b, ctx=object(), sim_mids={})
+    assert len(calls) == 1                                        # 이미 있으면 다시 계산하지 않음
+    s = live.status(after, b)["strategies"][0]
+    assert s["state"]["names"] == ["BTC"]

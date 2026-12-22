@@ -1192,6 +1192,23 @@ def _settle(st: dict, after: dict[str, float]) -> None:
             st["book"].pop(k)
 
 
+def needs_display(st: dict) -> bool:
+    """오늘 상태를 내는 전략(전략5)을 골랐는데 장부에 그 상태가 없고, 지난 1시간 안에 시도하지 않았으면 참."""
+    want = [k for k in st.get("cfg", {}) if k == "d15"]
+    if not want or all(((st.get("strats") or {}).get(k) or {}).get("state") for k in want):
+        return False
+    tried = st.get("disp_try")
+    return not tried or now() - datetime.fromisoformat(tried) >= timedelta(hours=1)
+
+
+def set_display(st: dict, plans: dict) -> None:
+    """화면용 전략 정보(이름·성적·몫·오늘 상태)만 바꾼다. 목표 비중·기준일·주문은 그대로."""
+    cur = st.setdefault("strats", {})
+    for k, v in (plans.get("strats") or {}).items():
+        cur[k] = {**(cur.get(k) or {}), "name": v.get("name"), "stats": v.get("stats", {}), "mix": v.get("mix", {}),
+                  "gross": v.get("gross"), "state": v.get("state")}
+
+
 def defer(st: dict, why: str) -> None:
     """정리가 확인되기 전에는 위험을 늘리는 주문을 내지 않는다. 오늘을 '했음'으로 적지 않아 확인되면 바로 다시 맞춘다."""
     day = now().strftime("%Y-%m-%d")
