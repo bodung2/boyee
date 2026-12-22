@@ -1193,9 +1193,10 @@ def _settle(st: dict, after: dict[str, float]) -> None:
 
 
 def needs_display(st: dict) -> bool:
-    """오늘 상태를 내는 전략(전략5)을 골랐는데 장부에 그 상태가 없고, 지난 1시간 안에 시도하지 않았으면 참."""
-    want = [k for k in st.get("cfg", {}) if k == "d15"]
-    if not want or all(((st.get("strats") or {}).get(k) or {}).get("state") for k in want):
+    """고른 전략의 화면용 정보(코인별 매수 근거, 전략5의 오늘 상태)가 장부에 없고, 지난 1시간 안에 시도하지 않았으면 참."""
+    cur = st.get("strats") or {}
+    need = [k for k in st.get("cfg", {}) if "why" not in (cur.get(k) or {}) or (k == "d15" and not (cur.get(k) or {}).get("state"))]
+    if not need:
         return False
     tried = st.get("disp_try")
     return not tried or now() - datetime.fromisoformat(tried) >= timedelta(hours=1)
@@ -1206,7 +1207,7 @@ def set_display(st: dict, plans: dict) -> None:
     cur = st.setdefault("strats", {})
     for k, v in (plans.get("strats") or {}).items():
         cur[k] = {**(cur.get(k) or {}), "name": v.get("name"), "stats": v.get("stats", {}), "mix": v.get("mix", {}),
-                  "gross": v.get("gross"), "state": v.get("state")}
+                  "gross": v.get("gross"), "state": v.get("state"), "why": v.get("why", {})}
 
 
 def defer(st: dict, why: str) -> None:
@@ -1368,7 +1369,8 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     st.update({"asof": plans.get("asof"), "btc_up": plans.get("btc_up"),
                "targets": {c: round(v, 5) for c, v in weights.items()},
                "strats": {k: {"name": v.get("name"), "stats": v.get("stats", {}), "mix": v.get("mix", {}),
-                              "gross": v.get("gross"), "state": v.get("state")} for k, v in plans["strats"].items()}})
+                              "gross": v.get("gross"), "state": v.get("state"), "why": v.get("why", {})}
+                       for k, v in plans["strats"].items()}})
     retry = ""
     if not settled or fails or part:
         rt["n"] += 1
@@ -1465,6 +1467,9 @@ def strat_rows(st: dict, mids: dict) -> list[dict]:
                      "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {}),
                      "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),
                      "state": ((st.get("strats") or {}).get(k) or {}).get("state"),
+                     "why": ((st.get("strats") or {}).get(k) or {}).get("why") or {},
+                     "parts": {p: multi.PART_SHORT.get(p) or multi.info(p)["name"].replace("실험실 · ", "")
+                               for v in (((st.get("strats") or {}).get(k) or {}).get("why") or {}).values() for p, *_ in v},
                      "explain": multi.explain(k), "reach": bk.get("reach"), "aim": bk.get("aim"),
                      "exits": [{"coin": c, "qty": round(e["qty"], 6), "why": e.get("why"), "since": e.get("since")}
                                for c, e in (bk.get("exit") or {}).items()],

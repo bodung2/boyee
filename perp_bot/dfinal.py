@@ -107,7 +107,10 @@ def model(c, f, valid, sig, up, r, ret, costs):
     a.loc[gate, "fd_xs"] = .3
     blend = (R * a.shift()).sum(axis=1)
     w = sum(W[k] * a[k].to_numpy()[:, None] for k in W)
-    return M._finish(blend, pd.DataFrame(w, index=idx, columns=c.columns))["target"], a
+    t = M._finish(blend, pd.DataFrame(w, index=idx, columns=c.columns))["target"]
+    # 화면 태그용: 마지막 날 매매법별 코인 기여(목표 계산과 같은 값)
+    contrib = {k: pd.Series(W[k][-1] * float(a[k].iloc[-1]), index=c.columns) for k in W if k in a.columns}
+    return t, a, contrib
 
 
 def plan(ctx, end=None, guard=False, asof=None, listed=None) -> dict:
@@ -127,8 +130,8 @@ def plan(ctx, end=None, guard=False, asof=None, listed=None) -> dict:
     rank = q30.rank(axis=1, ascending=False, method="first")
     top = (rank <= TOP_N).loc[c.index.weekday == 0].reindex(c.index).ffill().eq(True) & eligible
     sig = signed(data, c)
-    t_all, mix_all = model(c, f, eligible, sig, up, r, ret, costs)
-    t_top, mix_top = model(c, f, top, sig, up, r, ret, costs)
+    t_all, mix_all, why_all = model(c, f, eligible, sig, up, r, ret, costs)
+    t_top, mix_top, why_top = model(c, f, top, sig, up, r, ret, costs)
     mode_top = up.loc[c.index.weekday == 0].reindex(c.index).ffill().eq(True)
     target = t_top.where(mode_top, t_all, axis=0).clip(-CAP, CAP)
     held = target.shift(1).fillna(0.0)
@@ -138,7 +141,8 @@ def plan(ctx, end=None, guard=False, asof=None, listed=None) -> dict:
     names = list(c.columns[(rank <= TOP_N).loc[c.index.weekday == 0].iloc[-1].fillna(False).to_numpy()]) if (c.index.weekday == 0).any() else []
     return {"ret": net, "target": target, "mode_top": mode_top, "up": up, "eligible": eligible,
             "mix": {k: round(float(x), 3) for k, x in mix.items()}, "week_names": names,
-            "state": state(c, up, mode_top, top, eligible, mix, q30)}
+            "state": state(c, up, mode_top, top, eligible, mix, q30),
+            "why": M.why(why_top if bool(mode_top.iloc[-1]) else why_all, target.iloc[-1])}
 
 
 def state(c, up, mode_top, top, eligible, mix, q30) -> dict:
