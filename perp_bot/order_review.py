@@ -103,6 +103,7 @@ def main(argv=None) -> int:
     ver[x.coin] = [n, lot]
     with s.tx() as db:
         s.set_state(db, verified=ver, verified_at=ast["verified_at"] or _now())
+        db.execute("DELETE FROM meta WHERE k IN ('boot_crash','boot_open')")      # 운영자가 시작 수량을 정함
         s.event(db, x.coin, "operator_accept", _now(), evidence=x.evidence, prev=str(prev), new=str(n), cause="운영자 대조")
     print("기록함 — 다음 완전한 포지션 조회와 맞으면 차단이 풀립니다.")
     return 0

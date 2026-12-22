@@ -49,6 +49,29 @@ def open_store(st: dict) -> Store:
     except LedgerError:
         raise
     st["ledger_id"] = s.ledger_id
+    if s.meta("legacy_old") is None:
+        # 원장을 처음 연 순간(이 원장이 장부를 바꾸기 전)의 옛 미결과 장부 기대 수량을 보존. 그 뒤의 pending·exit는 이 원장 것.
+        old, want = [], {}
+        if s.state()["verified_at"] is None:
+            if st.get("pending"):
+                old.append("이전 정리 재시도(pending)")
+            if st.get("settle") and "rev" not in st["settle"]:
+                old.append("이전 주문 뒤 확인(settle)")
+            if any((bk.get("exit") or {}) for bk in st.get("book", {}).values()):
+                old.append("정리 중인 몫(exit)")
+            for bk in st.get("book", {}).values():
+                for part in ("hold", "exit"):
+                    for c, h in (bk.get(part) or {}).items():
+                        want[c] = want.get(c, 0.0) + float(h["qty"])
+            for c, q in (st.get("orphan") or {}).items():
+                want[c] = want.get(c, 0.0) + float(q)
+        import json as _j
+        with s.tx() as db:
+            s.set_meta(db, "legacy_old", _j.dumps(old, ensure_ascii=False))
+            s.set_meta(db, "legacy_book", _j.dumps(want))
+            if old:
+                s.set_meta(db, "legacy_src", _j.dumps({k: st.get(k) for k in ("pending", "settle", "book", "orphan")},
+                                                      ensure_ascii=False, default=str)[:20000])
     if s.meta("atomic_reconcile") is None:
         # 8차 이전 원장: 주문 대조(RECONCILED)와 확정 수량이 따로 커밋돼 한쪽만 남았을 수 있음 → 운영자 대조 전 새 진입 금지
         old = s.db.execute("SELECT COUNT(*) FROM orders WHERE account=? AND phase='RECONCILED'", (s.account,)).fetchone()[0]
@@ -145,7 +168,13 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             self.alert("api:meta", f"종목 정보 조회 실패: {e}")
         self._statuses()
+        self._close_zero()
         self._fills()
+        if self.store.state()["verified_at"] is None:
+            with self.store.tx() as db:
+                if self.store.meta("boot_open"):     # 지난 시작 대조가 판정을 쓰기 전에 멈춤 → 자동 시작 금지
+                    self.store.set_meta(db, "boot_crash", "1")
+                self.store.set_meta(db, "boot_open", "1")
         try:
             snap = self.b.positions()
             if not isinstance(snap, dict):
@@ -153,6 +182,7 @@ class Engine:
             tf = getattr(self.b, "snapshot_time", None)
             self.snap_time = tf() if tf else None
         except Exception as e:  # noqa: BLE001
+            self._boot_close()
             self.alert("api:positions", f"포지션 조회 실패 — 주문 결과 확인·새 진입을 미룸: {e}")
             self._finish_alerts()
             return False
@@ -318,15 +348,15 @@ class Engine:
         if "*" in stale:
             self.stale = stale["*"]
             self.alert("snap:stale", f"{stale['*']} — 새 진입·정리 완료를 미룸(줄이기 전용 정리는 계속)")
+            self._boot_close()
             return
         if ast["verified_at"] is None:
             if stale:
                 self.stale = "; ".join(f"{c}: {w}" for c, w in sorted(stale.items()))
                 self.alert("snap:stale", f"주문 원장 시작 대조를 미룸 — {self.stale}")
+                self._boot_close()
                 return
             self._baseline(snap)
-            self._hwm(self.snap_time)
-            self._diff_mark()
             return
         ver = dict(ast["verified"])
         live = self.store.orders(LIVE_PHASES)
@@ -386,7 +416,8 @@ class Engine:
             ext_a = sum(f["lots"] for f in after)
             ext_e = sum(f["lots"] for f in edge)
             # 지난 확인 조회와 같은 ms 체결은 그 조회에 일부·전부·하나도 안 들어 있었을 수 있다 → 수량이 맞는 경우가 있을 때만
-            if s == exp + ext_a or (edge and (s - exp - ext_a) in _subset_sums([f["lots"] for f in edge])):
+            if s == exp + ext_a or (edge and (s == exp + ext_a + ext_e
+                                             or (s - exp - ext_a) in _subset_sums([f["lots"] for f in edge]))):
                 rows = after + edge
                 for o in fin:
                     moves.append((o["cloid"], {"snapshot": s, "expected": exp}))
@@ -447,6 +478,24 @@ class Engine:
         for n in notes:
             self.note(n)
 
+    def _boot_close(self) -> None:
+        """시작 대조를 시도하지 않고 끝난 회차(조회 실패·최신성 보류): 시작 시도 표시만 지우고 조회 시각은 남김."""
+        if self.store.meta("boot_open") is None:
+            return
+        with self.store.tx() as db:
+            if self.snap_time is not None:
+                self.store.set_meta(db, "snap_hwm", str(max(int(self.store.meta("snap_hwm") or 0), self.snap_time)))
+            db.execute("DELETE FROM meta WHERE k='boot_open'")
+
+    def _close_zero(self) -> None:
+        """체결 0으로 끝난 것이 확인된 주문(명시적 거절·0 체결 종결)은 포지션에 영향이 없다 → 포지션 조회 없이 닫는다."""
+        for o in self.store.orders(("FINAL_PENDING",)):
+            if o["confirmed_lots"] == 0:
+                with self.store.tx() as db:
+                    if self.store.move(db, o["cloid"], "FINAL_PENDING", "RECONCILED", last_check=self.now()):
+                        self.store.event(db, o["cloid"], "reconciled", self.now(), prev="FINAL_PENDING", new="RECONCILED",
+                                         cause="체결 0으로 끝남(포지션 변화 없음)")
+
     def _hwm(self, t) -> None:
         if t is None:
             return
@@ -465,7 +514,9 @@ class Engine:
                 db.execute("DELETE FROM meta WHERE k='diff_t'")
 
     def _baseline(self, snap: dict) -> None:
-        """원장을 처음 쓸 때: 장부(JSON)가 기대하는 수량과 거래소 조회가 같으면 그대로 시작점으로, 다르면 대조 필요."""
+        """원장을 처음 쓸 때: 장부(JSON)가 기대하는 수량과 거래소 조회가 같으면 그대로 시작점으로, 다르면 대조 필요.
+        판정(일치·불일치)과 보호 정보(조회 시각, 불일치를 본 조회 시각, 종목 단위, 시작 시도 표시 해제)는
+        마지막에 한 트랜잭션으로 쓴다 — 중간에 죽으면 '시작 시도 중' 표시가 남아 다음 실행이 자동 시작을 하지 않는다."""
         want: dict[str, float] = {}
         for bk in self.st.get("book", {}).values():
             for part in ("hold", "exit"):
@@ -474,73 +525,76 @@ class Engine:
         for c, q in (self.st.get("orphan") or {}).items():
             want[c] = want.get(c, 0.0) + float(q)
         legacy = self.store.orders(("REVIEW",))
-        # 옛(6차 이전) 판정 장치에 미결이 남아 있으면 그 주문 결과를 이 원장이 모른다 → 운영자 대조 전까지 막음
-        # 판정은 원장을 처음 연 때 한 번만(그 뒤의 pending·exit는 이 원장이 직접 만든 것이라 옛 미결이 아님)
-        seen = self.store.meta("legacy_old")
-        if seen is None:
-            old = []
-            if self.st.get("pending"):
-                old.append("이전 정리 재시도(pending)")
-            if self.st.get("settle") and "rev" not in self.st["settle"]:
-                old.append("이전 주문 뒤 확인(settle)")
-            if any((bk.get("exit") or {}) for bk in self.st.get("book", {}).values()):
-                old.append("정리 중인 몫(exit)")
-            with self.store.tx() as db:
-                self.store.set_meta(db, "legacy_old", json.dumps(old, ensure_ascii=False))
-        else:
-            old = json.loads(seen)
-        bad, ver = [], {}
-        with self.store.tx() as db:     # 운영자 대조(order_review accept)에 쓸 종목 단위
-            for c in set(want) | set(snap):
-                self.store.set_meta(db, f"lot:{c}", repr(self.lot(c)))
-        for c in set(want) | set(snap):
+        old = json.loads(self.store.meta("legacy_old") or "[]")       # 원장을 처음 연 때 판정(open_store)
+        if self.store.meta("boot_crash"):
+            old = old + ["시작 대조 중 멈춘 기록"]
+        coins = set(want) | set(snap)
+        bad, ver, diff = [], {}, {}
+        for c in coins:
             lot = self.lot(c)
             try:
                 s = lots(snap.get(c, 0.0), lot)
                 w = round(want.get(c, 0.0) / lot)
             except BadEvidence:
                 bad.append(c)
+                diff[c] = (0, 0)
                 continue
             if s != w:
                 bad.append(c)
+            diff[c] = (s, w)
             if s:
                 ver[c] = [s, lot]
+        why = None
         if old:
-            for c in set(want) | set(snap):
-                self.diff.setdefault(c, (round(snap.get(c, 0.0) / self.lot(c)), round(want.get(c, 0.0) / self.lot(c))))
-            self.alert("baseline", "주문 원장 시작: 이전 방식의 미결이 남아 있음(" + ", ".join(old)
-                       + ") — 새 진입 금지, 거래소 주문 내역을 보고 order_review accept로 대조")
-            return
-        if bad or legacy:
-            for c in bad:
-                self.diff[c] = (round(snap.get(c, 0.0) / self.lot(c)), round(want.get(c, 0.0) / self.lot(c)))
-            self.alert("baseline", "주문 원장 시작: 장부와 거래소 포지션이 다름(" + ", ".join(sorted(bad))[:120]
-                       + (", 이전 미확정 주문 있음" if legacy else "") + ") — 새 진입 금지, order_review baseline으로 대조")
-            return
+            why = ("주문 원장 시작: 이전 방식의 미결이 남아 있음(" + ", ".join(old)
+                   + ") — 새 진입 금지, 거래소 주문 내역을 보고 order_review accept로 대조")
+            self.diff.update({c: diff[c] for c in coins})
+        elif bad or legacy:
+            why = ("주문 원장 시작: 장부와 거래소 포지션이 다름(" + ", ".join(sorted(bad))[:120]
+                   + (", 이전 미확정 주문 있음" if legacy else "") + ") — 새 진입 금지, order_review accept로 대조")
+            self.diff.update({c: diff[c] for c in bad})
         # 시작 대조 전(불일치로 막힌 동안)에 보낸 줄이기 전용 정리 주문: 결과가 끝났고 그 체결이 이 조회보다 앞이면
         # 이 조회에 이미 들어 있다 → 같은 트랜잭션에서 대조 완료. 결과를 모르는 주문이 있으면 시작 대조를 미룬다.
-        pend_o = self.store.orders(LIVE_PHASES)
-        if any(o["phase"] != "FINAL_PENDING" for o in pend_o):
-            self.alert("baseline:orders", "주문 원장 시작 대조 전에 보낸 주문의 결과 확인 전 — 시작 대조를 미룸")
-            return
         inside = []
-        for o in pend_o:
-            fs = [f for f in self.store.fills(coin=o["coin"]) if f["cloid"] == o["cloid"] or (o["oid"] and f["oid"] == o["oid"])]
-            got = sum(f["lots"] for f in fs)
-            if not o["confirmed_lots"]:
-                inside.append(o)                              # 체결 0으로 끝난 주문
-            elif fs and got == o["confirmed_lots"] and self.snap_time is not None \
-                    and all(f["venue_time"] is not None and f["venue_time"] < self.snap_time for f in fs):
-                inside.append(o)
-            else:
-                self.alert("baseline:orders", f"{o['coin']} 시작 대조 전에 보낸 주문의 체결 기록 확인 전 — 시작 대조를 미룸")
-                return
+        if why is None:
+            for o in self.store.orders(LIVE_PHASES):
+                fs = [f for f in self.store.fills(coin=o["coin"])
+                      if f["cloid"] == o["cloid"] or (o["oid"] and f["oid"] == o["oid"])]
+                if o["phase"] != "FINAL_PENDING":
+                    why = "주문 원장 시작 대조 전에 보낸 주문의 결과 확인 전 — 시작 대조를 미룸"
+                elif not o["confirmed_lots"]:
+                    inside.append(o)
+                elif fs and sum(f["lots"] for f in fs) == o["confirmed_lots"] and self.snap_time is not None \
+                        and all(f["venue_time"] is not None and f["venue_time"] < self.snap_time for f in fs):
+                    inside.append(o)
+                else:
+                    why = f"{o['coin']} 시작 대조 전에 보낸 주문의 체결 기록 확인 전 — 시작 대조를 미룸"
+                if why:
+                    self.waiting[o["coin"]] = (None, 0)
+                    break
+        if why:
+            self.alert("baseline", why)
+        _crash("baseline_judged")
         with self.store.tx() as db:
+            for c in coins:                                    # 운영자 대조(order_review accept)에 쓸 종목 단위
+                self.store.set_meta(db, f"lot:{c}", repr(self.lot(c)))
+            if self.snap_time is not None:
+                self.store.set_meta(db, "snap_hwm", str(max(int(self.store.meta("snap_hwm") or 0), self.snap_time)))
+                if self.diff:
+                    self.store.set_meta(db, "diff_t", str(max(int(self.store.meta("diff_t") or 0), self.snap_time)))
+            db.execute("DELETE FROM meta WHERE k='boot_open'")
+            _crash("baseline_precommit")
+            if why is not None:
+                return
             for o in inside:
                 if not self.store.move(db, o["cloid"], "FINAL_PENDING", "RECONCILED", last_check=self.now()):
                     raise _Changed()
                 self.store.event(db, o["cloid"], "reconciled", self.now(), prev="FINAL_PENDING", new="RECONCILED",
                                  cause="시작 대조 조회에 이미 들어 있음(체결이 조회보다 앞)", cursor=self.snap_time)
+            if self.snap_time is not None:      # 시작 조회보다 앞선 체결은 이 조회(=시작 수량)에 들어 있음
+                db.execute("UPDATE fills SET applied=1 WHERE account=? AND applied=0 AND venue_time < ?",
+                           (self.store.account, self.snap_time))
+            db.execute("DELETE FROM meta WHERE k IN ('diff_t','boot_crash')")
             self.store.set_state(db, verified=ver, verified_at=self.now(),
                                  last_verified_cursor=self.snap_time or int(self.t.timestamp() * 1000))
             self.store.event(db, None, "baseline", self.now(), evidence=ver, cause="장부와 거래소 포지션 일치")
@@ -601,7 +655,11 @@ class Engine:
             base = have
         with self.store.tx() as db:
             if self.store.intent_exists(intent):
-                return None
+                prev = [o for o in self.store.orders() if o["intent_id"] == intent and o["phase"] != "CANCELLED_LOCAL"]
+                # 줄이기 전용만: 앞 시도가 모두 '체결 0 확정'(거절 등)이면 같은 의도를 새 시도로(10회까지). 늘리는 주문은 다시 안 냄
+                if not (reduce_only and len(prev) < 10
+                        and all(o["phase"] == "RECONCILED" and o["confirmed_lots"] == 0 for o in prev)):
+                    return None
             # 전략 장부(JSON)를 주문과 같은 트랜잭션으로 원장에 남긴다: 손절·정리 결정이 주문보다 먼저 영구 저장됨
             self.st["book_seq"] = int(self.st.get("book_seq") or 0) + 1
             self.store.set_state(db, book_json=book_snapshot(self.st))

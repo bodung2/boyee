@@ -62,7 +62,8 @@ def test_only_info_requests_and_no_ids_written(tmp_path):
     allowed = {"run", "utc", "kind", "first_or_reconnect", "ms", "http", "ok", "parse_ms", "valid", "items", "error",
                "action", "book_age_ms_incl_clock", "time_backwards", "fills", "coins", "result", "why", "first_match",
                "last_miss", "status_minus_fill_ms", "status_after_notice_ms", "any_pos_older", "any_qty_bad",
-               "any_backwards", "checks", "skipped", "n"}
+               "any_backwards", "checks", "skipped", "n", "status", "misses", "miss_pos_older", "miss_qty",
+               "miss_backwards"}
     for r in (json.loads(x) for x in txt.splitlines()):
         assert set(r) <= allowed, set(r) - allowed                       # 필드 허용 목록
     rows = [json.loads(x) for x in txt.splitlines()]
@@ -101,3 +102,41 @@ def test_budget_skips_instead_of_bursting(tmp_path):
         p.fills()                                                   # 20씩: 3번까지만
     res = L.summarize([p.path])
     assert res["api"]["userFillsByTime"]["tries"] == 3 and res["api"]["userFillsByTime"]["skipped_budget"] == 1
+
+
+def test_ticking_clock_first_check_not_skipped_and_status_always_once(tmp_path):
+    """단조 시계가 호출마다 1ms 흘러도 0초 포지션 확인은 바로, 첫 조회에서 일치해도 주문 상태는 한 번 관측."""
+    s = Sess(lag=0)
+    t = {"v": 0}
+
+    def mono():
+        t["v"] += 1_000_000
+        return t["v"]
+    p = L.Probe(tmp_path, session_factory=lambda: s, mono=mono, sleep=lambda w: t.__setitem__("v", t["v"] + int(w * 1e9)),
+                address="0xfeedbeef")
+    p.budget.cap = 10_000
+    p.last_pos = {"t": 1_000, "pos": {}}
+    p.sample(p.fills())
+    assert s.calls == ["userFillsByTime", "clearinghouseState", "orderStatus"]
+    smp = [json.loads(x) for x in p.path.read_text(encoding="utf-8").splitlines() if "fill_sample" in x][0]
+    assert smp["result"] == "match" and smp["status"] == "observed" and smp["first_match"]["at_ms"] < 10
+
+
+def test_returned_rows_cost_is_charged_and_blocks_next(tmp_path):
+    """체결 1,000건 반환 → 추가 50이 기본 20과 합쳐 기록되고, 여유가 돌아올 때까지 다음 요청(공개 조회 포함)을 보내지 않음."""
+    s = Sess()
+    s.fill_rows = 1000
+    orig = s.post
+
+    def post(url, json=None, timeout=None, **kw):
+        if json["type"] == "userFillsByTime":
+            s.calls.append("userFillsByTime")
+            return R(200, [dict(s.fill, tid=i) for i in range(1000)])
+        return orig(url, json=json, timeout=timeout, **kw)
+    s.post = post
+    p = _probe(tmp_path, s)
+    p.budget.cap = 60
+    p.fills()
+    assert sum(w for _, w in p.budget.used) == 70
+    p.public(0)
+    assert s.calls == ["userFillsByTime"]

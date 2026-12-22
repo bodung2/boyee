@@ -786,6 +786,11 @@ def settle_now(st: dict, b, t: datetime | None = None, e=None) -> bool:
         if not e.refresh():
             return False
     rev = s.get("rev")
+    if rev is None or any(k not in s for k in ("wq", "mids", "touched")):
+        # 옛 형식(7차 이전) 확인 기록: 원장의 확정 수량이 기준이므로 정산하지 않고 버린다(운영자 대조를 거친 뒤에만 여기 옴)
+        st.pop("settle", None)
+        note(st, "이전 방식의 주문 뒤 확인 기록은 주문 원장 대조로 대신함 — 정산 없이 지움")
+        return True
     mine = [o for o in e.store.orders() if o["intent_id"].startswith(f"r{rev}:")]
     if any(o["phase"] in LIVE_PHASES for o in mine) or e.unresolved or e.waiting or e.diff:
         return False
@@ -842,13 +847,22 @@ def reconcile(st: dict, b, mids: dict | None = None, t: datetime | None = None, 
                     sent.append(c)
         e.store.close()
         return sent
-    settle_now(st, b, t, e)
+    boot = e.store.state()["verified_at"] is None
+    if boot and not st.get("flatten"):
+        # 시작 대조 전: 확인 안 된 수량으로 정산·장부 축소·정리 몫 삭제를 하지 않는다(옛 미결·장부를 그대로 보존).
+        # 위험 축소가 필요하면 전부 정리(closeall)가 확인된 거래소 수량으로 줄이기 전용 주문을 낸다.
+        st["ledger_block"] = _block_reason(e)
+        e.store.close()
+        return []
+    if not boot:
+        settle_now(st, b, t, e)
     sent = _exits(st, e, mids, t, force)
     if sent:                                   # 보낸 결과를 바로 다시 대조(거래소가 이미 반영했으면 이번 분에 끝난다)
         e.store.close()
         e = _engine(st, b, t)
         if e.refresh():
-            settle_now(st, b, t, e)
+            if e.store.state()["verified_at"] is not None:
+                settle_now(st, b, t, e)
             _exits(st, e, mids, t, force, send=False)
     if st.get("flatten") and _flat_done(st, e):
         for bk in st.get("book", {}).values():

@@ -53,6 +53,11 @@ class Budget:
     def __init__(self, cap: int = BUDGET):
         self.cap, self.used = cap, []
 
+    def charge(self, w: int, now: float) -> None:
+        """이미 발생한 비용(반환 건수 추가 가중치 등)은 한도와 무관하게 기록 — 넘었으면 take가 여유 회복까지 거절."""
+        if w:
+            self.used.append((now, w))
+
     def take(self, w: int, now: float) -> bool:
         self.used = [(t, x) for t, x in self.used if now - t < 60]
         if sum(x for _, x in self.used) + w > self.cap:
@@ -137,7 +142,7 @@ class Probe:
             self._fail(rec)
             return None, rec
         if kind == "userFillsByTime" and isinstance(data, list):
-            self.budget.take(len(data) // 20, time.monotonic())     # 반환 건수 추가 가중치(사후 정산)
+            self.budget.charge(len(data) // 20, time.monotonic())   # 반환 건수 추가 가중치(사후 정산, 무조건 기록)
         self.errs = 0
         self.log(**rec)
         return data, rec
@@ -224,22 +229,28 @@ class Probe:
         last_fill = max(new, key=lambda x: x["t"])
         prev_miss = None
         smp.update(any_pos_older=False, any_qty_bad=False, any_backwards=False, checks=0)
-        status_done = False
-        for off in OFFSETS:
-            if off > 0 and not status_done:      # 0초 포지션 확인 뒤에 주문 상태 1회(가장 늦은 체결의 주문)
-                status_done = True
-                st, srec = self.call("orderStatus", {"type": "orderStatus", "user": self.address, "oid": last_fill["oid"]})
-                if srec and srec.get("ok") and isinstance(st, dict) and isinstance(st.get("order"), dict):
-                    ts = st["order"].get("statusTimestamp")
-                    if isinstance(ts, int):
-                        smp["status_minus_fill_ms"] = ts - last_fill["t"]
-                    smp["status_after_notice_ms"] = round((self.mono() - t_notice) / 1e6, 1)
-            wait = off - (self.mono() - t_notice) / 1e9
-            if wait < 0:
-                continue                                    # 앞 요청이 그 시점을 넘김 → 건너뜀
-            self.sleep(wait)
+        smp.update(status="not_observed", misses=0, miss_pos_older=0, miss_qty=0, miss_backwards=0)
+
+        def status_once():                   # 0초 포지션 확인 바로 뒤에 주문 상태 1회(일치 여부와 무관, 가장 늦은 체결의 주문)
+            st, srec = self.call("orderStatus", {"type": "orderStatus", "user": self.address, "oid": last_fill["oid"]})
+            if srec and srec.get("ok") and isinstance(st, dict) and isinstance(st.get("order"), dict):
+                smp["status"] = "observed"
+                ts = st["order"].get("statusTimestamp")
+                if isinstance(ts, int):
+                    smp["status_minus_fill_ms"] = ts - last_fill["t"]
+                smp["status_after_notice_ms"] = round((self.mono() - t_notice) / 1e6, 1)
+            elif srec is not None:
+                smp["status"] = "failed"
+        for k, off in enumerate(OFFSETS):
+            if k:                                           # 첫 확인(0초)은 바로. 그 뒤는 지나간 시점이면 건너뜀
+                wait = off - (self.mono() - t_notice) / 1e9
+                if wait < 0:
+                    continue
+                self.sleep(wait)
             t_req = round((self.mono() - t_notice) / 1e6, 1)
             p, rec = self._positions()
+            if k == 0:
+                status_once()
             if p is None:
                 continue
             late = [x for x in new if x["t"] > p["t"]]
@@ -252,6 +263,10 @@ class Probe:
                    "pos_older": bool(late), "qty_ok": qty_ok, "backwards": bool(rec.get("time_backwards"))}
             smp["checks"] += 1
             if not (not late and qty_ok):
+                smp["misses"] += 1                                   # 개별 불일치 횟수(표본당 '한 번이라도'와 구분)
+                smp["miss_pos_older"] += obs["pos_older"]
+                smp["miss_qty"] += (not qty_ok and not late)
+                smp["miss_backwards"] += obs["backwards"]
                 smp["any_pos_older"] |= obs["pos_older"]
                 smp["any_qty_bad"] |= (not qty_ok and not late)       # 시각은 충분한데 수량이 다름
                 smp["any_backwards"] |= obs["backwards"]
@@ -347,6 +362,8 @@ def summarize(paths: list[Path]) -> dict:
             "pos_older_than_fill": sum(bool(s.get("any_pos_older")) for s in samples),
             "qty_mismatch_seen": sum(bool(s.get("any_qty_bad")) for s in samples),
             "time_backwards": sum(bool(s.get("any_backwards")) for s in samples),
+            "miss_checks_total": sum(int(s.get("misses", 0)) for s in samples),
+            "status_not_observed": sum(s.get("status") != "observed" for s in samples),
             # 최초 일치 관측 구간: (직전 불일치 수신, 최초 일치 수신] ms. 첫 조회부터 맞으면 하한 0
             "match_windows_ms": [[(s.get("last_miss") or {}).get("got_ms", 0), s["first_match"]["got_ms"]] for s in m],
             "fill_minus_pos_ms_at_match": [s["first_match"]["fill_minus_pos_ms"] for s in m],
@@ -359,10 +376,11 @@ def _env_address() -> str:
     """.env에서 HL_ACCOUNT_ADDRESS 한 줄만 읽는다(다른 값·비밀은 읽지 않음)."""
     f = Path(__file__).resolve().parents[1] / ".env"
     try:
-        for line in f.read_text(encoding="utf-8").splitlines():
-            k, _, v = line.partition("=")
-            if k.strip() == "HL_ACCOUNT_ADDRESS":
-                return v.strip().strip('"').strip("'")
+        with f.open(encoding="utf-8") as fh:
+            for line in fh:                                  # 줄 단위로 읽고 주소 줄에서 멈춤(값은 그 줄만 씀)
+                k, _, v = line.partition("=")
+                if k.strip() == "HL_ACCOUNT_ADDRESS":
+                    return v.strip().strip('"').strip("'")
     except OSError:
         pass
     return ""
@@ -374,13 +392,14 @@ def main(argv=None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--hours", type=float, default=24.0)
     r.add_argument("--account", action="store_true", help="계좌 조회·체결 반영 순서 관찰(B). 공개 주소만 씀")
+    r.add_argument("--address", default="", help="공개 지갑 주소를 직접 줌(주면 .env를 열지 않음)")
     s = sub.add_parser("summary")
     s.add_argument("--out", default=None, help="요약 JSON 저장 경로(공유용, 익명 집계)")
     x = ap.parse_args(argv)
     if x.cmd == "run":
         addr = None
         if x.account:
-            addr = os.environ.get("HL_ACCOUNT_ADDRESS", "").strip() or _env_address() or None
+            addr = x.address.strip() or os.environ.get("HL_ACCOUNT_ADDRESS", "").strip() or _env_address() or None
             if not addr:
                 print("HL_ACCOUNT_ADDRESS가 없어 계좌 관찰(B)은 하지 않고 공개 시세(A)만 잽니다.")
         p = Probe(OUT, address=addr)
