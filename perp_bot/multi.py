@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ import numpy as np
 import pandas as pd
 
 from .lab import strategies as S
+
+log = logging.getLogger(__name__)
 
 TREND = {"tr_tsmom": {"n": 20}, "tr_ma": {"f": 10, "s": 50}, "pt_alligator": {"tf": "1d"},
          "xs_mom_long": {"look": 30}, "xs_mom": {"look": 14}}
@@ -417,7 +420,29 @@ def _d15(ctx, live: bool) -> dict:
 
 
 def plans(keys, ctx) -> dict:
-    """여러 전략의 오늘 목표 비중(전략 가치 대비, 하이퍼리퀴드 이름)과 지난 성적. 고르지 않은 기본 전략 3개의 성적도 같이."""
+    """여러 전략의 오늘 목표 비중(전략 가치 대비, 하이퍼리퀴드 이름)과 지난 성적. 고르지 않은 기본 전략의 성적도 같이.
+    목표 비중은 봇이 받은 자료(ctx) 그대로, 화면 성적(stats)만 옛 펀딩까지 채운 자료로 따로 계산한다."""
+    out = _plans(keys, ctx)
+    _full_stats(out["strats"], keys, ctx)
+    return out
+
+
+def _full_stats(strats: dict, keys, ctx) -> None:
+    """봇은 펀딩을 최근 400일치만 받아서, 펀딩이 있어야 코인을 고르는 전략5는 그 전 성적이 0으로 나온다.
+    옛 펀딩을 채운 자료로 성적만 다시 계산해 바꾼다. 실패하면 원래 성적을 두고 주문 계산에는 영향을 주지 않는다."""
+    if not hasattr(ctx, "full_fund"):
+        return
+    try:
+        full = _plans(keys, ctx.full_fund(), guard=False)["strats"]
+    except Exception as e:  # noqa: BLE001
+        log.warning("전체 기간 성적 계산 실패(최근 자료 성적을 그대로 씀): %s", e)
+        return
+    for k, v in strats.items():
+        if (full.get(k) or {}).get("stats"):
+            v["stats"] = full[k]["stats"]
+
+
+def _plans(keys, ctx, guard: bool = True) -> dict:
     from .lab.hl_ctx import ALIAS
     keys = [k for k in keys if known(k)]
     R, W = parts(ctx)
@@ -426,7 +451,7 @@ def plans(keys, ctx) -> dict:
     out = {}
     for key in list(STRATS) + [k for k in keys if k not in STRATS]:
         if key == "d15":
-            p = _d15(ctx, key in keys)
+            p = _d15(ctx, guard and key in keys)
         elif key in STRATS:
             p = plan(key, R, W, btc)
         else:

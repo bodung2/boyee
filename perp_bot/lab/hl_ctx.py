@@ -9,12 +9,16 @@ strategies.Ctx와 같은 모양이라 전략 함수를 고치지 않고 그대�
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from pathlib import Path
+
 import pandas as pd
 
 from . import data as D
 from .strategies import Ctx
 
 CANDLES = D.ROOT / "hl" / "candles" / "all_1d.pkl"
+PAST_FUND = Path(__file__).with_name("hl_funding_daily.csv.gz")   # 하이퍼리퀴드 공개 펀딩의 코인별 하루 합계(2023-05-12~2026-12-22)
 ALIAS = {"MATIC": "POL", "PEPE": "kPEPE", "SHIB": "kSHIB", "BONK": "kBONK", "FLOKI": "kFLOKI"}
 
 
@@ -77,3 +81,41 @@ class HLCtx(Ctx):
             if len(self._fund[s]):
                 out[s] = self._fund[s]
         return out
+
+    def full_fund(self) -> "FullFundCtx":
+        """화면 성적용: 실전 봇이 받은 펀딩(최근 400일) 앞에 저장소의 옛 하루 합계를 붙인 자료 묶음. 주문 계산에는 쓰지 않는다."""
+        return FullFundCtx(self)
+
+
+@lru_cache(maxsize=1)
+def past_funding() -> pd.DataFrame:
+    """코인(하이퍼리퀴드 이름)별 하루 펀딩 합계."""
+    df = pd.read_csv(PAST_FUND, index_col=0)
+    df.index = pd.to_datetime(df.index, utc=True)
+    return df
+
+
+class FullFundCtx:
+    """HLCtx를 감싸 펀딩 앞부분만 채운다. 받은 자료의 첫날은 하루가 다 안 차 있을 수 있어 그날까지 옛 자료를 쓴다."""
+
+    def __init__(self, ctx: HLCtx):
+        self._ctx = ctx
+
+    def bars(self, tf: str, u) -> dict[str, pd.DataFrame]:
+        return self._ctx.bars(tf, u)
+
+    def fund(self, u) -> dict[str, pd.Series]:
+        out, past = {}, past_funding()
+        for k, s in self._ctx.fund(u).items():
+            name = ALIAS.get(k, k)
+            if name in past.columns:
+                old = past[name].dropna()
+                day = s.index[0].floor("D")
+                old = old[old.index <= day]
+                if len(old):
+                    s = pd.concat([old, s[s.index >= old.index[-1] + pd.Timedelta(days=1)]])
+            out[k] = s
+        return out
+
+    def __getattr__(self, k):
+        return getattr(self._ctx, k)
