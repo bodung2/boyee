@@ -256,26 +256,37 @@ function drawLab() {
 }
 
 // 표시가격 틈 수집기(주문 없음): PC가 매분 올리는 봇 상태에 실린 요약
+const GAP_ICON = {good: "🟢", bad: "🔴", wait: "⏳"};
+function gapTable(x, g) {
+  const heads = ((x.table[0] || {}).cells || []).map(c => `<th>${esc(c.label)} 뒤</th>`).join("");
+  return `<div class="tscroll"><table class="t"><tr><th>틈</th><th>횟수</th><th>하루</th><th>장부상</th>${heads}</tr>
+    ${x.table.map(r => `<tr><td>${pctAbs(r.th, 2)} 이상</td><td>${r.n}</td><td>${r.per_day == null ? "–" : nf(r.per_day, 0)}</td><td class="${cls(r.paper)}">${pct(r.paper, 3)}</td>${r.cells.map(c => c.n ? `<td class="${cls(c.avg)}">${pct(c.avg, 3)} <span class="muted small">${pctAbs(c.win, 0)}</span></td>` : `<td class="muted">–</td>`).join("")}</tr>`).join("")}
+    </table></div>
+    ${(x.top || []).length ? `<p class="small" style="margin:8px 0 0">틈 0.10% 이상이 잦은 코인(30초 뒤 평균): ${x.top.map(t => `${esc(t.coin)} ${t.n}번 <span class="${cls(t.avg)}">${pct(t.avg, 3)}</span>`).join(" · ")}</p>` : ""}`;
+}
+function gapBest(x) {
+  return `<div class="tile"><span class="muted">가장 좋은 조합</span><b class="${cls(x.best && x.best.avg)}">${x.best ? pct(x.best.avg, 3) : "–"}</b><span class="muted small">${x.best ? `틈 ${pctAbs(x.best.th, 2)} · ${esc(x.best.label)} 뒤 · ${x.best.n}번` : "아직 없음"}</span></div>`;
+}
 function gapHtml() {
   const g = S() && S().gapwatch;
   if (!g) return "";
-  const icon = {good: "🟢", bad: "🔴", wait: "⏳"}[g.tone] || "⏳";
+  const o = g.oracle;
   const days = g.started ? Math.min(g.days_goal, (Date.now() - new Date(g.started).getTime()) / 864e5) : 0;
-  const heads = ((g.table[0] || {}).cells || []).map(c => `<th>${esc(c.label)} 뒤</th>`).join("");
-  return `<h2>📏 표시가격 틈 수집 <span class="muted">주문 없음 · 기록만 · ${g.done ? "수집 끝" : `${nf(days, 1)}일째 / ${nf(g.days_goal, 0)}일`}</span></h2>
+  return `<h2>📏 가격 틈 수집 <span class="muted">주문 없음 · 기록만 · ${g.done ? "수집 끝" : `${nf(days, 1)}일째 / ${nf(g.days_goal, 0)}일`}</span></h2>
   <div class="card">
-    <p style="margin:0 0 8px"><b>${icon} ${esc(g.verdict)}</b></p>
     <div class="tiles">
       <div class="tile"><span class="muted">모은 시간</span><b>${nf(g.hours, 1)}시간</b><span class="muted small">코인 ${g.coins}개 · ${nf(g.every, 0)}초마다</span></div>
-      <div class="tile"><span class="muted">가장 좋은 조합</span><b class="${cls(g.best && g.best.avg)}">${g.best ? pct(g.best.avg, 3) : "–"}</b><span class="muted small">${g.best ? `틈 ${pctAbs(g.best.th, 2)} · ${esc(g.best.label)} 뒤 · ${g.best.n}번` : "아직 없음"}</span></div>
       <div class="tile"><span class="muted">넘어야 할 수수료</span><b>${pctAbs(g.fee, 2)}</b><span class="muted small">왕복 · 호가 차이는 따로</span></div>
     </div>
-    <h3>틈 크기별 평균 실제 수익 <span class="muted small">(이긴 비율) · 수수료 뺀 값</span></h3>
-    <div class="tscroll"><table class="t"><tr><th>틈</th><th>횟수</th><th>하루</th><th>장부상</th>${heads}</tr>
-    ${g.table.map(r => `<tr><td>${pctAbs(r.th, 2)} 이상</td><td>${r.n}</td><td>${r.per_day == null ? "–" : nf(r.per_day, 0)}</td><td class="${cls(r.paper)}">${pct(r.paper, 3)}</td>${r.cells.map(c => c.n ? `<td class="${cls(c.avg)}">${pct(c.avg, 3)} <span class="muted small">${pctAbs(c.win, 0)}</span></td>` : `<td class="muted">–</td>`).join("")}</tr>`).join("")}
-    </table></div>
-    ${(g.top || []).length ? `<p class="small" style="margin:8px 0 0">틈 0.10% 이상이 잦은 코인(30초 뒤 평균): ${g.top.map(t => `${esc(t.coin)} ${t.n}번 <span class="${cls(t.avg)}">${pct(t.avg, 3)}</span>`).join(" · ")}</p>` : ""}
-    <p class="muted small" style="margin-top:8px">'장부상'은 들어가는 순간 표시가격으로 계산한 수익이고, 오른쪽 칸은 틈을 본 다음 기록(약 ${nf(g.every, 0)}초 뒤)에 실제로 사고팔 수 있는 값으로 체결했을 때예요. ${esc(kdate(g.updated))} ${g.updated ? esc(ago(g.updated)) : ""} 갱신(수집 한 번 끝날 때마다).</p>
+    <h3>① 표시가격과의 틈 <span class="muted small">들어가자마자 장부상 플러스가 진짜인가</span></h3>
+    <p style="margin:4px 0 8px"><b>${GAP_ICON[g.tone] || "⏳"} ${esc(g.verdict)}</b></p>
+    <div class="tiles">${gapBest(g)}</div>
+    ${gapTable(g, g)}
+    ${o ? `<h3 style="margin-top:16px">② 여러 거래소 기준가와의 틈 <span class="muted small">바이낸스 등이 먼저 움직이면 하이퍼리퀴드가 따라오나</span></h3>
+    <p style="margin:4px 0 8px"><b>${GAP_ICON[o.tone] || "⏳"} ${esc(o.verdict)}</b></p>
+    <div class="tiles">${gapBest(o)}</div>
+    ${gapTable(o, g)}` : ""}
+    <p class="muted small" style="margin-top:8px">'장부상'은 들어가는 순간 ① 표시가격 / ② 기준가(여러 거래소 현물을 묶은 값)로 계산한 수익이고, 오른쪽 칸은 틈을 본 다음 기록(약 ${nf(g.every, 0)}초 뒤)에 하이퍼리퀴드에서 실제로 사고팔 수 있는 값으로 체결해 수수료를 뺀 값이에요(작은 글씨는 이긴 비율). ${esc(kdate(g.updated))} ${g.updated ? esc(ago(g.updated)) : ""} 갱신(수집 한 번 끝날 때마다).</p>
   </div>`;
 }
 
