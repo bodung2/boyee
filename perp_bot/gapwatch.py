@@ -7,6 +7,9 @@
   python -m perp_bot gapwatch collect [--minutes 58]   몇 초마다 기록(예약 작업이 매시간 58분씩, 7일 뒤 스스로 멈춤)
   python -m perp_bot gapwatch report [--notify]        지금까지 모은 자료로 결과 보기(텔레그램으로도)
 
+- 결과 요약(summary.json)은 수집이 한 번(58분) 끝날 때마다 새로 쓰고, 봇 관리자가 1분마다 올리는 상태에 실어
+  투자 웹앱 🧪 전략 실험실 탭에 보여 준다. 원본 기록은 처음 한 번만 읽어 누적 집계(stats.json)에 더한다(7일치를 매번 다시 읽지 않게).
+
 - 기록: 하루 거래대금 100만 달러 이상 코인의 시각·표시가격·중간가·기준가(oracle)·impact 매수가·매도가.
   impact 가격은 작은 주문보다 약간 불리한 체결가라 결과가 실제보다 조금 나쁘게 나온다(보수적으로).
 - 판정: 틈이 문턱을 처음 넘은 순간(같은 틈이 이어지는 동안은 한 번만) 다음 기록에서 체결(약 3초 지연),
@@ -75,21 +78,24 @@ def _write(rows: list[tuple], t0: float):
 
 
 def collect(minutes: float = 58, notify=None) -> int:
-    if finished():
-        if not (DIR / "done.json").exists():
-            text = report()
-            if notify:
-                notify(text)
-            (DIR / "done.json").write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat()}))
-            print(text)
-        print(f"수집은 끝났습니다({DAYS:g}일). 예약 작업 PerpGapWatch는 지워도 됩니다.")
-        return 0
     from .control import single_instance
+    DIR.mkdir(parents=True, exist_ok=True)
     with single_instance(DIR / "collect.pid") as ok:
         if not ok:
             print("수집기가 이미 돌고 있습니다.")
             return 0
-        return _collect(minutes)
+        if not finished():
+            _collect(minutes)
+        update()                                        # 이번에 쌓인 기록을 집계·요약에 더함
+        if finished():
+            if not (DIR / "done.json").exists():
+                text = report()
+                if notify:
+                    notify(text)
+                (DIR / "done.json").write_text(json.dumps({"at": datetime.now(timezone.utc).isoformat()}))
+                print(text)
+            print(f"수집은 끝났습니다({DAYS:g}일). 예약 작업 PerpGapWatch는 지워도 됩니다.")
+        return 0
 
 
 def _collect(minutes: float) -> int:
@@ -118,9 +124,9 @@ def _collect(minutes: float) -> int:
     return 0
 
 
-def load() -> dict[str, list[tuple]]:
+def load(files=None) -> dict[str, list[tuple]]:
     by = defaultdict(list)
-    for p in _files():
+    for p in (_files() if files is None else files):
         try:
             with gzip.open(p, "rt") as f:
                 for r in csv.DictReader(f):
@@ -155,50 +161,125 @@ def events(by: dict, th: float, lag: int = 1):
     return out
 
 
+def _empty() -> dict:
+    return {"files": [], "rows": 0, "coins": [], "first": None, "last": None, "seconds": 0.0,
+            "th": {str(th): {"n": 0, "paper": 0.0, "steps": {str(k): [0, 0.0, 0] for k in STEPS}} for th in THRESH},
+            "coin10": {}}
+
+
+def add(st: dict, by: dict) -> dict:
+    """기록 묶음 하나(이어진 시간)의 결과를 누적 집계에 더한다. steps = [횟수, 수익 합, 이긴 횟수]."""
+    if not by:
+        return st
+    ts = [x[0] for v in by.values() for x in (v[0], v[-1])]
+    st["rows"] += sum(len(v) for v in by.values())
+    st["coins"] = sorted(set(st["coins"]) | set(by))
+    st["first"] = min(ts) if st["first"] is None else min(st["first"], min(ts))
+    st["last"] = max(ts) if st["last"] is None else max(st["last"], max(ts))
+    st["seconds"] += max(ts) - min(ts)
+    for th in THRESH:
+        a = st["th"][str(th)]
+        for coin, side, paper, res in events(by, th):
+            a["n"] += 1
+            a["paper"] += paper
+            for k, r in res.items():
+                c = a["steps"][str(k)]
+                c[0] += 1; c[1] += r; c[2] += r > 0
+            if th == 0.001 and 10 in res:
+                c = st["coin10"].setdefault(coin, [0, 0.0])
+                c[0] += 1; c[1] += res[10]
+    return st
+
+
+def _groups(files):
+    """파일을 이어진 수집 묶음으로 나눈다(앞 파일 끝과 15분 넘게 떨어지면 새 묶음)."""
+    out, cur, last = [], [], None
+    for p in files:
+        t = datetime.strptime(p.name[:15], "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+        if cur and last is not None and t - last > FLUSH_SEC + 900:
+            out.append(cur); cur = []
+        cur.append(p); last = t
+    return out + ([cur] if cur else [])
+
+
+def update() -> dict:
+    """아직 집계하지 않은 기록 파일만 읽어 stats.json에 더하고 summary.json을 새로 쓴다."""
+    path = DIR / "stats.json"
+    try:
+        st = json.loads(path.read_text())
+    except (OSError, ValueError):
+        st = _empty()
+    done = set(st["files"])
+    new = [p for p in _files() if p.name not in done]
+    for g in _groups(new):
+        add(st, load(g))
+        st["files"] += [p.name for p in g]
+    DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(st))
+    (DIR / "summary.json").write_text(json.dumps(summary(st), ensure_ascii=False))
+    return st
+
+
+def _secs(k: int) -> str:
+    return f"{k * EVERY:g}초" if k * EVERY < 60 else f"{k * EVERY / 60:g}분"
+
+
+def summary(st: dict) -> dict:
+    """웹앱 실험실 탭용 짧은 요약(숫자만, 주소·키 없음)."""
+    hours = st["seconds"] / 3600
+    rows, best = [], None
+    for th in THRESH:
+        a = st["th"][str(th)]
+        cells = []
+        for k in STEPS:
+            n, tot, win = a["steps"][str(k)]
+            m = tot / n if n else None
+            cells.append({"label": _secs(k), "n": n, "avg": m, "win": win / n if n else None})
+            if m is not None and (best is None or m > best["avg"]):
+                best = {"th": th, "label": _secs(k), "avg": m, "n": n}
+        rows.append({"th": th, "n": a["n"], "per_day": a["n"] / (hours / 24) if hours >= 24 else None,   # 하루 안 된 자료로 늘려 말하지 않게
+                     "paper": a["paper"] / a["n"] if a["n"] else None, "cells": cells})
+    top = sorted(st["coin10"].items(), key=lambda x: -x[1][0])[:5]
+    if best is None:
+        verdict, tone = "아직 틈이 0.05%를 넘었다가 정리까지 지켜본 경우가 없어요. 자료를 더 모아야 해요.", "wait"
+    elif hours < 72:
+        verdict, tone = (f"아직 {hours:.0f}시간치라" if hours >= 1 else "아직 1시간도 안 돼서") + " 판단하기 일러요(3일 이상 모은 뒤에 보세요).", "wait"
+    elif best["avg"] > 0:
+        verdict, tone = ("가장 좋은 조합이 수수료를 빼고도 플러스예요. 다만 여러 조합 중 최고라 운이 섞일 수 있어 "
+                         "더 모아 확인해야 해요."), "good"
+    else:
+        verdict, tone = "어떤 조합도 수수료를 빼면 플러스가 아니었어요. 이 방식은 접는 게 맞아요.", "bad"
+    start = started()
+    return {"updated": datetime.now(timezone.utc).isoformat(timespec="minutes"), "hours": round(hours, 1),
+            "days_goal": DAYS, "started": start.isoformat() if start else None, "done": finished(),
+            "rows": st["rows"], "coins": len(st["coins"]), "every": EVERY, "fee": 2 * TAKER,
+            "table": rows, "best": best, "verdict": verdict, "tone": tone,
+            "top": [{"coin": c, "n": n, "avg": tot / n} for c, (n, tot) in top]}
+
+
+def read_summary() -> dict | None:
+    try:
+        return json.loads((DIR / "summary.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def report() -> str:
-    by = load()
-    n = sum(len(v) for v in by.values())
-    if not n:
+    st = update()
+    s = summary(st)
+    if not st["rows"]:
         return "표시가격 틈 수집: 아직 모은 자료가 없습니다."
-    t = [x[0] for v in by.values() for x in (v[0], v[-1])]
-    hours = (max(t) - min(t)) / 3600
-    lines = [f"📏 표시가격 틈 수집 결과(주문 없음, 기록만) — {hours:.1f}시간 · 코인 {len(by)}개 · 기록 {n:,}줄",
+    lines = [f"📏 표시가격 틈 수집 결과(주문 없음, 기록만) — {s['hours']:.1f}시간 · 코인 {s['coins']}개 · 기록 {s['rows']:,}줄",
              f"체결: 틈을 본 다음 기록(약 {EVERY:g}초 뒤) impact 가격 · 왕복 수수료 {2 * TAKER:.2%} 뺌",
              "정리 시점별 평균 실제 수익(승률) — 장부상 수익은 진입 순간 표시가격 기준"]
-    secs = {k: f"{k * EVERY:g}초" if k * EVERY < 60 else f"{k * EVERY / 60:g}분" for k in STEPS}
-    best = None
-    for th in THRESH:
-        ev = events(by, th)
-        if not ev:
-            lines.append(f"• 틈 {th:.2%} 이상: 0번")
+    for r in s["table"]:
+        if not r["n"]:
+            lines.append(f"• 틈 {r['th']:.2%} 이상: 0번")
             continue
-        paper = sum(e[2] for e in ev) / len(ev)
-        parts = []
-        for k in STEPS:
-            r = [e[3][k] for e in ev if k in e[3]]
-            if r:
-                m = sum(r) / len(r)
-                parts.append(f"{secs[k]} {m:+.3%}({sum(x > 0 for x in r) / len(r):.0%})")
-                if best is None or m > best[0]:
-                    best = (m, th, secs[k], len(r))
-        lines.append(f"• 틈 {th:.2%} 이상: {len(ev)}번(하루 {len(ev) / max(hours / 24, 1e-9):.0f}번) · 장부상 {paper:+.3%}")
-        lines.append("   " + " · ".join(parts))
-    ev = events(by, 0.001)
-    if ev:
-        cnt = defaultdict(list)
-        for e in ev:
-            if 10 in e[3]:
-                cnt[e[0]].append(e[3][10])
-        top = sorted(cnt.items(), key=lambda x: -len(x[1]))[:5]
-        lines.append("틈 0.10% 이상이 잦은 코인(30초 뒤 평균): " + ", ".join(f"{c} {len(r)}번 {sum(r) / len(r):+.3%}" for c, r in top))
-    if best is None:
-        lines.append("→ 아직 틈이 0.05%를 넘었다가 정리까지 지켜본 경우가 없습니다. 자료를 더 모아야 합니다.")
-    elif hours < 72:
-        lines.append(f"→ 아직 {hours:.0f}시간치라 판단하기 이릅니다(3일 이상 모은 뒤에 보세요). 지금까지 가장 좋은 조합: "
-                     f"틈 {best[1]:.2%}·{best[2]} 뒤 평균 {best[0]:+.3%}({best[3]}번).")
-    elif best[0] > 0:
-        lines.append(f"→ 가장 좋은 조합: 틈 {best[1]:.2%}·{best[2]} 뒤 정리 평균 {best[0]:+.3%}({best[3]}번). "
-                     "플러스여도 여러 조합 중 최고라 운이 섞일 수 있어 더 모아 확인이 필요합니다.")
-    else:
-        lines.append("→ 어떤 조합도 수수료를 빼면 플러스가 아니었습니다. 이 방식은 접는 게 맞습니다.")
+        lines.append(f"• 틈 {r['th']:.2%} 이상: {r['n']}번" + (f"(하루 {r['per_day']:.0f}번)" if r["per_day"] else "") + f" · 장부상 {r['paper']:+.3%}")
+        lines.append("   " + " · ".join(f"{c['label']} {c['avg']:+.3%}({c['win']:.0%})" for c in r["cells"] if c["n"]))
+    if s["top"]:
+        lines.append("틈 0.10% 이상이 잦은 코인(30초 뒤 평균): " + ", ".join(f"{t['coin']} {t['n']}번 {t['avg']:+.3%}" for t in s["top"]))
+    b = s["best"]
+    lines.append("→ " + s["verdict"] + (f" 지금까지 가장 좋은 조합: 틈 {b['th']:.2%}·{b['label']} 뒤 평균 {b['avg']:+.3%}({b['n']}번)." if b else ""))
     return "\n".join(lines)

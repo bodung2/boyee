@@ -25,7 +25,7 @@ def test_gap_event_counts_real_fill_not_paper_profit(tmp_path, monkeypatch):
     assert coin == "AAA" and side == 1 and paper > 0.002
     # 가격이 그대로면 실제로는 호가 차이 + 수수료만큼 손해
     assert abs(res[10] - ((99.99 / 100.01 - 1) - 2 * G.TAKER)) < 1e-12
-    assert "판단하기 이릅니다" in G.report()
+    assert "판단하기 일러요" in G.report()
 
 
 def test_same_gap_counted_once_and_gaps_in_records_skip(tmp_path, monkeypatch):
@@ -46,3 +46,17 @@ def test_collect_stops_after_days_and_reports_once(tmp_path, monkeypatch):
     assert len(sent) == 1 and (tmp_path / "done.json").exists()
     assert G.collect(0.01, notify=sent.append) == 0
     assert len(sent) == 1
+
+
+def test_update_reads_each_file_once_and_writes_summary(tmp_path, monkeypatch):
+    """누적 집계는 새 파일만 더한다(7일치를 매번 다시 읽지 않게). 웹앱용 요약엔 숫자만 담긴다."""
+    monkeypatch.setattr(G, "DIR", tmp_path)
+    rows = [(i * 3.0, "AAA", 100.3 if i == 5 else 100.0, 100.0, 100.0, 99.99, 100.01) for i in range(130)]
+    _write(tmp_path, rows)
+    st = G.update()
+    n = st["th"]["0.002"]["n"]
+    assert n == 1 and st["rows"] == 130
+    st = G.update()
+    assert st["th"]["0.002"]["n"] == n and st["rows"] == 130
+    s = G.read_summary()
+    assert s["tone"] == "wait" and s["best"]["avg"] < 0 and [r["th"] for r in s["table"]] == list(G.THRESH)
