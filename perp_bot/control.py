@@ -688,6 +688,11 @@ def once(state_path: Path, c: BotConfig, link: DriveLink | None, tg: Telegram | 
         except Exception as e:  # noqa: BLE001
             s["multi"] = {"error": str(e)[:200]}
     try:
+        from . import gapwatch
+        s["gapwatch"] = gapwatch.read_summary()             # 표시가격 틈 수집기 요약(없으면 None)
+    except Exception:  # noqa: BLE001
+        s["gapwatch"] = None
+    try:
         s["sims"] = live.sims_status(sm)
     except Exception as e:  # noqa: BLE001
         s["sims"] = []
