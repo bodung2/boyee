@@ -13,6 +13,7 @@
   python -m perp_bot shortside           빗썸 거래량 신호로 Hyperliquid 숏을 쳤다면(맨숏·손절·BTC 헤지)
   python -m perp_bot swing               스윙(일봉, 롱·숏) 규칙 3개 검증: 돌파·눌림·추세(IS ~2024 / OOS 2025~)
   python -m perp_bot swing-scan [--notify]  오늘의 스윙 후보(나만 보기, 텔레그램으로도)
+  python -m perp_bot gapwatch collect|report [--notify]  표시가격 틈 수집기(주문 없음, 기록만 7일 → 결과 텔레그램)
   python -m perp_bot lab [--notify] [--offline] [--only 키,키]  전략 실험실: 매매법 30여 개를 같은 비용·규칙으로
                                           다시 검증해 결과 파일에 쌓는다(대시보드 '전략 실험실' 탭). 예약 작업이 매주 실행
 
@@ -256,6 +257,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("swing")
     sc = sub.add_parser("swing-scan")
     sc.add_argument("--notify", action="store_true")
+    gw = sub.add_parser("gapwatch")
+    gw.add_argument("what", choices=["collect", "report"])
+    gw.add_argument("--minutes", type=float, default=58)
+    gw.add_argument("--notify", action="store_true")
     lb = sub.add_parser("lab")
     lb.add_argument("--notify", action="store_true", help="판정이 바뀐 것·요약을 텔레그램으로")
     lb.add_argument("--offline", action="store_true", help="받아 둔 데이터(data/lab)로만 계산")
@@ -284,6 +289,18 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_swing()
     if args.cmd == "swing-scan":
         return cmd_swing_scan(args.notify)
+    if args.cmd == "gapwatch":
+        from . import gapwatch
+
+        tg = (lambda t: send_text(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip(), t)) \
+            if args.notify else None
+        if args.what == "collect":
+            return gapwatch.collect(args.minutes, notify=tg)
+        text = gapwatch.report()
+        print(text)
+        if tg:
+            tg(text)
+        return 0
     if args.cmd == "lab":
         return cmd_lab(args.notify, args.offline, args.only, args.out)
     if args.cmd == "control":
