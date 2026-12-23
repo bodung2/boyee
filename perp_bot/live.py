@@ -150,8 +150,13 @@ def note(st: dict, text: str) -> None:
 
 
 def set_selected(st: dict, keys: list[str]) -> None:
-    """고른 전략 목록만 바꾼다(남는 전략의 설정은 그대로, 새 전략은 기본 설정, 빠진 전략은 다음 맞추기에서 정리)."""
-    st["cfg"] = {k: st["cfg"].get(k) or default_cfg() for k in keys if multi.known(k)}
+    """고른 전략 목록만 바꾼다(남는 전략의 설정은 그대로, 새 전략은 기본 설정, 빠진 전략은 다음 맞추기에서 정리).
+    하나를 빼고 하나를 넣으면 '바꾸기'로 보고 설정(운용 금액·손절선·코인 상한)을 물려준다. 주문은 같은 맞추기에서 합쳐져 차이만 나간다."""
+    old, new = st["cfg"], [k for k in keys if multi.known(k)]
+    out, add = [k for k in old if k not in new], [k for k in new if k not in old]
+    st["cfg"] = {k: old.get(k) or default_cfg() for k in new}
+    if len(out) == len(add) == 1:
+        st["cfg"][add[0]] = dict(old[out[0]])
     st["selected"] = list(st["cfg"])
     st["last_day"] = ""
 
@@ -1558,7 +1563,7 @@ def status(st: dict, b) -> dict:
             "target": round(st.get("targets", {}).get(c, 0) * eq, 2)}
            for c, q in sorted(held.items(), key=lambda x: -abs(x[1] * mids.get(x[0], 0)))]
     cap = max_total()
-    return {"mode": mode, "live": ok, "equity": round(eq, 2), "start": st.get("start_equity"), "floor": st.get("floor"),
+    return {"mode": mode, "live": ok, "swap": True, "equity": round(eq, 2), "start": st.get("start_equity"), "floor": st.get("floor"),
             "killed": st.get("killed"), "selected": list(st["cfg"]), "last_day": st.get("last_day"),
             "asof": st.get("asof"), "btc_up": st.get("btc_up"), "positions": pos[:40],
             "gross": round(sum(abs(p["usd"]) for p in pos) / eq, 2) if eq else None,

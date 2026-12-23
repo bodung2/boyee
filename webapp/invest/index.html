@@ -194,6 +194,9 @@ const S = () => (B && B.status) || null;
 const M = () => (S() && S().multi) || null;
 const SIMS = () => (S() && S().sims) || [];
 const adopted = k => !!(M() && (M().selected || []).includes(k));
+// 한 번에 바꾸기(기본 전략끼리): PC가 지원할 때만. 나머지 기본 전략은 그대로 두고 하나만 갈아 끼운다
+const builtinOn = () => (M() && M().swap && !M().killed ? M().strategies || [] : []).filter(x => !x.lab);
+const swapList = (from, to) => builtinOn().map(x => x.key === from ? to : x.key);
 const simOf = k => SIMS().find(x => x.key === k);
 // 기본 운용 전략 = 실험실 요약(주 1회) + PC 상태(매분)를 합친 것 — 새로 생긴 전략이 일요일 전에도 보이게
 function builtins() {
@@ -451,6 +454,8 @@ function openCard(key, builtin) {
         ${adopted(key) ? `<span class="chip on">이미 자동 투자 운용 중</span>` : `<button class="btn primary" data-adoptgo="${esc(key)}">✔ 자동 투자 전략으로 채택</button>`}
         ${sim && !sim.stopped ? `<span class="chip">모의 운용 중</span>` : `<button class="btn" data-simgo="${esc(key)}">🧪 모의 운용 시작(가상 $1,000)</button>`}
       </div>
+      ${builtin && !adopted(key) && builtinOn().length ? `<div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">${builtinOn().map(x => `<button class="btn primary" data-swap="${esc(x.key)}" data-to="${esc(key)}">🔁 지금 쓰는 '${esc(x.name)}'에서 이걸로 바꾸기</button>`).join("")}</div>
+      <p class="muted small">'바꾸기'는 설정을 그대로 두고 지금 포지션과의 차이만 주문해요. '채택'은 지금 전략에 하나를 더 얹습니다.</p>` : ""}
       <p class="muted small">채택하면 🤖 자동 투자 탭의 전략 목록으로 넘어가 다음 맞추기(1~2분 안)부터 ${M() && M().live ? "<b>실제 주문</b>이 나갑니다" : "운용합니다(지금은 연습 모드)"}. 전략 손절선은 기본 35%로 잡혀요.</p>`}
     </div>`);
 }
@@ -617,6 +622,8 @@ function openSetting(key) {
     <p class="warnbox" style="margin-top:10px">코인 손절·익절은 검증 성적(손절 없이 낸 숫자)과 다르게 움직여요 — 켜면 '검증 안 된 설정'으로 표시됩니다. PC가 켜져 있을 때만 작동해요.</p>
     <p class="muted small">손절을 느슨하게(전략 손절선 %를 키우거나 코인 손절을 끄거나 넓힘) 하면 텔레그램 매매 봇으로 온 번호(/ok 숫자)로 한 번 더 확인해야 적용돼요. 조이는 변경·금액 변경은 바로 됩니다.</p>
     <div id="s_prev" class="muted small"></div>
+    ${!x.lab && builtinOn().length ? `<div class="field"><span>🔁 다른 전략으로 바꾸기<span class="muted small">설정은 그대로 두고 지금 포지션과의 차이만 주문해요.</span></span><span class="row" style="gap:6px;flex-wrap:wrap">
+      ${builtins().filter(b => !adopted(b.key)).map(b => `<button class="chip" data-swap="${esc(key)}" data-to="${esc(b.key)}">${esc(b.name)}</button>`).join("")}</span></div>` : ""}
     <div class="row" style="margin-top:12px;justify-content:space-between">
       <button class="btn danger" data-drop="${esc(key)}">자동 투자에서 빼기</button>
       <button class="btn primary" data-save="${esc(key)}">저장</button>
@@ -647,7 +654,7 @@ const numOrNull = (v, div = 1) => { v = String(v || "").trim().replace(/,/g, "")
 async function send(type, arg, confirmMsg) {
   if (busy) return;
   if (confirmMsg && !confirm(confirmMsg)) return;
-  busy = true; document.querySelectorAll("[data-bot],[data-save],[data-adoptgo],[data-simgo],[data-cmd]").forEach(b => b.disabled = true);
+  busy = true; document.querySelectorAll("[data-bot],[data-save],[data-adoptgo],[data-simgo],[data-cmd],[data-swap]").forEach(b => b.disabled = true);
   try { await api("botCommand", type, arg); toast("보냈어요. PC가 1분 안에 처리합니다(결과는 '기록'에)"); closeModal(); }
   catch (e) { toast("보내지 못했어요: " + e.message, true); }
   busy = false; loadBot();
@@ -682,6 +689,7 @@ document.addEventListener("click", e => {
       if (arg.stop_pct == null) throw new Error("전략 손절선은 비울 수 없어요");
       return send("set", arg, `${nameOf(d.save)} 설정을 저장할까요?`);
     }
+    if (d.swap) return send("strategies", swapList(d.swap, d.to), `${nameOf(d.swap)}을(를) ${nameOf(d.to)}(으)로 바꿀까요?\n운용 금액·손절선 설정은 그대로, 지금 포지션과의 차이만 주문합니다. 전략 손익은 0부터 다시 셉니다.\n${M() && M().live ? "⚠ 실거래 모드 — 실제 주문이 나갑니다." : "(지금은 연습 모드)"}`);
     if (d.drop) return send("drop", d.drop, `${nameOf(d.drop)}을(를) 자동 투자에서 뺄까요?\n이 전략 몫의 포지션은 1~2분 안에 정리됩니다.`);
     if (d.bot) {
       if (d.bot === "closeall") return send("closeall", null, "모든 포지션(전략 운용·4시간 봇)을 지금 시세로 정리하고 새 진입을 멈출까요?");

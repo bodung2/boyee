@@ -210,9 +210,15 @@ def apply(cmd: dict, st: dict, state_path: Path, c: BotConfig, prices=None, brok
         with state_lock():
             lst = live.load_state()
             keep = [k for k in lst["cfg"] if k not in multi.STRATS]       # 채택한 실험실 전략은 그대로 둔다
+            out, add = [k for k in lst["cfg"] if k not in sel + keep], [k for k in sel if k not in lst["cfg"]]
+            swap = f"{multi.info(out[0])['name']} → {multi.info(add[0])['name']}" if len(out) == len(add) == 1 else ""
             live.set_selected(lst, sel + keep)
+            if swap:
+                live.note(lst, f"전략 바꿈: {swap}(설정은 그대로)")
             live.save_state(lst)
             sel = list(lst["cfg"])
+        if swap:
+            return f"전략을 바꿨습니다: {swap}. 운용 금액·손절선 같은 설정은 그대로 두고, 1~2분 안에 지금 포지션과의 차이만 주문합니다."
         if not sel:
             return "운용할 전략을 모두 껐습니다. 다음 다시 맞추기(1분 안)에서 전략 운용 포지션을 모두 정리합니다."
         return ("운용할 전략: " + ", ".join(multi.info(k)["name"] for k in sel)

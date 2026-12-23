@@ -268,3 +268,30 @@ def test_faults_never_double_buy_and_exit_returns_to_core(tmp_path, monkeypatch,
     # 전략5가 숏이던 코인은 정리 = 숏을 다시 늘리는 주문이라, 실패하면 덜 숏인 채 다음 하루 맞추기까지 기다린다(반대로 넘치지는 않음)
     assert core - .11 <= x.v.truth.get("LINK", 0.0) <= (core + .11 if core >= 0 else core + 2.6)
     assert x.v.truth.get("ETH", 0.0) == pytest.approx(0, abs=.002)
+
+
+def test_swap_keeps_settings_and_trades_only_difference(tmp_path, monkeypatch):
+    m = {"BTC": 50000.0, "AAA": 10.0}
+    monkeypatch.setattr(live, "max_total", lambda: None)
+    monkeypatch.setattr(live, "STATE", tmp_path / "live_state.json")
+    monkeypatch.setattr(live, "account_key", lambda: "paper")
+    monkeypatch.setattr(control, "state_lock", __import__("contextlib").nullcontext)
+    P = {"strats": {k: {"weights": {"BTC": .3, "AAA": -.2}} for k in ("d15", K)}}
+    b = live.PaperBroker(tmp_path / "p.json", mids=m, cash=1000.0)
+    b.tradable = lambda: set(m)
+    st = live.load_state()
+    st["cfg"] = {"d15": {**live.default_cfg(600.0), "stop_pct": .2, "coin_cap": 500.0}, "tr_ma": live.default_cfg(0.0)}
+    live.rebalance(st, b, {"mode": "run"}, plans=P)
+    live.save_state(st)
+    held, sent = b.positions(), []
+    assert held
+    msg = control.apply({"type": "strategies", "arg": [K]}, {}, None, None)
+    assert "차이만" in msg
+    st = live.load_state()
+    assert set(st["cfg"]) == {K, "tr_ma"} and st["cfg"][K] == {**live.default_cfg(600.0), "stop_pct": .2, "coin_cap": 500.0}
+    b.order = b.reduce = lambda c, dq, cloid=None: sent.append(c) or 0.0
+    live.rebalance(st, b, {"mode": "run"}, plans=P)
+    live.reconcile(st, b, m)
+    assert not sent and b.positions() == held and "d15" not in st["book"] and st["history"][-1]["key"] == "d15"
+    live.set_selected(st, [K, "tr_ma", "regime"])                      # 그냥 더하기는 기본 설정
+    assert st["cfg"]["regime"] == live.default_cfg()
