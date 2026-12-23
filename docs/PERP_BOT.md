@@ -1,5 +1,7 @@
 # 코인 선물(perps) 추세 추종 봇
 
+> 지금까지 검증한 전략의 결론은 [STRATEGY_FINDINGS.md](STRATEGY_FINDINGS.md)에 모아 두었다.
+
 Defi App의 선물은 Hyperliquid(HIP-3) 위에서 돌아가므로, 봇은 Hyperliquid API에 직접 연결한다.
 
 > **지금은 1단계: 백테스트와 모의 운용만.** 실제 주문 기능은 없다. 모의 운용 결과를 확인한 뒤 2단계(테스트넷 → 소액 실주문)를 따로 만든다.
