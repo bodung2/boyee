@@ -2,6 +2,7 @@
 
     python -m perp_bot.lab.fetch h1       # 바이낸스 USDT 선물 전 종목 1시간 봉(약 5분)
     python -m perp_bot.lab.fetch fund     # 위 종목들의 펀딩(약 4분, h1 다음에)
+    python -m perp_bot.lab.fetch spot     # 바이낸스 USDT 현물 전 종목 1시간 봉(2017-08~)
     python -m perp_bot.lab.fetch yahoo    # 미국·한국 주식, ETF, 선물 일봉(약 1분)
 """
 # ruff: noqa: E501,E701,E702
@@ -39,7 +40,21 @@ def h1(s):
         df=df[~df.index.duplicated()].sort_index().astype("float32"); df.to_pickle(p); return s,len(df)
     except Exception as e: return s,repr(e)
 
+
+def spot(s):
+    p=o3/f"{s}.pkl"
+    if p.exists(): return s,-1
+    try:
+        ks=[k for k in ls(f"data/spot/monthly/klines/{s}/1h/",False) if k.endswith(".zip")]
+        pass
+        with ThreadPoolExecutor(8) as ex: raw=list(ex.map(lambda k:D._get(f"https://data.binance.vision/{k}"),ks))
+        fr=[D._klines_frame(D._read_zip(r)) for r in raw if r]
+        df=pd.concat(fr) if fr else pd.DataFrame(columns=D.KEEP)
+        df=df[~df.index.duplicated()].sort_index().astype("float32"); df.to_pickle(p); return s,len(df)
+    except Exception as e: return s,repr(e)
+
 o2 = D.ROOT / "fund_all"
+o3 = D.ROOT / "spot_h1"
 
 
 def fund(s):
@@ -76,15 +91,17 @@ def get(s,iv,rng):
 
 if __name__ == "__main__":
     what = sys.argv[1]
-    for p in (out, o2, R):
+    for p in (out, o2, o3, R):
         p.mkdir(parents=True, exist_ok=True)
     if what == "yahoo":
         for s in YAHOO:
             print(s, get(s, "1d", "period1=0&period2=%d" % time.time()), flush=True)
             time.sleep(.3)
     else:
-        syms = ([x.split("/")[-2] for x in ls("data/futures/um/monthly/klines/")] if what == "h1" else [p.stem for p in out.glob("*.pkl")])
+        src = {"h1": "data/futures/um/monthly/klines/", "spot": "data/spot/monthly/klines/"}
+        syms = [x.split("/")[-2] for x in ls(src[what])] if what in src else [p.stem for p in out.glob("*.pkl")]
+        syms = [s for s in syms if not re.search(r"(UP|DOWN|BULL|BEAR)USDT$", s) or s in ("JUPUSDT", "SYRUPUSDT")] if what == "spot" else syms
         with ProcessPoolExecutor(6) as ex:
-            for i, (s, n) in enumerate(ex.map(h1 if what == "h1" else fund, [s for s in syms if re.fullmatch(r"[A-Z0-9]+USDT", s)])):
+            for i, (s, n) in enumerate(ex.map({"h1": h1, "spot": spot, "fund": fund}[what], [s for s in syms if re.fullmatch(r"[A-Z0-9]+USDT", s)])):
                 if i % 100 == 0 or isinstance(n, str):
                     print(i, s, n, flush=True)

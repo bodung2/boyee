@@ -1,6 +1,7 @@
 """급락 되돌림(dip)의 운용 세부 비교: 칸 수, 익절, 지정가 진입, BTC 조건, 거래대금(하이퍼리퀴드에 있는 코인, 바이낸스 가격).
 
     python -m perp_bot.lab.dip_plan      # dip build 다음에
+    python -m perp_bot.lab.dip_plan panic   # BTC 급락 때만 사는 규칙
 출력: 건수·평균·샤프·연·낙폭은 '2020~24 / 2025~26' 순서."""
 # ruff: noqa: E501,E701,E702,F403,F405
 from .dip import *
@@ -40,7 +41,24 @@ def show(nm,sig=s0,**k):
     tr,p=sim(sig,**k); q=GRID[tr.e]<Y(2025); a,z=stat(p,Y(2020),Y(2025)),stat(p,Y(2025),Y(2027)); g=tr.assign(d=tr.e//24).groupby("d").r.agg(["sum","size"]); u=g["sum"]-tr.r.mean()*g["size"]; tt=g["sum"].sum()/np.sqrt((u**2).sum())
     yr=" ".join(f"{stat(p,Y(y),Y(y+1))[1]:+.0%}" for y in range(2020,2027))
     print(f"{nm:<26}{q.sum():4d}/{(~q).sum():4d}건 평균 {tr.r[q].mean():+.2%}/{tr.r[~q].mean():+.2%} t{tt:.1f} 사건{ep(tr)} 보유{tr.h.mean():.0f}h 샤프 {a[0]:.2f}/{z[0]:.2f} 연 {a[1]:+.0%}/{z[1]:+.0%} 낙폭 {a[2]:+.0%}/{z[2]:+.0%} | {yr}",flush=True); return tr,p
-if __name__=="__main__":
+def full(nm,sig,levs=(1,2,3,4,5),**k):
+    tr,p=show(nm,sig,**k); x=p.to_numpy()
+    print("   승률",f"{(tr.r>0).mean():.0%}","이김",f"{tr.r[tr.r>0].mean():+.1%} 짐 {tr.r[tr.r<=0].mean():+.1%} 최악",[(sy[c][:-4],str(GRID[e])[:10],round(r,2)) for e,c,r in tr.nsmallest(3,"r")[["e","c","r"]].itertuples(index=False)],"사건수/년",{y:ep(tr[GRID[tr.e].year==y]) for y in range(2020,2027)})
+    d=p.resample("D").sum(); t=d.nlargest(10); print("   최고10일 빼면 연",f"{(d.sum()-t.sum())/len(d)*365:+.0%}","돈이 들어가 있는 시간",f"{(p!=0).mean():.0%}")
+    for L_ in levs:
+        eq=np.cumprod(np.maximum(1+L_*x,0)); print(f"   {L_}배 복리 연 {eq[-1]**(1/6.92)-1:+.0%} 낙폭 {(eq/np.maximum.accumulate(eq)-1).min():.0%} | "+" ".join(f"{eq[GRID.year==y][-1]/eq[GRID.year==y][0]-1:+.0%}" for y in range(2020,2027)))
+    return tr,p
+def panic():
+    "BTC가 하루 4% 넘게 빠진 때만 사는 규칙(5-11)과 비교 대상"
+    A={"rsi14":("<",30),"atr":(">",.0229)}
+    sa=signals(P,A); c=b24[sa[0]]<-.04; sa=tuple(x[c] for x in sa); sh_=tuple(x[hl[sa[1]]] for x in sa)
+    full("A 전종목 48h 익절5",sa,hold=48,tp=.05); full("A 하이퍼 48h 익절5",sh_,hold=48,tp=.05); full("A 하이퍼 72h 익절20",sh_,hold=72,tp=.2)
+    for nm,k in (("A 하이퍼 48h 익절10",dict(hold=48,tp=.1)),("A 하이퍼 72h 익절20",dict(hold=72,tp=.2)),("A 하이퍼 5칸",dict(hold=48,tp=.05,K=5)),("A 하이퍼 20칸",dict(hold=48,tp=.05,K=20)),("A 하이퍼 익절10 5칸",dict(hold=48,tp=.1,K=5))): show(nm,sh_,**k)
+    g=signals(P,A|{"rsi14":(">",40)}); c=b24[g[0]]<-.04; q=np.random.default_rng(0).random(len(c))<.1; g=tuple(x[c&q] for x in g); show("비교: BTC 폭락 중 RSI 40↑",g,hold=48,tp=.05)
+    g=signals(P,A); c=(b24[g[0]]>=-.02); show("비교: BTC 안 빠진 날 RSI<30",tuple(x[c] for x in g),hold=48,tp=.05)
+    i=np.flatnonzero((R14[:,b]<30)&(b24<-.04)); show("비교: BTC만 사기",(i,np.full(len(i),b),np.zeros(len(i))),hold=48,tp=.05,K=1)
+if __name__=="__main__" and "panic" in __import__("sys").argv: panic()
+elif __name__=="__main__":
     F=lambda th:tuple(x[b24[s0[0]]<th] for x in s0)
     show("기본(하이퍼 10칸)")
     for th in (.02,0,-.02,-.04,-.06): show(f"BTC 24시간<{th:+.0%}",F(th))

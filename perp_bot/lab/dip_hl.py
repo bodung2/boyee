@@ -2,6 +2,7 @@
 
     python -m perp_bot.lab.dip_hl fetch   # 약 20분(API 한도 때문에 천천히)
     python -m perp_bot.lab.dip_hl
+    python -m perp_bot.lab.dip_hl panic   # RSI<30·BTC 24시간 −4% 아래(5-11)
 """
 # ruff: noqa: E501,E701,E702
 import glob
@@ -46,7 +47,7 @@ def main():
         if len(d)<400: continue
         d=d.reindex(pd.date_range(d.index[0],d.index[-1],freq="h")); r=d.c.ffill().pct_change()
         q=(d.v*d.c).fillna(0); dv=q.rolling(168,min_periods=100).mean()*24
-        ok=(_rsi(d.c.ffill(),14)<25)&(r.rolling(168,min_periods=100).std()>.0229)
+        ok=(_rsi(d.c.ffill(),14)<(30 if "panic" in sys.argv else 25))&(r.rolling(168,min_periods=100).std()>.0229)
         px[k]=d; zc=r/r.rolling(168,min_periods=100).std()
         r24=d.c.ffill().pct_change(24)/(r.rolling(168,min_periods=100).std()*24**.5)
         for i in np.flatnonzero(ok.to_numpy()): ev.append((d.index[i],k,dv.iloc[i],r24.iloc[i],i))
@@ -66,6 +67,12 @@ def main():
                 else: n=hold; r=w.o.ffill().iloc[-1]/p-1-2*c
                 busy[x.k]=t+pd.Timedelta(hours=n); ends.append(busy[x.k]); o.append((t,x.k,r,n,w.l.iloc[:n].min()/p-1))
         return pd.DataFrame(o,columns=["t","k","r","n","lo"])
+    if "panic" in sys.argv:
+        E["b"]=px["BTC"].c.pct_change(24).reindex(E.t).to_numpy()
+        for th in (0,3e5,1e6):
+            for h,t in ((48,.05),(48,.1),(72,.2)):
+                o=sim(E[(E.dv>=th)&(E.b<-.04)],10,t,1,h); print(f"HL 거래대금≥{th/1e6}백만 {h}시간 익절{t}: {len(o)}건 {o.t.dt.date.nunique()}일 평균 {o.r.mean():+.2%} 승 {(o.r>0).mean():.0%} 월 {o.groupby(o.t.dt.month).r.agg(['size','mean']).round(3).T.to_dict('list')}")
+        return
     for th in (0,3e5,1e6,5e6):
         e=E[E.dv>=th]
         for tp in (None,.1):
