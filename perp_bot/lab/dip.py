@@ -20,7 +20,7 @@ import pandas as pd
 from .mine import H1, MIN_LIQ, OUT, T0, T3, btc, features, fund, load, side_cost
 
 GRID = pd.date_range(T0, T3, freq="h", inclusive="left")
-KEYS = ("rsi14", "rsi3", "z20", "r1", "r24", "r168", "atr", "vol1", "tb24", "f1", "liq", "open", "low", "cf")
+KEYS = ("rsi14", "rsi3", "z20", "r1", "r24", "r168", "atr", "vol1", "tb24", "f1", "liq", "open", "high", "low", "cf")
 
 
 def _one(s):
@@ -28,7 +28,7 @@ def _one(s):
     if df is None:
         return None
     x = features(s, df, _B)
-    x["open"], x["low"], x["cf"] = df["open"], df["low"], fund(s, df.index).cumsum()
+    x["open"], x["high"], x["low"], x["cf"] = df["open"], df["high"], df["low"], fund(s, df.index).cumsum()
     x.loc[x.index[:168], "liq"] = np.nan
     return s, x[list(KEYS)].reindex(GRID).to_numpy("f4")
 
