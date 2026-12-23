@@ -7,6 +7,9 @@
   python -m perp_bot gapwatch collect [--minutes 58]   몇 초마다 기록(예약 작업이 매시간 58분씩, 7일 뒤 스스로 멈춤)
   python -m perp_bot gapwatch report [--notify]        지금까지 모은 자료로 결과 보기(텔레그램으로도)
 
+- 기준가 분석: 기준가(oracle)는 바이낸스·OKX·바이비트 등 여러 거래소 현물 가격을 묶은 값이다. 하이퍼리퀴드에서 실제로
+  사고팔 수 있는 값이 기준가보다 문턱 넘게 뒤처지면(기준가 > 매도가 → 롱, 기준가 < 매수가 → 숏) 같은 방식으로
+  체결·정리해 '여러 거래소가 먼저 움직이면 하이퍼리퀴드가 따라오는가'를 잰다.
 - 결과 요약(summary.json)은 수집이 한 번(58분) 끝날 때마다 새로 쓰고, 봇 관리자가 1분마다 올리는 상태에 실어
   투자 웹앱 🧪 전략 실험실 탭에 보여 준다. 원본 기록은 처음 한 번만 읽어 누적 집계(stats.json)에 더한다(7일치를 매번 다시 읽지 않게).
 
@@ -130,7 +133,8 @@ def load(files=None) -> dict[str, list[tuple]]:
         try:
             with gzip.open(p, "rt") as f:
                 for r in csv.DictReader(f):
-                    by[r["coin"]].append((float(r["ts"]), float(r["mark"]), float(r["mid"]), float(r["bid"]), float(r["ask"])))
+                    by[r["coin"]].append((float(r["ts"]), float(r["mark"]), float(r["mid"]), float(r["bid"]), float(r["ask"]),
+                                          float(r["oracle"])))
         except (OSError, EOFError, ValueError):
             continue                                    # 쓰다 끊긴 파일은 건너뜀
     for v in by.values():
@@ -138,12 +142,15 @@ def load(files=None) -> dict[str, list[tuple]]:
     return by
 
 
-def events(by: dict, th: float, lag: int = 1):
-    """(코인, 방향, 그때 표시가격 기준 '장부상' 수익, {정리 단계: 수수료 뺀 실제 수익}). 기록 사이가 15초 넘게 비면 끊긴 것으로 본다."""
+def events(by: dict, th: float, lag: int = 1, ref: str = "mark"):
+    """(코인, 방향, 그때 기준 가격으로 본 '장부상' 수익, {정리 단계: 수수료 뺀 실제 수익}). 기록 사이가 15초 넘게 비면 끊긴 것으로 본다.
+    ref="mark"면 표시가격, "oracle"이면 여러 거래소 현물을 묶은 기준가와의 틈을 본다."""
     out = []
     for coin, v in by.items():
         prev = 0
-        for i, (ts, mark, mid, bid, ask) in enumerate(v):
+        for i, (ts, mark, mid, bid, ask, *rest) in enumerate(v):
+            if ref == "oracle":
+                mark = rest[0] if rest else mid
             side = 1 if (mark - ask) / ask > th else -1 if (bid - mark) / bid > th else 0
             if side and side != prev and i + lag + max(STEPS) < len(v) and v[i + lag][0] - ts < 15:
                 e = v[i + lag]
@@ -161,10 +168,17 @@ def events(by: dict, th: float, lag: int = 1):
     return out
 
 
-def _empty() -> dict:
-    return {"files": [], "rows": 0, "coins": [], "first": None, "last": None, "seconds": 0.0,
-            "th": {str(th): {"n": 0, "paper": 0.0, "steps": {str(k): [0, 0.0, 0] for k in STEPS}} for th in THRESH},
+VERSION = 2          # 집계 형식이 바뀌면 올린다 → 원본 기록을 처음부터 다시 집계
+
+
+def _part() -> dict:
+    return {"th": {str(th): {"n": 0, "paper": 0.0, "steps": {str(k): [0, 0.0, 0] for k in STEPS}} for th in THRESH},
             "coin10": {}}
+
+
+def _empty() -> dict:
+    return {"v": VERSION, "files": [], "rows": 0, "coins": [], "first": None, "last": None, "seconds": 0.0,
+            "mark": _part(), "oracle": _part()}
 
 
 def add(st: dict, by: dict) -> dict:
@@ -177,18 +191,23 @@ def add(st: dict, by: dict) -> dict:
     st["first"] = min(ts) if st["first"] is None else min(st["first"], min(ts))
     st["last"] = max(ts) if st["last"] is None else max(st["last"], max(ts))
     st["seconds"] += max(ts) - min(ts)
+    for ref in ("mark", "oracle"):
+        _add_part(st[ref], by, ref)
+    return st
+
+
+def _add_part(part: dict, by: dict, ref: str):
     for th in THRESH:
-        a = st["th"][str(th)]
-        for coin, side, paper, res in events(by, th):
+        a = part["th"][str(th)]
+        for coin, side, paper, res in events(by, th, ref=ref):
             a["n"] += 1
             a["paper"] += paper
             for k, r in res.items():
                 c = a["steps"][str(k)]
                 c[0] += 1; c[1] += r; c[2] += r > 0
             if th == 0.001 and 10 in res:
-                c = st["coin10"].setdefault(coin, [0, 0.0])
+                c = part["coin10"].setdefault(coin, [0, 0.0])
                 c[0] += 1; c[1] += res[10]
-    return st
 
 
 def _groups(files):
@@ -207,6 +226,8 @@ def update() -> dict:
     path = DIR / "stats.json"
     try:
         st = json.loads(path.read_text())
+        if st.get("v") != VERSION:
+            st = _empty()
     except (OSError, ValueError):
         st = _empty()
     done = set(st["files"])
@@ -224,12 +245,10 @@ def _secs(k: int) -> str:
     return f"{k * EVERY:g}초" if k * EVERY < 60 else f"{k * EVERY / 60:g}분"
 
 
-def summary(st: dict) -> dict:
-    """웹앱 실험실 탭용 짧은 요약(숫자만, 주소·키 없음)."""
-    hours = st["seconds"] / 3600
+def _section(part: dict, hours: float, what: str) -> dict:
     rows, best = [], None
     for th in THRESH:
-        a = st["th"][str(th)]
+        a = part["th"][str(th)]
         cells = []
         for k in STEPS:
             n, tot, win = a["steps"][str(k)]
@@ -239,9 +258,9 @@ def summary(st: dict) -> dict:
                 best = {"th": th, "label": _secs(k), "avg": m, "n": n}
         rows.append({"th": th, "n": a["n"], "per_day": a["n"] / (hours / 24) if hours >= 24 else None,   # 하루 안 된 자료로 늘려 말하지 않게
                      "paper": a["paper"] / a["n"] if a["n"] else None, "cells": cells})
-    top = sorted(st["coin10"].items(), key=lambda x: -x[1][0])[:5]
+    top = sorted(part["coin10"].items(), key=lambda x: -x[1][0])[:5]
     if best is None:
-        verdict, tone = "아직 틈이 0.05%를 넘었다가 정리까지 지켜본 경우가 없어요. 자료를 더 모아야 해요.", "wait"
+        verdict, tone = f"아직 {what}이 0.05%를 넘었다가 정리까지 지켜본 경우가 없어요. 자료를 더 모아야 해요.", "wait"
     elif hours < 72:
         verdict, tone = (f"아직 {hours:.0f}시간치라" if hours >= 1 else "아직 1시간도 안 돼서") + " 판단하기 일러요(3일 이상 모은 뒤에 보세요).", "wait"
     elif best["avg"] > 0:
@@ -249,12 +268,18 @@ def summary(st: dict) -> dict:
                          "더 모아 확인해야 해요."), "good"
     else:
         verdict, tone = "어떤 조합도 수수료를 빼면 플러스가 아니었어요. 이 방식은 접는 게 맞아요.", "bad"
+    return {"table": rows, "best": best, "verdict": verdict, "tone": tone,
+            "top": [{"coin": c, "n": n, "avg": tot / n} for c, (n, tot) in top]}
+
+
+def summary(st: dict) -> dict:
+    """웹앱 실험실 탭용 짧은 요약(숫자만, 주소·키 없음). 위쪽은 표시가격 틈, oracle은 여러 거래소 기준가와의 틈."""
+    hours = st["seconds"] / 3600
     start = started()
     return {"updated": datetime.now(timezone.utc).isoformat(timespec="minutes"), "hours": round(hours, 1),
             "days_goal": DAYS, "started": start.isoformat() if start else None, "done": finished(),
             "rows": st["rows"], "coins": len(st["coins"]), "every": EVERY, "fee": 2 * TAKER,
-            "table": rows, "best": best, "verdict": verdict, "tone": tone,
-            "top": [{"coin": c, "n": n, "avg": tot / n} for c, (n, tot) in top]}
+            **_section(st["mark"], hours, "표시가격 틈"), "oracle": _section(st["oracle"], hours, "기준가와의 틈")}
 
 
 def read_summary() -> dict | None:
@@ -264,22 +289,28 @@ def read_summary() -> dict | None:
         return None
 
 
+def _report_part(sec: dict, title: str) -> list[str]:
+    lines = [title]
+    for r in sec["table"]:
+        if not r["n"]:
+            lines.append(f"• 틈 {r['th']:.2%} 이상: 0번")
+            continue
+        lines.append(f"• 틈 {r['th']:.2%} 이상: {r['n']}번" + (f"(하루 {r['per_day']:.0f}번)" if r["per_day"] else "") + f" · 장부상 {r['paper']:+.3%}")
+        lines.append("   " + " · ".join(f"{c['label']} {c['avg']:+.3%}({c['win']:.0%})" for c in r["cells"] if c["n"]))
+    if sec["top"]:
+        lines.append("틈 0.10% 이상이 잦은 코인(30초 뒤 평균): " + ", ".join(f"{t['coin']} {t['n']}번 {t['avg']:+.3%}" for t in sec["top"]))
+    b = sec["best"]
+    lines.append("→ " + sec["verdict"] + (f" 지금까지 가장 좋은 조합: 틈 {b['th']:.2%}·{b['label']} 뒤 평균 {b['avg']:+.3%}({b['n']}번)." if b else ""))
+    return lines
+
+
 def report() -> str:
     st = update()
     s = summary(st)
     if not st["rows"]:
         return "표시가격 틈 수집: 아직 모은 자료가 없습니다."
     lines = [f"📏 표시가격 틈 수집 결과(주문 없음, 기록만) — {s['hours']:.1f}시간 · 코인 {s['coins']}개 · 기록 {s['rows']:,}줄",
-             f"체결: 틈을 본 다음 기록(약 {EVERY:g}초 뒤) impact 가격 · 왕복 수수료 {2 * TAKER:.2%} 뺌",
-             "정리 시점별 평균 실제 수익(승률) — 장부상 수익은 진입 순간 표시가격 기준"]
-    for r in s["table"]:
-        if not r["n"]:
-            lines.append(f"• 틈 {r['th']:.2%} 이상: 0번")
-            continue
-        lines.append(f"• 틈 {r['th']:.2%} 이상: {r['n']}번" + (f"(하루 {r['per_day']:.0f}번)" if r["per_day"] else "") + f" · 장부상 {r['paper']:+.3%}")
-        lines.append("   " + " · ".join(f"{c['label']} {c['avg']:+.3%}({c['win']:.0%})" for c in r["cells"] if c["n"]))
-    if s["top"]:
-        lines.append("틈 0.10% 이상이 잦은 코인(30초 뒤 평균): " + ", ".join(f"{t['coin']} {t['n']}번 {t['avg']:+.3%}" for t in s["top"]))
-    b = s["best"]
-    lines.append("→ " + s["verdict"] + (f" 지금까지 가장 좋은 조합: 틈 {b['th']:.2%}·{b['label']} 뒤 평균 {b['avg']:+.3%}({b['n']}번)." if b else ""))
+             f"체결: 틈을 본 다음 기록(약 {EVERY:g}초 뒤) impact 가격 · 왕복 수수료 {2 * TAKER:.2%} 뺌 · 정리 시점별 평균 실제 수익(승률)"]
+    lines += _report_part(s, "① 표시가격과의 틈(장부상 = 진입 순간 표시가격 기준)")
+    lines += [""] + _report_part(s["oracle"], "② 여러 거래소 기준가와의 틈(하이퍼리퀴드가 뒤처졌을 때 따라오나 · 장부상 = 기준가 기준)")
     return "\n".join(lines)

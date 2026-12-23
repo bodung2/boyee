@@ -54,9 +54,35 @@ def test_update_reads_each_file_once_and_writes_summary(tmp_path, monkeypatch):
     rows = [(i * 3.0, "AAA", 100.3 if i == 5 else 100.0, 100.0, 100.0, 99.99, 100.01) for i in range(130)]
     _write(tmp_path, rows)
     st = G.update()
-    n = st["th"]["0.002"]["n"]
+    n = st["mark"]["th"]["0.002"]["n"]
     assert n == 1 and st["rows"] == 130
     st = G.update()
-    assert st["th"]["0.002"]["n"] == n and st["rows"] == 130
+    assert st["mark"]["th"]["0.002"]["n"] == n and st["rows"] == 130
     s = G.read_summary()
     assert s["tone"] == "wait" and s["best"]["avg"] < 0 and [r["th"] for r in s["table"]] == list(G.THRESH)
+
+
+def test_oracle_lead_counts_when_hyperliquid_lags(tmp_path, monkeypatch):
+    """기준가(여러 거래소)가 매도가보다 0.3% 높으면 롱. 하이퍼리퀴드가 따라 오르면 실제 수익이 플러스."""
+    monkeypatch.setattr(G, "DIR", tmp_path)
+    rows = []
+    for i in range(130):
+        px = 100.0 if i < 7 else 100.5                    # 2기록 뒤부터 따라 오름
+        oracle = 100.3 if i >= 5 else 100.0
+        rows.append((i * 3.0, "AAA", px, px, oracle, px - 0.01, px + 0.01))
+    _write(tmp_path, rows)
+    by = G.load()
+    assert G.events(by, 0.002) == []                        # 표시가격 틈은 없음
+    ev = G.events(by, 0.002, ref="oracle")
+    assert len(ev) == 1 and ev[0][1] == 1 and ev[0][3][10] > 0
+    G.update()
+    s = G.read_summary()
+    assert s["oracle"]["best"]["avg"] > 0 and s["best"] is None
+
+
+def test_old_stats_format_is_rebuilt(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "DIR", tmp_path)
+    _write(tmp_path, [(i * 3.0, "AAA", 100.0, 100.0, 100.0, 99.99, 100.01) for i in range(130)])
+    (tmp_path / "stats.json").write_text('{"files": ["20261223_000000.csv.gz"], "rows": 130, "th": {}, "coin10": {}}')
+    st = G.update()
+    assert st["v"] == G.VERSION and st["rows"] == 130 and "oracle" in st
