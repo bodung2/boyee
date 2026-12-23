@@ -2,7 +2,7 @@
 
     python -m perp_bot.lab.dip_hl fetch   # 약 20분(API 한도 때문에 천천히)
     python -m perp_bot.lab.dip_hl
-    python -m perp_bot.lab.dip_hl panic   # RSI<30·BTC 24시간 −4% 아래(5-11)
+    python -m perp_bot.lab.dip_hl panic   # RSI<30·BTC 24시간 −4% 아래(5-15)
 """
 # ruff: noqa: E501,E701,E702
 import glob

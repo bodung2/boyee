@@ -49,7 +49,7 @@ def full(nm,sig,levs=(1,2,3,4,5),**k):
         eq=np.cumprod(np.maximum(1+L_*x,0)); print(f"   {L_}배 복리 연 {eq[-1]**(1/6.92)-1:+.0%} 낙폭 {(eq/np.maximum.accumulate(eq)-1).min():.0%} | "+" ".join(f"{eq[GRID.year==y][-1]/eq[GRID.year==y][0]-1:+.0%}" for y in range(2020,2027)))
     return tr,p
 def panic():
-    "BTC가 하루 4% 넘게 빠진 때만 사는 규칙(5-11)과 비교 대상"
+    "BTC가 하루 4% 넘게 빠진 때만 사는 규칙(5-15)과 비교 대상"
     A={"rsi14":("<",30),"atr":(">",.0229)}
     sa=signals(P,A); c=b24[sa[0]]<-.04; sa=tuple(x[c] for x in sa); sh_=tuple(x[hl[sa[1]]] for x in sa)
     full("A 전종목 48h 익절5",sa,hold=48,tp=.05); full("A 하이퍼 48h 익절5",sh_,hold=48,tp=.05); full("A 하이퍼 72h 익절20",sh_,hold=72,tp=.2)
