@@ -34,7 +34,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import hl, live, multi, paper
+from . import dip, hl, live, multi, paper
 from .config import BotConfig
 
 log = logging.getLogger(__name__)
@@ -583,6 +583,8 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                     if not live.kill_check(lst, broker, eq):
                         live.guard(lst, broker, bm)
                 live.reconcile(lst, broker, bm)      # 정지·멈춤 중에도 정리 중인 잔여는 매 분 확인
+                if bm is not None and not lst.get("killed"):
+                    dip.step(lst, broker, st, bm, None, live.now())       # 전략6: 되돌림 익절·72시간 정리
                 live.save_state(lst)
             if eq is None:
                 raise RuntimeError("잔고·시세 조회 실패 — 이번 분은 다시 맞추기·기록을 건너뜀")
@@ -626,6 +628,12 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                         live.save_state(lst)
                 except Exception as e:  # noqa: BLE001
                     log.warning("화면용 오늘 상태 계산 실패(1시간 뒤 다시): %s", e)
+            sig = _dip_signal(lst, st.get("mode", "run"))        # 전략6: 정시 신호(BTC가 급락 중이면 1~2분 걸려 잠금 밖에서)
+            if sig:
+                with state_lock():
+                    lst = live.load_state()
+                    dip.step(lst, broker, st, broker.mids(), sig, live.now())
+                    live.save_state(lst)
             with state_lock():
                 lst = live.load_state()
                 live.record(lst, broker.equity())
@@ -643,13 +651,38 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
             due = live.sims_due()
             if due and (plans is None or any(k not in plans["strats"] for k in due)):
                 plans = multi.plans(due, ctx) if ctx is not None else _plans(due)
+            sig = None
+            for k in live.sim_keys():
+                sig = sig or (_dip_signal(live._sim_state(k)) if k in dip.KEYS else None)
             with state_lock():
-                msgs = live.sims_tick(sm, plans if due else None)
+                msgs = live.sims_tick(sm, plans if due else None, sig)
             if notify:
                 for t in msgs:
                     notify(t)
     except Exception as e:  # noqa: BLE001
         log.warning("모의 운용 실패: %s", e)
+
+
+_DIP: dict = {}
+
+
+def _dip_signal(lst: dict, mode: str = "run") -> dict | None:
+    """이번 정시의 폭락 되돌림 신호(한 시간에 한 번만 받아 둔다). 볼 필요가 없거나 자료를 못 받으면 None(다음 분에 다시)."""
+    t = live.now()
+    if not dip.need(lst, t, mode):
+        return None
+    hour = t.replace(minute=0, second=0, microsecond=0).isoformat()
+    if _DIP.get("hour") != hour:
+        try:
+            sig = dip.scan(t)
+        except Exception as e:  # noqa: BLE001
+            log.warning("폭락 되돌림 신호 받기 실패(다음 분에 다시): %s", e)
+            return None
+        _DIP.clear()
+        _DIP.update(sig)
+        if sig["coins"] or sig["bad"]:
+            log.info("폭락 되돌림 신호: %s", sig)
+    return dict(_DIP)
 
 
 def _plans(keys):
