@@ -25,6 +25,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
+from . import dip
 from .lab import strategies as S
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ STRATS = {s.key: s for s in [
     Strat("d15", "전략5 D 자동 전환 · 상위 15개 · 코인당 30%",
           "전략4의 8개 매매법 + 저변동성 롱숏. 매주 월요일 BTC가 100일 평균 위면 거래대금 상위 15개만, 아니면 전체에서 고르고, "
           "코인 하나는 전략 가치의 30%까지. 약세장에 오르는 코인이 30% 이상이면 눌림목 50%·펀딩 30%·저변동성 20%. 롱·숏 모두(Codex 확정안)."),
+    Strat("d15_dip", "전략6 전략5 + 폭락 되돌림 50%",
+          "전략5를 그대로 돌리면서, BTC가 하루 4% 넘게 빠진 때만 급락한 변동성 큰 코인을 전략 가치의 최대 50%까지 더 산다(한 코인 5%, "
+          "+20%에 팔거나 72시간 뒤 정리). 전략5가 들어 있으니 전략5와 함께 고르지 말고 바꿔서 쓴다."),
 ]}
 MV = {"look": 180, "shrink": 0.5, "cap": 0.5, "every": 7}
 DEFAULT = ("regime",)
@@ -71,6 +75,8 @@ PART_TEXT = {
     "sw_pullback": ("RSI 30", "추세가 강한 코인이 잠깐 눌리면(3일 RSI 30 미만) 롱, 반등(RSI 70 초과)하거나 10일 지나면 정리. 하락 추세는 반대로 숏"),
     "sw_ndown": ("2일", "상승 추세 코인이 이틀 연속 내리면 롱, 5일 평균 위로 오거나 10일 지나면 정리. 하락 추세는 반대"),
     "low": ("20일", "매주 월요일 지난 20일 하루 수익 변동(표준편차)이 가장 작은 20%는 롱, 가장 큰 20%는 숏(덜 흔들리는 코인이 오래 버팀)"),
+    "dip": ("1시간 봉", "BTC가 24시간 4% 넘게 빠졌을 때, 1시간 RSI14가 30 미만이고 변동성(168시간 표준편차)이 2.29% 이상인 코인을 많이 빠진 것부터 롱. "
+            "+20%면 팔고, 아니면 72시간 뒤 정리. 손절 없음"),
     "fd_xs": ("3일", "매주 최근 3일 펀딩비가 가장 낮은 20%는 롱, 가장 높은 20%는 숏(쏠림 반대 + 펀딩 차이 받기)"),
 }
 _SIZING = ["묶음 안 매매법은 '같은 위험'으로 나눈다: 최근 90일 덜 흔들린 매매법에 돈을 더, 많이 흔들린 매매법엔 덜.",
@@ -120,7 +126,19 @@ EXPLAIN = {
 }
 
 
-PART_NAME = {"low": "저변동성 롱숏"}
+EXPLAIN["d15_dip"] = {
+    "how": [*EXPLAIN["d15"]["how"][:3],
+            "여기에 '폭락 되돌림'을 얹는다: 매시 정각 BTC가 24시간 4% 넘게 빠졌는지 보고, 그럴 때만 급락한 코인을 산다. 평소에는 전략5와 똑같다.",
+            "두 몫을 코인마다 더해 한 번에 주문한다. 전략5가 숏인 코인에 되돌림 신호가 나면 그만큼 상쇄된다.",
+            "왜: 바이낸스 2020-07~2026-11에서 전략5만 연 +69%·낙폭 −39% → 50% 얹으면 연 +113%·낙폭 −29%(되돌림 이익이 절반이면 연 +89%·−34%, "
+            "0이면 연 +67%·−42%). 대신 폭락 당일 손실이 커진다(2021-05-19 하루 −17%)."],
+    "groups": [*EXPLAIN["d15"]["groups"], {"when": "BTC가 24시간 4% 넘게 빠진 때만(위 묶음에 더해)", "keys": ["dip"]}],
+    "sizing": [*EXPLAIN["d15"]["sizing"],
+               "폭락 되돌림은 전략 가치의 50%를 10칸으로 나눠 한 칸 5%. 한 칸이 10달러는 되어야 하므로 운용 금액이 210달러쯤은 있어야 산다.",
+               "PC가 꺼져 있으면 되돌림 진입·익절·72시간 정리가 켜질 때까지 멈춘다(놓친 신호는 건너뜀)."],
+    "guard": _GUARD}
+
+PART_NAME = {"low": "저변동성 롱숏", "dip": "폭락 되돌림"}
 
 
 def explain(key: str) -> dict | None:
@@ -279,7 +297,7 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
 
 
 PART_SHORT = {"tr_tsmom": "모멘텀", "tr_ma": "이평 교차", "pt_alligator": "앨리게이터", "xs_mom_long": "강한 코인",
-              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성"}
+              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성", "dip": "폭락 되돌림"}
 
 
 def why(contrib: dict, target: pd.Series, min_share: float = 0.1) -> dict:
@@ -331,7 +349,7 @@ def targets(selected, ctx) -> dict:
     btc = ctx.bars("1d", ["BTC"])["BTC"]["close"]
     out, total = {}, None
     for key in STRATS:
-        p = _d15(ctx, key in selected) if key == "d15" else plan(key, R, W, btc)
+        p = _d15(ctx, key in selected, key) if key in ("d15", *dip.KEYS) else plan(key, R, W, btc)
         out[key] = {"name": STRATS[key].name, "stats": stats(p["ret"])}
         if key in selected:
             t = p["target"].iloc[-1]
@@ -404,9 +422,10 @@ def lab_params(key: str) -> dict:
     return {s.key: s for s in S.SPECS}[key].grid[0]
 
 
-def _d15(ctx, live: bool) -> dict:
+def _d15(ctx, live: bool, key: str = "d15") -> dict:
     """전략5(perp_bot/dfinal.py). 실제로 고른 전략이면 수집 장애 검사를 켠다(장애면 예외 → 오늘 주문 안 함).
-    고르지 않았으면 성적 표시용이라 실패해도 빈 결과."""
+    고르지 않았으면 성적 표시용이라 실패해도 빈 결과.
+    전략6은 목표가 전략5와 같고(되돌림 몫은 live.py가 매시간 더함) 성적에만 되돌림 기록을 더한다."""
     from . import dfinal
     try:
         p = dfinal.plan(ctx, guard=live)
@@ -416,7 +435,8 @@ def _d15(ctx, live: bool) -> dict:
         if live:
             raise
         return {"ret": pd.Series(dtype=float), "target": pd.DataFrame()}
-    return {"ret": p["ret"], "target": p["target"], "mix": p["mix"], "state": p.get("state"), "why": p.get("why", {})}
+    ret = dip.with_dip(p["ret"]) if key in dip.KEYS else p["ret"]
+    return {"ret": ret, "target": p["target"], "mix": p["mix"], "state": p.get("state"), "why": p.get("why", {})}
 
 
 def plans(keys, ctx) -> dict:
@@ -448,10 +468,12 @@ def _plans(keys, ctx, guard: bool = True) -> dict:
     R, W = parts(ctx)
     btc = ctx.bars("1d", ["BTC"])["BTC"]["close"]
     sp = {s.key: s for s in S.SPECS}
-    out = {}
+    out, d5 = {}, None
     for key in list(STRATS) + [k for k in keys if k not in STRATS]:
-        if key == "d15":
-            p = _d15(ctx, guard and key in keys)
+        if key in ("d15", *dip.KEYS):
+            if d5 is None:
+                d5 = _d15(ctx, guard and any(k in keys for k in ("d15", *dip.KEYS)))
+            p = d5 if key == "d15" else {**d5, "ret": dip.with_dip(d5["ret"])}
         elif key in STRATS:
             p = plan(key, R, W, btc)
         else:
@@ -464,7 +486,7 @@ def _plans(keys, ctx, guard: bool = True) -> dict:
         t = p["target"].iloc[-1] if len(p["target"]) else pd.Series(dtype=float)
         t = t[(t != 0) & t.notna()]
         # 주문에 쓰는 비중은 반올림·작은 값 버리기 없이 그대로(화면 표시만 반올림) — 검증 코드도 같은 값을 쓴다
-        out[key] = {**info(key), "stats": stats(p["ret"]), "mix": p.get("mix", {}), "state": p.get("state"),
+        out[key] = {**info(key), "stats": {k: v for k, v in stats(p["ret"]).items() if k != "last30" or key not in dip.KEYS}, "mix": p.get("mix", {}), "state": p.get("state"),
                     "why": {ALIAS.get(c, c): v for c, v in (p.get("why") or {}).items()},
                     "gross": round(float(t.abs().sum()), 3),
                     "weights": {ALIAS.get(c, c): float(v) for c, v in t.items()}}

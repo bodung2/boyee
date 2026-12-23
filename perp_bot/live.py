@@ -35,7 +35,7 @@ from pathlib import Path
 
 from naver_autopost.config import ROOT as _ROOT, _load_dotenv
 
-from . import hl, multi, order_engine
+from . import dip, hl, multi, order_engine
 from .order_store import LIVE_PHASES, LedgerError
 
 # 어디서 불러도(python -c 등) 같은 .env를 본다 — 안 읽으면 '연습'으로 보고 실전 장부를 연습으로 바꿔 버린다
@@ -150,8 +150,13 @@ def note(st: dict, text: str) -> None:
 
 
 def set_selected(st: dict, keys: list[str]) -> None:
-    """고른 전략 목록만 바꾼다(남는 전략의 설정은 그대로, 새 전략은 기본 설정, 빠진 전략은 다음 맞추기에서 정리)."""
-    st["cfg"] = {k: st["cfg"].get(k) or default_cfg() for k in keys if multi.known(k)}
+    """고른 전략 목록만 바꾼다(남는 전략의 설정은 그대로, 새 전략은 기본 설정, 빠진 전략은 다음 맞추기에서 정리).
+    하나를 빼고 하나를 넣으면 '바꾸기'로 보고 설정(운용 금액·손절선·코인 상한)을 물려준다. 주문은 같은 맞추기에서 합쳐져 차이만 나간다."""
+    old, new = st["cfg"], [k for k in keys if multi.known(k)]
+    out, add = [k for k in old if k not in new], [k for k in new if k not in old]
+    st["cfg"] = {k: old.get(k) or default_cfg() for k in new}
+    if len(out) == len(add) == 1:
+        st["cfg"][add[0]] = dict(old[out[0]])
     st["selected"] = list(st["cfg"])
     st["last_day"] = ""
 
@@ -624,6 +629,7 @@ def to_exit(st: dict, bk: dict, coins, why: str) -> list[str]:
     moved = []
     ex = bk.setdefault("exit", {})
     for c in list(coins):
+        (bk.get("dip") or {}).pop(c, None)         # 되돌림 몫(전략6)도 같이 끝난다
         h = (bk.get("hold") or {}).pop(c, None)
         if not h or not h.get("qty"):
             continue
@@ -720,6 +726,8 @@ def start_flatten(st: dict, why: str, cmd_id: str | None = None) -> str | None:
     order_engine._crash("flatten")
     st["flatten"] = st.get("flatten") or why
     for bk in st.get("book", {}).values():
+        if bk.get("dip"):
+            bk["dip"] = {}
         to_exit(st, bk, list(bk.get("hold") or {}), why)
     note(st, f"{why} — 전부 정리 시작(거래소에서 0이 확인될 때까지 계속 추적)")
     return None
@@ -1154,7 +1162,7 @@ def _settle(st: dict, after: dict[str, float]) -> None:
         for c in skip & set(old[k]):
             new[c] = old[k][c]
         bk["hold"] = new
-        if k in wq:
+        if k in wq and not s.get("part"):
             bk["reach"] = round(min(got / aim, 1.0), 3) if aim else None   # 목표 중 실제로 든 비율(작은 계좌면 낮다)
             bk["aim"] = round(aim, 2)
     for c, x in excess.items():
@@ -1195,7 +1203,7 @@ def _settle(st: dict, after: dict[str, float]) -> None:
 def needs_display(st: dict) -> bool:
     """고른 전략의 화면용 정보(코인별 매수 근거, 전략5의 오늘 상태)가 장부에 없고, 지난 1시간 안에 시도하지 않았으면 참."""
     cur = st.get("strats") or {}
-    need = [k for k in st.get("cfg", {}) if "why" not in (cur.get(k) or {}) or (k == "d15" and not (cur.get(k) or {}).get("state"))]
+    need = [k for k in st.get("cfg", {}) if "why" not in (cur.get(k) or {}) or (k in ("d15", *dip.KEYS) and not (cur.get(k) or {}).get("state"))]
     if not need:
         return False
     tried = st.get("disp_try")
@@ -1218,11 +1226,30 @@ def defer(st: dict, why: str) -> None:
         note(st, f"다시 맞추기를 미룸: {why}")
 
 
-def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict | None = None) -> dict:
-    """하루 한 번: 전략별 목표 금액 계산 → 합쳐서 주문. ctl = 조작판 상태(mode, risk)."""
+def cap_scale(st: dict) -> float:
+    """PC 상한(PERP_MAX_TOTAL_USD)이 전략 가치 합보다 작으면 그만큼 줄이는 배수."""
+    cap = max_total()
+    vals = sum(max(bk["val"], 0.0) for k, bk in st["book"].items() if k in st["cfg"] and not bk.get("off"))
+    return min(1.0, cap / vals) if cap and vals > cap else 1.0
+
+
+def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict | None = None,
+              only: dict | None = None) -> dict | None:
+    """하루 한 번: 전략별 목표 금액 계산 → 합쳐서 주문. ctl = 조작판 상태(mode, risk).
+    only({key, qty: {코인: 그 전략의 새 목표 수량}, text}): 그 코인들만 맞춘다(전략6의 폭락 되돌림, 하루 중 아무 때나).
+    다른 전략·다른 코인·'오늘 맞춤' 기록은 건드리지 않고, 주문을 시작하지 못했으면 None을 돌려준다."""
     eq = b.equity()
     if kill_check(st, b, eq):
-        return st
+        return None if only else st
+    if only:
+        reconcile(st, b)
+        if blocked(st):
+            return None
+        mids = b.mids()
+        want = {k: {c: bk["hold"][c]["qty"] * mids[c] for c in only["qty"] if c in bk.get("hold", {}) and mids.get(c)}
+                for k, bk in st["book"].items() if k in st["cfg"]}
+        want[only["key"]] = {c: q * mids[c] for c, q in only["qty"].items() if mids.get(c)}
+        return _trade(st, b, eq, mids, want, 1.0, None, only)
     if ctl.get("mode") == "pause" and not force:
         # 오늘을 '했음'으로 적지 않는다 → 멈춤을 풀면 그날 바로 다시 맞춘다(알림은 하루 한 번만)
         day = now().strftime("%Y-%m-%d")
@@ -1245,7 +1272,9 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     risk = float(ctl.get("risk", 1.0))
     mids = b.mids()
     alloc = allocate(st, eq)
+    dip.sync(st)
     want: dict[str, dict[str, float]] = {}            # 전략 → 코인 → 목표 달러
+    core: dict[str, dict[str, float]] = {}            # 되돌림 몫을 얹기 전 목표(전략6)
     for k, cfg in st["cfg"].items():
         bk = st["book"].get(k)
         if bk is None:
@@ -1265,10 +1294,22 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
             if usd:
                 tgt[c] = usd
         want[k] = tgt
-    # PC 상한(전략 가치 합)과 사용자 한도(전체 포지션 ≤ 잔고 × 10)
-    cap_total = max_total()
-    vals = sum(max(st["book"][k]["val"], 0.0) for k in st["cfg"] if not st["book"][k].get("off"))
-    scale = min(1.0, cap_total / vals) if cap_total and vals > cap_total else 1.0
+    scale = cap_scale(st)                             # PC 상한(전략 가치 합)
+    for k in dip.KEYS:                                # 전략6: 들고 있는 되돌림 몫을 전략5 목표에 더해 한 목표로
+        bk = st["book"].get(k)
+        if k not in want or bk.get("off"):
+            continue
+        core[k], tgt, cap = dict(want[k]), want[k], st["cfg"][k].get("coin_cap")
+        for c, s in dip.slots(bk).items():
+            if mids.get(c):
+                usd = tgt.get(c, 0.0) + s["qty"] * mids[c] / scale
+                tgt[c] = usd if cap is None else max(-cap, min(cap, usd))
+    return _trade(st, b, eq, mids, want, scale, plans, None, core)
+
+
+def _trade(st: dict, b, eq: float, mids: dict, want: dict, scale: float, plans: dict | None, only: dict | None,
+           core: dict | None = None) -> dict | None:
+    """전략별 목표 금액(want)을 합쳐 주문하고 장부에 반영(사용자 한도: 전체 포지션 ≤ 잔고 × 10)."""
     total: dict[str, float] = {}
     for tgt in want.values():
         for c, usd in tgt.items():
@@ -1278,28 +1319,41 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         f = HARD_LEV * eq / gross
         total = {c: v * f for c, v in total.items()}
         scale *= f
+        for k in core or {}:
+            for x in dip.slots(st["book"][k]).values():
+                x["qty"] *= f
     weights = {c: v / eq for c, v in total.items() if eq > 0 and abs(v) > 1e-9}
     try:
         e = _engine(st, b)
     except LedgerError as err:
+        if only:
+            return None
         defer(st, f"주문 원장 이상: {err}")
         return st
     if not e.refresh() or e.clear():
         why = e.clear() if e.snap is not None else "포지션 조회 실패"
         e.store.close()
+        if only:
+            return None
         defer(st, why)
         return st
     held = e.positions()
     dec = dict(e.dec)
     pend: dict = {}
     skip: set = set()
-    todo = orders(weights, eq, held, mids, b.tradable(), dec)
+    pick = set(only["qty"]) if only else None         # 일부 코인만 맞출 때: 나머지는 주문도 장부도 그대로
+    if only:
+        skip = {c for bk in st["book"].values() for c in bk.get("hold") or {}} | set(held)
+        skip -= pick
+    todo = [x for x in orders(weights, eq, held, mids, b.tradable(), dec) if pick is None or x[0] in pick]
     wq = {k: {c: usd * scale / mids[c] for c, usd in tgt.items() if mids.get(c)} for k, tgt in want.items()}
+    for k, x in (core or {}).items():
+        st["book"][k]["core"] = {c: usd * scale / mids[c] for c, usd in x.items() if mids.get(c)}
     with e.store.tx() as db:
         rev = e.store.state()["plan_rev"] + 1
         e.store.set_state(db, plan_rev=rev)
     st["settle"] = {"wq": wq, "mids": {c: mids[c] for c in set(total) | set(held) if c in mids},
-                    "touched": [c for c, _, _ in todo], "skip": [], "dec": {c: dec.get(c, 6) for c in set(total) | set(held)},
+                    "touched": [c for c, _, _ in todo], "skip": sorted(skip), "part": bool(only), "dec": {c: dec.get(c, 6) for c in set(total) | set(held)},
                     "rev": rev, "at": now().isoformat(timespec="seconds")}
     if st.get("_file"):
         save_state(st, Path(st["_file"]))      # 보내기 전에 계획을 먼저 저장(중간에 멈춰도 장부 반영이 이어지게)
@@ -1338,6 +1392,8 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         held2 = e.positions()
         base = {c: v[0] for c, v in e.store.state()["verified"].items()}   # 계획 때 확정 수량(보내기 직전 다시 비교)
         for c, dq, _ in orders(weights, eq, held2, mids, b.tradable(), dec):
+            if pick is not None and c not in pick:
+                continue
             have = held2.get(c, 0.0)
             if not (have and dq * have < 0):
                 inc.append((c, dq))
@@ -1362,6 +1418,11 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     settled = settle_now(st, b, e=e) if e.snap is not None else False
     st["ledger_block"] = _block_reason(e)
     e.store.close()
+    if only:
+        st.setdefault("targets", {}).update({c: round(weights.get(c, 0.0), 5) for c in pick})
+        note(st, only["text"] + (f" · 실패 {'; '.join(fails)[:200]}" if fails else "")
+             + (f" · 일부 체결 {', '.join(part)[:200]}" if part else ""))
+        return st
     t = now()
     day = t.strftime("%Y-%m-%d")
     rt = st.get("rebal_try") or {}
@@ -1457,7 +1518,10 @@ def strat_rows(st: dict, mids: dict) -> list[dict]:
                           "pnl": round(h["qty"] * (m - h["entry"]), 2),
                           "sl": h["entry"] * (1 - side * sl) if sl else None,
                           "tp": h["entry"] * (1 + side * tp) if tp else None})
-        rows.append({"key": k, "name": inf["name"], "desc": inf["desc"], "lab": inf.get("lab", False),
+        why = dict(((st.get("strats") or {}).get(k) or {}).get("why") or {})
+        for c in bk.get("dip") or {}:
+            why[c] = [*[x for x in why.get(c, []) if x[1] > 0], ["dip", 1, 1.0]]
+        rows.append({"key": k, "dip": dip.rows(bk, mids) if k in dip.KEYS else None, "name": inf["name"], "desc": inf["desc"], "lab": inf.get("lab", False),
                      "cfg": cfg, "auto": cfg.get("usd") is None, "start": start,
                      "val": None if val is None else round(val, 2),
                      "pnl": None if val is None or start is None else round(val - start, 2),
@@ -1467,9 +1531,9 @@ def strat_rows(st: dict, mids: dict) -> list[dict]:
                      "stats": ((st.get("strats") or {}).get(k) or {}).get("stats", {}),
                      "mix": ((st.get("strats") or {}).get(k) or {}).get("mix", {}),
                      "state": ((st.get("strats") or {}).get(k) or {}).get("state"),
-                     "why": ((st.get("strats") or {}).get(k) or {}).get("why") or {},
+                     "why": why,
                      "parts": {p: multi.PART_SHORT.get(p) or multi.info(p)["name"].replace("실험실 · ", "")
-                               for v in (((st.get("strats") or {}).get(k) or {}).get("why") or {}).values() for p, *_ in v},
+                               for v in why.values() for p, *_ in v},
                      "explain": multi.explain(k), "reach": bk.get("reach"), "aim": bk.get("aim"),
                      "exits": [{"coin": c, "qty": round(e["qty"], 6), "why": e.get("why"), "since": e.get("since")}
                                for c, e in (bk.get("exit") or {}).items()],
@@ -1499,7 +1563,7 @@ def status(st: dict, b) -> dict:
             "target": round(st.get("targets", {}).get(c, 0) * eq, 2)}
            for c, q in sorted(held.items(), key=lambda x: -abs(x[1] * mids.get(x[0], 0)))]
     cap = max_total()
-    return {"mode": mode, "live": ok, "equity": round(eq, 2), "start": st.get("start_equity"), "floor": st.get("floor"),
+    return {"mode": mode, "live": ok, "swap": True, "equity": round(eq, 2), "start": st.get("start_equity"), "floor": st.get("floor"),
             "killed": st.get("killed"), "selected": list(st["cfg"]), "last_day": st.get("last_day"),
             "asof": st.get("asof"), "btc_up": st.get("btc_up"), "positions": pos[:40],
             "gross": round(sum(abs(p["usd"]) for p in pos) / eq, 2) if eq else None,
@@ -1600,7 +1664,7 @@ def sims_due(t: datetime | None = None) -> list[str]:
     return out
 
 
-def sims_tick(mids: dict, plans: dict | None = None) -> list[str]:
+def sims_tick(mids: dict, plans: dict | None = None, sig: dict | None = None) -> list[str]:
     """모의 운용들: 시세로 전략 가치 맞추기, 손절선 확인, (plans가 있으면) 그날 다시 맞추기, 잔고 기록."""
     msgs = []
     for k in sim_keys():
@@ -1613,6 +1677,7 @@ def sims_tick(mids: dict, plans: dict | None = None) -> list[str]:
         msgs += [f"[모의 {multi.info(k)['name']}] {t}" for t in guard(st, b, mids)]
         if plans is not None and due(st) and k in plans.get("strats", {}):
             rebalance(st, b, {"mode": "run", "risk": 1.0}, plans=plans)
+        msgs += [f"[모의 {multi.info(k)['name']}] {t}" for t in dip.step(st, b, {"mode": "run", "risk": 1.0}, mids, sig, now())]
         record(st, b.equity())
         save_state(st, sp)
     return msgs
