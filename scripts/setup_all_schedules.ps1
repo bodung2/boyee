@@ -18,6 +18,7 @@ Set-Location $Root
 # Hidden: 까만 창 없이 실행(자주 도는 작업용, scripts\run_hidden.vbs로 감싼다)
 $Schedule = @(
     @{ Name = "PerpBotControl";                Bat = "run_perp_control.bat";     Arg = "";                  Times = @("00:03"); Hours = 1;   Wake = $false; Every = 1; Hidden = $true; Desc = "코인 선물 봇 관리자: 휴대폰 웹앱(🤖 봇 탭)·텔레그램 명령 받기와 상태 올리기(매시간 58분씩, 창 없이)" }
+    @{ Name = "PerpGapWatch";                  Bat = "run_perp_gapwatch.bat";    Arg = "";                  Times = @("00:07"); Hours = 1;   Wake = $false; Every = 1; Hidden = $true; Desc = "선물 표시가격 틈 수집기(주문 없음, 기록만 · 매시간 58분씩 창 없이 · 7일 뒤 스스로 멈추고 결과를 텔레그램으로)" }
     @{ Name = "PerpBotPaper";                  Bat = "run_perp_paper.bat";       Arg = "";                  Times = @("01:05"); Hours = 0.5; Wake = $false; Every = 4; Desc = "무기한 선물 봇 모의투자(4시간마다)" }
     @{ Name = "TradingShare";                  Bat = "run_trading_share.bat";    Arg = "";                  Times = @("05:20"); Hours = 0.5; Wake = $false; Hidden = $true; Desc = "트레이딩 데이터(data\lab) 복사본을 문서\trading_share\data에 갱신(다른 AI 읽기용, 키·장부 제외, 창 없이)" }
     @{ Name = "StrategyLab";                   Bat = "run_strategy_lab.bat";     Arg = "";                  Times = @("02:10"); Hours = 2;   Wake = $false; Days = @("Sunday"); Desc = "전략 실험실: 매매 방식별 백테스트 다시 돌리고 대시보드 실험실 탭 갱신(일요일)" }
