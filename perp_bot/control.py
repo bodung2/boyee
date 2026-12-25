@@ -766,6 +766,12 @@ def once(state_path: Path, c: BotConfig, link: DriveLink | None, tg: Telegram | 
     except Exception:  # noqa: BLE001
         s["gapwatch"] = None
     try:
+        from . import us200
+        say_us = tg.say if tg is not None else notify
+        s["us200"] = us200.summary(notify=say_us)           # 미국 200일선 2배 알림판(주문 없음, 6시간마다 갱신)
+    except Exception:  # noqa: BLE001
+        s["us200"] = None
+    try:
         s["sims"] = live.sims_status(sm)
     except Exception as e:  # noqa: BLE001
         s["sims"] = []

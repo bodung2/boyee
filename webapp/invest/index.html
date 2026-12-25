@@ -128,7 +128,7 @@ function lineChart(pts, opt = {}) {
     ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/>
       <text x="${L - 6}" y="${y(v) + 4}" fill="var(--sub)" font-size="11" text-anchor="end">${esc(fmt(v))}</text>`).join("")}
     ${(opt.refs || []).filter(r => r.v != null).map(r => `<line x1="${L}" x2="${W - R}" y1="${y(r.v)}" y2="${y(r.v)}" stroke="${r.color || "#777"}" stroke-width="1" stroke-dasharray="4 4"/>
-      <text x="${W - R - 2}" y="${y(r.v) - 4}" fill="${r.color || "#9a9a9a"}" font-size="11" text-anchor="end">${esc(r.label)}</text>`).join("")}
+      <text x="${r.left ? L + 4 : W - R - 2}" y="${y(r.v) - 4}" fill="${r.color || "#9a9a9a"}" font-size="11" text-anchor="${r.left ? "start" : "end"}">${esc(r.label)}</text>`).join("")}
     ${xl.map(i => `<text x="${x(i)}" y="${H - 6}" fill="var(--sub)" font-size="11" text-anchor="${i === 0 ? "start" : i === pts.length - 1 ? "end" : "middle"}">${esc(String(pts[i][0]).slice(opt.cut || 0, opt.cutEnd || 10))}</text>`).join("")}
     <path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
     <circle cx="${x(pts.length - 1)}" cy="${y(last)}" r="4" fill="${color}" stroke="var(--card)" stroke-width="2"/>
@@ -136,7 +136,7 @@ function lineChart(pts, opt = {}) {
     <circle class="xd" r="4" fill="${color}" stroke="var(--card)" stroke-width="2" visibility="hidden"/>
     <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>
   </svg>`;
-  CHARTS[id] = {pts, x, y, W, L, R, fmt, label: opt.label || (p => p[0]), first};
+  CHARTS[id] = {pts, x, y, W, L, R, fmt, label: opt.label || (p => p[0]), first, noChange: opt.noChange};
   return `<div class="chart" data-chart="${id}">${svg}<div class="tip"></div></div>`;
 }
 const CHARTS = {};
@@ -151,7 +151,7 @@ function hoverChart(e) {
   xh.setAttribute("x1", X); xh.setAttribute("x2", X); xh.setAttribute("visibility", "visible");
   xd.setAttribute("cx", X); xd.setAttribute("cy", Y); xd.setAttribute("visibility", "visible");
   const tip = box.querySelector(".tip");
-  tip.innerHTML = `${esc(c.label(p))}<br><b>${esc(c.fmt(p[1]))}</b> <span class="${cls(p[1] - c.first)}">${esc(pct(p[1] / c.first - 1))}</span>`;
+  tip.innerHTML = `${esc(c.label(p))}<br><b>${esc(c.fmt(p[1]))}</b>${c.noChange ? "" : ` <span class="${cls(p[1] - c.first)}">${esc(pct(p[1] / c.first - 1))}</span>`}`;
   tip.style.left = (X / c.W * r.width) + "px"; tip.style.top = (Y / (svg.viewBox.baseVal.height) * r.height) + "px"; tip.style.display = "block";
 }
 function leaveChart(e) {
@@ -235,6 +235,7 @@ function drawLab() {
     <p class="muted small">숫자는 ${esc((L.split || "").slice(0, 4))}년부터 '처음 보는 기간' 성적(연 30% 흔들림 기준). 이만큼 시험하면 운만으로도 가장 좋은 것이 샤프 ${esc(L.luck && L.luck.best_of)} 정도 나옵니다. 과거 검증이며 앞으로를 보장하지 않아요.</p>
   </div>`}
   ${LAB ? memoHtml(L) + comboHtml(L) : ""}
+  ${usHtml()}
   ${gapHtml()}
   <h2>🧭 기본 운용 전략 <span class="muted">여러 매매법을 섞은 운용용 · 하이퍼리퀴드 검증</span></h2>
   <div class="grid">${builtins().map(b => scard({...b, status: "good", stats: builtinStats[b.key]}, true)).join("")}</div>
@@ -256,6 +257,39 @@ function drawLab() {
   ${bot4hHtml()}
   ${LAB && (LAB.deep || []).length ? `<h2>🔎 깊은 검증 메모</h2><div class="card">${LAB.deep.map(d => `<details><summary>${esc(d.title)}</summary><ul class="lines">${d.lines.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}</div>` : ""}
   <p style="margin-top:20px"><button class="btn" data-act="fullreport">📄 전체 보고서(차트·코인별·변형별) 열기</button></p>`;
+}
+
+// 미국 S&P500 200일선 2배(직접 운용 · 주문 없음): PC가 6시간마다 야후 일봉으로 계산해 봇 상태에 실음
+function usHtml() {
+  const u = S() && S().us200;
+  if (!u) return "";
+  const hold = u.state === "hold";
+  const r = u.ret_1y || {};
+  return `<h2>🇺🇸 미국 S&P500 200일선 ${u.lev}배 <span class="muted">직접 운용 · 주문 없음 · 신호가 바뀌면 텔레그램</span></h2>
+  <div class="card">
+    <div class="${hold ? "" : "warnbox"}" style="${hold ? "border:1px solid #14532d;background:#06180c;color:#bbf7d0;border-radius:10px;padding:8px 10px" : ""}">
+      <b style="font-size:16px">${hold ? `🟢 보유: ${esc(u.ticker)}(${u.lev}배)` : "⚪ 현금"}</b>
+      <span class="small"> · ${esc(u.since)}부터 · ${hold ? "200일선 위" : "200일선 아래"}</span>
+    </div>
+    <div class="tiles" style="margin-top:10px">
+      <div class="tile"><span class="muted">S&P500 종가</span><b class="num">${nf(u.close, 0)}</b><span class="muted small">${esc(u.date)} 장 마감</span></div>
+      <div class="tile"><span class="muted">200일선</span><b class="num">${nf(u.ma, 0)}</b><span class="muted small">종가와 거리 <span class="${cls(u.gap)}">${pct(u.gap, 1)}</span></span></div>
+      <div class="tile"><span class="muted">최근 1년</span><b class="num ${cls(r.strategy)}">${pct(r.strategy, 1)}</b><span class="muted small">S&P500 그냥 보유 <span class="${cls(r.sp500)}">${pct(r.sp500, 1)}</span></span></div>
+      <div class="tile"><span class="muted">최근 1년 바뀐 횟수</span><b class="num">${u.flips_1y}번</b><span class="muted small">${(u.flips || []).slice(-3).reverse().map(f => `${esc(f.date.slice(2))} ${f.to === "hold" ? "보유" : "현금"}`).join(" · ") || "없음"}</span></div>
+    </div>
+    <h3 style="margin-top:12px">S&P500이 200일선보다 얼마나 위·아래에 있나 <span class="muted small">최근 1년 · 0 위면 보유</span></h3>
+    ${lineChart(u.curve, {fmt: v => pct(v, 1), refs: [{v: 0, label: "200일선", left: true}], title: "S&P500과 200일선의 거리", label: p => p[0], noChange: true})}
+    <h3>검증 성적 <span class="muted small">연수익 / 최대 낙폭 · 세금 빼기 전</span></h3>
+    <div class="tscroll"><table class="t"><tr><th>기간</th><th>S&P500 그냥 보유</th><th>200일선 ${u.lev}배</th></tr>
+      ${(u.backtest || []).map(b => `<tr><td>${esc(b.period)}</td><td>${pct(b.hold[0], 1)} / ${pct(b.hold[1], 0)}</td><td><b>${pct(b.lev[0], 1)}</b> / ${pct(b.lev[1], 0)}</td></tr>`).join("")}
+    </table></div>
+    <ul class="lines small">
+      <li>규칙: 미국 장 마감 종가가 200일선 위면 ${esc(u.ticker)}(S&P500 2배)를 들고, 아래로 내려가면 팔아서 현금. 신호가 나온 다음 미국 장 마감 무렵에 매매해요.</li>
+      <li>1년에 6번쯤 바뀌고 그중 상당수는 헛신호예요. 해외 주식 이익은 연 250만 원 넘는 부분에 22% 양도세가 붙어요.</li>
+      <li>'최근 1년'은 S&P500 지수로 2배를 계산한 값이라(현금 이자·수수료 빼고) 실제 ${esc(u.ticker)}와 조금 달라요. 과거 검증이며 앞으로를 보장하지 않아요.</li>
+    </ul>
+    <p class="muted small">${u.updated ? esc(ago(u.updated)) : ""} 계산 · 6시간마다 갱신</p>
+  </div>`;
 }
 
 // 표시가격 틈 수집기(주문 없음): PC가 매분 올리는 봇 상태에 실린 요약
