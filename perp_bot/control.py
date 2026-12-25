@@ -30,11 +30,12 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
 
-from . import dip, hl, live, multi, paper
+from . import dip, hl, listing, live, multi, paper
 from .config import BotConfig
 
 log = logging.getLogger(__name__)
@@ -591,6 +592,7 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                 live.reconcile(lst, broker, bm)      # 정지·멈춤 중에도 정리 중인 잔여는 매 분 확인
                 if bm is not None and not lst.get("killed"):
                     dip.step(lst, broker, st, bm, None, live.now())       # 전략6: 되돌림 익절·72시간 정리
+                    listing.step(lst, broker, st, bm, None, live.now())   # 전략7: 상장 숏 만기·손절, BTC 짝 맞추기
                 live.save_state(lst)
             if eq is None:
                 raise RuntimeError("잔고·시세 조회 실패 — 이번 분은 다시 맞추기·기록을 건너뜀")
@@ -640,6 +642,12 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
                     lst = live.load_state()
                     dip.step(lst, broker, st, broker.mids(), sig, live.now())
                     live.save_state(lst)
+            sig = _lst_signal(lst, st.get("mode", "run"))        # 전략7: 한 시간에 한 번 빗썸 새 상장 확인
+            if sig:
+                with state_lock():
+                    lst = live.load_state()
+                    listing.step(lst, broker, st, broker.mids(), sig, live.now())
+                    live.save_state(lst)
             with state_lock():
                 lst = live.load_state()
                 live.record(lst, broker.equity())
@@ -657,11 +665,12 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
             due = live.sims_due()
             if due and (plans is None or any(k not in plans["strats"] for k in due)):
                 plans = multi.plans(due, ctx) if ctx is not None else _plans(due)
-            sig = None
+            sig = lsig = None
             for k in live.sim_keys():
                 sig = sig or (_dip_signal(live._sim_state(k)) if k in dip.KEYS else None)
+                lsig = lsig or (_lst_signal(live._sim_state(k)) if k in listing.KEYS else None)
             with state_lock():
-                msgs = live.sims_tick(sm, plans if due else None, sig)
+                msgs = live.sims_tick(sm, plans if due else None, sig, lsig)
             if notify:
                 for t in msgs:
                     notify(t)
@@ -689,6 +698,31 @@ def _dip_signal(lst: dict, mode: str = "run") -> dict | None:
         if sig["coins"] or sig["bad"]:
             log.info("폭락 되돌림 신호: %s", sig)
     return dict(_DIP)
+
+
+_LST: dict = {}
+
+
+def _lst_signal(lst: dict, mode: str = "run") -> dict | None:
+    """이번 시간의 빗썸 새 상장 후보(한 시간에 한 번만 받는다). 실패하면 10분 뒤 다시."""
+    t = live.now()
+    if not listing.need(lst, t, mode):
+        return None
+    hour = t.replace(minute=0, second=0, microsecond=0).isoformat()
+    if _LST.get("hour") != hour:
+        if _LST.get("retry") and t < _LST["retry"]:
+            return None
+        try:
+            sig = listing.scan(t)
+        except Exception as e:  # noqa: BLE001
+            log.warning("원화 상장 확인 실패(10분 뒤 다시): %s", e)
+            _LST["retry"] = t + timedelta(minutes=10)
+            return None
+        _LST.clear()
+        _LST.update(sig)
+        if sig["coins"]:
+            log.info("원화 상장 숏 후보: %s", sig)
+    return dict(_LST)
 
 
 def _plans(keys):
