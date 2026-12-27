@@ -248,6 +248,22 @@ def test_review_with_claude_applies_result_and_limits_writes(cfg, monkeypatch):
     assert "막힌 곳: 수요" in res["report"] and "A 주제 집중" in res["report"]
 
 
+def test_review_retries_once_when_claude_did_not_save(cfg, monkeypatch):
+    from naver_autopost import generate
+    _seed_review(cfg)
+    calls = []
+
+    def fake(c, prompt, log_file, light=False, tools=None, permission_mode="acceptEdits"):
+        calls.append(tools)
+        if len(calls) == 2:
+            (log_file.parent / "review.json").write_text(
+                json.dumps({"funnel": {"stage": "수요", "evidence": "e"}, "report": "r"}, ensure_ascii=False),
+                encoding="utf-8")
+    monkeypatch.setattr(generate, "_run_claude", fake)
+    res = review.run("invest", cfg, day(20), inbox_file=cfg.history_dir / "inbox.json")
+    assert len(calls) == 2 and "막힌 곳: 수요" in res["report"]
+
+
 def test_apply_review_result(cfg):
     led = store.empty_ledger()
     led["topics"]["A"] = {"status": "promising", "keywords": ["기존"]}

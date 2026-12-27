@@ -282,20 +282,27 @@ def run_claude(blog: str, cfg: LabConfig, work: Path, today: str) -> dict:
     rel = _rel(work)
     # 쉘(python 포함)은 주지 않는다: 쓰기 범위 제한(Write 규칙)을 돌아갈 수 있기 때문이다.
     # 권한 규칙의 경로는 작업 폴더 기준 상대 경로, 밖이면 '//절대경로'로 쓴다.
-    scope = rel if not Path(rel).is_absolute() else "/" + work.as_posix()
-    tools = REVIEW_TOOLS + [f"Write({scope}/**)", f"Edit({scope}/**)"]
+    # 12/27: Claude가 절대 경로로 저장하려다 상대 경로 규칙에 막혀 review.json이 없었다 → 두 형태를 다 허용한다.
+    scopes = {rel if not Path(rel).is_absolute() else "/" + work.as_posix(), "/" + work.resolve().as_posix()}
+    tools = REVIEW_TOOLS + [f"{t}({sc}/**)" for sc in sorted(scopes) for t in ("Write", "Edit")]
     prompt = (f"/growth-lab-review\n\nBLOG={blog}\nTODAY={today}\nINPUT={rel}/review_input.json\n"
               f"OUTPUT={rel}/review.json\n\n"
               "스킬 지침대로 이 블로그의 지난 성과를 진단하고, 리서치한 뒤 review.json을 저장하라. "
-              "질문하지 말고 끝까지 진행하라. OUTPUT 폴더 밖의 파일은 만들거나 고치지 마라.")
-    before = _git_dirty()
-    try:
-        generate._run_claude(cfg, prompt, work / "claude_review.log", tools=tools, permission_mode="default")
-    finally:
-        touched = _git_dirty() - before
-        if touched:                                   # 핵심 규칙 잠금: 스킬·코드가 바뀌었으면 되돌린다
-            log.warning("리뷰가 저장소 파일을 고쳐 되돌립니다: %s", sorted(touched))
-            subprocess.run(["git", "checkout", "--", *sorted(touched)], cwd=ROOT, capture_output=True)
+              "질문하지 말고 끝까지 진행하라. OUTPUT 폴더 밖의 파일은 만들거나 고치지 마라. "
+              f"저장은 Write 도구로 경로를 '{rel}/review.json' 그대로 적어서 한다(쉘은 쓸 수 없다).")
+    for attempt in (1, 2):
+        before = _git_dirty()
+        try:
+            generate._run_claude(cfg, prompt, work / "claude_review.log", tools=tools, permission_mode="default")
+        finally:
+            touched = _git_dirty() - before
+            if touched:                               # 핵심 규칙 잠금: 스킬·코드가 바뀌었으면 되돌린다
+                log.warning("리뷰가 저장소 파일을 고쳐 되돌립니다: %s", sorted(touched))
+                subprocess.run(["git", "checkout", "--", *sorted(touched)], cwd=ROOT, capture_output=True)
+        if out.exists() or attempt == 2:
+            break
+        log.warning("review.json이 없어 한 번 더 진행합니다 — Claude 마지막 말: %s",
+                    _last_words(work / "claude_review.log"))
     if not out.exists():
         raise generate.GenerationError("review.json이 만들어지지 않았습니다 — Claude 마지막 말: "
                                        + _last_words(work / "claude_review.log"))
