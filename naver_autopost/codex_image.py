@@ -19,7 +19,7 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Config
-from .openai_client import CodexAccountError, _LOGIN_OR_LIMIT
+from .openai_client import CodexAccountError, _LOGIN_OR_LIMIT, no_mcp_args
 
 log = logging.getLogger(__name__)
 IMAGE_EXTS = {".png", ".webp", ".jpg", ".jpeg"}
@@ -116,7 +116,7 @@ def _run_once(cfg, model: str, prompt: str, out: Path, convert, timeout: int, wh
     # Windows에서는 Codex가 만든 파일을 잠깐 잠그고 있어 폴더 정리가 실패할 수 있다(그림은 이미 옮긴 뒤라 무시).
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         cmd = [exe, "exec", "-C", work, "-s", "workspace-write", "--skip-git-repo-check",
-               "-c", "model_reasoning_effort=low"]
+               "-c", "model_reasoning_effort=low", *no_mcp_args()]
         if model:
             cmd += ["--model", model]
         for img in images or []:                          # --image 바로 뒤에 "-"가 오지 않게 옵션 사이에 둔다

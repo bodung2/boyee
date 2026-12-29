@@ -380,6 +380,17 @@ def test_codex_factcheck_uses_subscription_cli(cfg, tmp_path):
     assert result["verdict"] == "pass"
     args = log.read_text().splitlines()[0]
     assert args.startswith("exec --search") and "--sandbox read-only" in args
+    assert "mcp_servers={}" in args                  # 사용자 MCP 서버 로그인 문제로 실패하지 않게 끈다
+
+
+def test_codex_error_detail_skips_mcp_auth_noise(cfg, tmp_path):
+    import subprocess
+    cfg.log_dir = tmp_path / "logs"
+    noise = ('2026-12-29T01:27:10Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, '
+             'when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=OAuth" })')
+    proc = subprocess.CompletedProcess([], 1, stdout="", stderr=noise + "\nERROR: stream disconnected before completion\n")
+    detail = openai_client._codex_error_detail(cfg, proc)
+    assert "stream disconnected" in detail and "rmcp" not in detail
 
 
 def test_codex_tries_next_search_variant(cfg, tmp_path):

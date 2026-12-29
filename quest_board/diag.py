@@ -47,6 +47,10 @@ def build(profile: str, day: str, root: Path = ROOT) -> str:
         lines += [f"## 실행 로그 끝 {len(tail)}줄 ({log.name})", "", "```", *tail, "```", ""]
     else:
         lines += [f"## 실행 로그 없음: {log}", ""]
+    cerr = root / "logs" / "codex_last_error.log"
+    if cerr.exists():
+        tail = [ln for ln in cerr.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()][-40:]
+        lines += ["## Codex 마지막 오류 출력 끝 40줄 (codex_last_error.log)", "", "```", *[ln[:300] for ln in tail], "```", ""]
     out_root = root / "output" / profile
     for folder in sorted(out_root.glob(f"{day}*")):
         if not folder.is_dir():
