@@ -258,11 +258,86 @@ def _codex_error_detail(cfg: Config, proc: subprocess.CompletedProcess) -> str:
     return (" | ".join(lines[-3:]) or (proc.stderr or "").strip()[-300:]) + " (전체: logs/codex_last_error.log)"
 
 
+# 12/21·12/29: 계정에서 모델이 빠지면 "The '<모델>' model is not supported when using Codex with a ChatGPT
+# account"(model_not_found)로 모든 Codex 작업이 실패했다. 그때는 계정이 쓸 수 있는 모델 목록에서 하나를 고른다.
+MODEL_UNSUPPORTED = re.compile(r"model is not supported|model_not_found|model_not_in_accessible_catalog|"
+                               r"unsupported model", re.I)
+
+
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def catalog_models() -> list[str]:
+    """Codex가 계정에 맞춰 받아 둔 모델 목록(CODEX_HOME/models_cache.json)의 이름들. 앞쪽일수록 우선."""
+    found: list[tuple[float, int, str]] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            slug = node.get("slug")
+            hidden = str(node.get("visibility", "")).lower() in ("hide", "hidden", "none")
+            if isinstance(slug, str) and slug and not hidden:
+                pri = node.get("priority")
+                found.append((pri if isinstance(pri, (int, float)) else 1e9, len(found), slug))
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    for path in sorted(_codex_home().glob("models*.json")):
+        try:
+            walk(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    names: list[str] = []
+    for _, _, slug in sorted(found):
+        if slug not in names:
+            names.append(slug)
+    return names
+
+
+def pick_fallback_model(bad: str, tried: set[str] | None = None) -> str:
+    """쓸 수 없던 모델(bad) 대신 쓸 모델. CODEX_FALLBACK_MODEL이 있으면 그것, 없으면 계정 모델 목록의 첫 모델."""
+    skip = {bad, *(tried or set())}
+    for m in [(os.environ.get("CODEX_FALLBACK_MODEL") or "").strip(), *catalog_models()]:
+        if m and m not in skip:
+            return m
+    return ""
+
+
+def _bad_model(detail: str, current: str) -> str:
+    m = re.search(r"The '([^']+)' model is not supported", detail)
+    return m.group(1) if m else current
+
+
 def run_codex(cfg: Config, prompt: str, cwd: Path | None = None, sandbox: str = "read-only",
               timeout: int | None = None, images: list[Path] | None = None) -> str:
     """Codex CLI를 웹 검색을 켜고 실행해 마지막 답변을 돌려준다.
     기본은 읽기 전용 임시 폴더. cwd·sandbox="workspace-write"를 주면 그 폴더에 파일을 쓸 수 있다.
-    images를 주면 그 그림들을 첫 메시지에 붙여 보여 준다."""
+    images를 주면 그 그림들을 첫 메시지에 붙여 보여 준다.
+    모델을 계정이 지원하지 않으면 계정 모델 목록에서 다른 모델로 두 번까지 바꿔 본다."""
+    model = getattr(cfg, "codex_model", "") or ""
+    tried: set[str] = set()
+    for _ in range(3):
+        try:
+            return _run_codex_once(cfg, prompt, cwd, sandbox, timeout, images, model)
+        except CodexUnavailable as e:
+            if not MODEL_UNSUPPORTED.search(str(e)):
+                raise
+            bad = _bad_model(str(e), model)
+            tried |= {bad, model}
+            nxt = pick_fallback_model(bad, tried)
+            if not nxt:
+                raise CodexUnavailable(f"Codex 모델 '{bad}'을(를) 이 계정에서 쓸 수 없고 대신 쓸 모델을 찾지 못했습니다. "
+                                       f"PC에서 codex를 열어 /model로 모델을 고르세요. {e}") from e
+            log.warning("Codex 모델 '%s'을(를) 쓸 수 없어 '%s'(으)로 다시 합니다", bad or "(기본값)", nxt)
+            model = nxt
+    return _run_codex_once(cfg, prompt, cwd, sandbox, timeout, images, model)
+
+
+def _run_codex_once(cfg: Config, prompt: str, cwd: Path | None, sandbox: str, timeout: int | None,
+                    images: list[Path] | None, model: str) -> str:
     timeout = timeout or cfg.codex_timeout
     exe = shutil.which(cfg.codex_bin)
     if not exe:
@@ -275,8 +350,8 @@ def run_codex(cfg: Config, prompt: str, cwd: Path | None = None, sandbox: str = 
             image_args = [a for p in images or [] for a in ("--image", str(p))]
             cmd = [exe, *variant, *image_args, "--skip-git-repo-check", "--sandbox", sandbox,
                    "--output-last-message", str(last_msg), *no_mcp_args()]
-            if cfg.codex_model:
-                cmd += ["--model", cfg.codex_model]
+            if model:
+                cmd += ["--model", model]
             effort = getattr(cfg, "codex_effort", "")
             if effort:
                 cmd += ["-c", f"model_reasoning_effort={effort}"]
