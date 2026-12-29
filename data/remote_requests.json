@@ -140,6 +140,12 @@
       "id": "2026-12-18-tistory-rerun-after-login",
       "action": "tistory_rerun",
       "slot": 1
+    },
+    {
+      "id": "2026-12-29-edu-diag-codex",
+      "action": "diag",
+      "profile": "edu",
+      "day": "2026-12-29"
     }
   ]
 }

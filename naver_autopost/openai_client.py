@@ -224,6 +224,14 @@ def _codex_variants(cfg: Config) -> list[tuple[str, ...]]:
 
 
 _ERROR_LINE = re.compile(r"error|failed|limit|disconnected|timed out|unauthorized|refused", re.I)
+# 사용자 Codex 설정에 붙은 MCP 서버(OAuth) 연결 실패 줄. 12/25~29 알림이 이 줄로만 채워져 진짜 원인이 안 보였다.
+_MCP_NOISE = re.compile(r"rmcp::|AuthRequired|www_authenticate|resource_metadata", re.I)
+
+
+def no_mcp_args() -> list[str]:
+    """자동 글쓰기·팩트체크·그림은 사용자가 Codex에 붙인 MCP 서버를 쓰지 않는다.
+    그 서버의 로그인이 끝나면 Codex 실행이 통째로 실패할 수 있어 끈다(CODEX_KEEP_MCP=1이면 그대로 둔다)."""
+    return [] if os.environ.get("CODEX_KEEP_MCP", "").strip() in ("1", "true") else ["-c", "mcp_servers={}"]
 
 
 def _codex_error_detail(cfg: Config, proc: subprocess.CompletedProcess) -> str:
@@ -242,6 +250,11 @@ def _codex_error_detail(cfg: Config, proc: subprocess.CompletedProcess) -> str:
         if not _ERROR_LINE.search(ln) or len(ln) >= 400 or '"verdict"' in ln or ln in lines:
             continue
         lines.append(ln)
+    real = [ln for ln in lines if not _MCP_NOISE.search(ln)]
+    if real:
+        lines = real
+    else:
+        lines = [ln[:160] for ln in lines]
     return (" | ".join(lines[-3:]) or (proc.stderr or "").strip()[-300:]) + " (전체: logs/codex_last_error.log)"
 
 
@@ -261,7 +274,7 @@ def run_codex(cfg: Config, prompt: str, cwd: Path | None = None, sandbox: str = 
             # --image는 값을 여러 개 받으므로 뒤에 바로 다른 옵션이 오게 둔다(stdin 표시 "-"를 그림으로 먹지 않게).
             image_args = [a for p in images or [] for a in ("--image", str(p))]
             cmd = [exe, *variant, *image_args, "--skip-git-repo-check", "--sandbox", sandbox,
-                   "--output-last-message", str(last_msg)]
+                   "--output-last-message", str(last_msg), *no_mcp_args()]
             if cfg.codex_model:
                 cmd += ["--model", cfg.codex_model]
             effort = getattr(cfg, "codex_effort", "")
