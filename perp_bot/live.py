@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -35,7 +36,7 @@ from pathlib import Path
 
 from naver_autopost.config import ROOT as _ROOT, _load_dotenv
 
-from . import dip, hl, multi, order_engine
+from . import dip, hl, listing, multi, order_engine
 from .order_store import LIVE_PHASES, LedgerError
 
 # 어디서 불러도(python -c 등) 같은 .env를 본다 — 안 읽으면 '연습'으로 보고 실전 장부를 연습으로 바꿔 버린다
@@ -406,7 +407,8 @@ class HLBroker:
     def order(self, coin: str, dq: float, cloid: str | None = None) -> float:
         try:      # 주문 전 준비(레버리지 설정·시세 조회)가 실패하면 주문은 나가지 않았다
             if coin not in self._lev_done:
-                lr = self.ex.update_leverage(EXCH_LEVERAGE, coin, is_cross=True)
+                top = next((int(a.get("maxLeverage") or EXCH_LEVERAGE) for a in self._meta["universe"] if a["name"] == coin), EXCH_LEVERAGE)
+                lr = self.ex.update_leverage(min(EXCH_LEVERAGE, top), coin, is_cross=True)      # 작은 코인은 최대 3배(5를 보내면 거절)
                 if not (isinstance(lr, dict) and lr.get("status") == "ok"):
                     raise RuntimeError(f"레버리지 설정 응답 이상: {str(lr)[:120]}")
                 self._lev_done.add(coin)
@@ -569,7 +571,7 @@ def _trunc(q: float, nd: int) -> float:
 
 
 def orders(weights: dict[str, float], equity: float, held: dict[str, float], mids: dict[str, float],
-           tradable: set[str], decimals: dict[str, int]) -> list[tuple[str, float, str]]:
+           tradable: set[str], decimals: dict[str, int], band: float = BAND) -> list[tuple[str, float, str]]:
     """(코인, 수량 변화(+ 사기), 이유). 목표 0이면 남김없이 정리(10달러 문턱 없음),
     그 밖엔 소수 자리로 자른 '실제 주문 수량'으로 10달러·10% 문턱을 본다."""
     out = []
@@ -584,7 +586,7 @@ def orders(weights: dict[str, float], equity: float, held: dict[str, float], mid
                 out.append((c, -have, "정리"))
             continue
         d = _trunc(want - have, decimals.get(c, 6))
-        if not d or abs(d * px) < MIN_ORDER or abs(d) < BAND * abs(want):
+        if not d or abs(d * px) < MIN_ORDER or abs(d) < band * abs(want):
             continue
         out.append((c, d, "맞춤"))
     # 줄이는 주문 먼저(증거금 확보)
@@ -630,6 +632,8 @@ def to_exit(st: dict, bk: dict, coins, why: str) -> list[str]:
     ex = bk.setdefault("exit", {})
     for c in list(coins):
         (bk.get("dip") or {}).pop(c, None)         # 되돌림 몫(전략6)도 같이 끝난다
+        if (bk.get("lst") or {}).pop(c, None):     # 상장 숏 몫(전략7): 짝인 BTC 롱도 줄여야 한다
+            bk["lst_btc"] = 0
         h = (bk.get("hold") or {}).pop(c, None)
         if not h or not h.get("qty"):
             continue
@@ -728,6 +732,8 @@ def start_flatten(st: dict, why: str, cmd_id: str | None = None) -> str | None:
     for bk in st.get("book", {}).values():
         if bk.get("dip"):
             bk["dip"] = {}
+        if bk.get("lst"):
+            bk["lst"] = {}
         to_exit(st, bk, list(bk.get("hold") or {}), why)
     note(st, f"{why} — 전부 정리 시작(거래소에서 0이 확인될 때까지 계속 추적)")
     return None
@@ -1236,7 +1242,7 @@ def cap_scale(st: dict) -> float:
 def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict | None = None,
               only: dict | None = None) -> dict | None:
     """하루 한 번: 전략별 목표 금액 계산 → 합쳐서 주문. ctl = 조작판 상태(mode, risk).
-    only({key, qty: {코인: 그 전략의 새 목표 수량}, text}): 그 코인들만 맞춘다(전략6의 폭락 되돌림, 하루 중 아무 때나).
+    only({key, qty: {코인: 그 전략의 새 목표 수량}, text}): 그 코인들만 맞춘다(전략6의 폭락 되돌림·전략7의 상장 숏, 하루 중 아무 때나).
     다른 전략·다른 코인·'오늘 맞춤' 기록은 건드리지 않고, 주문을 시작하지 못했으면 None을 돌려준다."""
     eq = b.equity()
     if kill_check(st, b, eq):
@@ -1273,6 +1279,7 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
     mids = b.mids()
     alloc = allocate(st, eq)
     dip.sync(st)
+    listing.sync(st)
     want: dict[str, dict[str, float]] = {}            # 전략 → 코인 → 목표 달러
     core: dict[str, dict[str, float]] = {}            # 되돌림 몫을 얹기 전 목표(전략6)
     for k, cfg in st["cfg"].items():
@@ -1281,6 +1288,9 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
             a = round(alloc.get(k, 0.0), 2)
             bk = st["book"][k] = {"val": a, "start": a, "peak": a, "hold": {}, "off": None,
                                   "since": now().isoformat(timespec="seconds")}
+            prev = next((o for x, o in st["book"].items() if x not in st["cfg"] and x in dip.KEYS and not o.get("off")), None)
+            if prev and k in dip.KEYS:                # 전략6 ↔ 7 바꾸기: 들고 있던 되돌림 몫(진입가·만기)을 이어받는다
+                bk["dip"], bk["dip_hour"] = copy.deepcopy(prev.get("dip") or {}), prev.get("dip_hour")
         bk.pop("cut", None)
         if bk.get("off"):
             want[k] = {}
@@ -1300,9 +1310,12 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
         if k not in want or bk.get("off"):
             continue
         core[k], tgt, cap = dict(want[k]), want[k], st["cfg"][k].get("coin_cap")
+        add = listing.parts(bk)
         for c, s in dip.slots(bk).items():
+            add[c] = add.get(c, 0.0) + s["qty"]
+        for c, q in add.items():
             if mids.get(c):
-                usd = tgt.get(c, 0.0) + s["qty"] * mids[c] / scale
+                usd = tgt.get(c, 0.0) + q * mids[c] / scale
                 tgt[c] = usd if cap is None else max(-cap, min(cap, usd))
     return _trade(st, b, eq, mids, want, scale, plans, None, core)
 
@@ -1322,6 +1335,7 @@ def _trade(st: dict, b, eq: float, mids: dict, want: dict, scale: float, plans: 
         for k in core or {}:
             for x in dip.slots(st["book"][k]).values():
                 x["qty"] *= f
+            listing.scale(st["book"][k], f)
     weights = {c: v / eq for c, v in total.items() if eq > 0 and abs(v) > 1e-9}
     try:
         e = _engine(st, b)
@@ -1345,7 +1359,8 @@ def _trade(st: dict, b, eq: float, mids: dict, want: dict, scale: float, plans: 
     if only:
         skip = {c for bk in st["book"].values() for c in bk.get("hold") or {}} | set(held)
         skip -= pick
-    todo = [x for x in orders(weights, eq, held, mids, b.tradable(), dec) if pick is None or x[0] in pick]
+    band = 0.0 if only and only.get("exact") else BAND          # 상장 숏·BTC 짝은 10% 문턱 없이 맞춘다
+    todo = [x for x in orders(weights, eq, held, mids, b.tradable(), dec, band) if pick is None or x[0] in pick]
     wq = {k: {c: usd * scale / mids[c] for c, usd in tgt.items() if mids.get(c)} for k, tgt in want.items()}
     for k, x in (core or {}).items():
         st["book"][k]["core"] = {c: usd * scale / mids[c] for c, usd in x.items() if mids.get(c)}
@@ -1391,7 +1406,7 @@ def _trade(st: dict, b, eq: float, mids: dict, want: dict, scale: float, plans: 
     if not held_back:
         held2 = e.positions()
         base = {c: v[0] for c, v in e.store.state()["verified"].items()}   # 계획 때 확정 수량(보내기 직전 다시 비교)
-        for c, dq, _ in orders(weights, eq, held2, mids, b.tradable(), dec):
+        for c, dq, _ in orders(weights, eq, held2, mids, b.tradable(), dec, band):
             if pick is not None and c not in pick:
                 continue
             have = held2.get(c, 0.0)
@@ -1521,7 +1536,9 @@ def strat_rows(st: dict, mids: dict) -> list[dict]:
         why = dict(((st.get("strats") or {}).get(k) or {}).get("why") or {})
         for c in bk.get("dip") or {}:
             why[c] = [*[x for x in why.get(c, []) if x[1] > 0], ["dip", 1, 1.0]]
-        rows.append({"key": k, "dip": dip.rows(bk, mids) if k in dip.KEYS else None, "name": inf["name"], "desc": inf["desc"], "lab": inf.get("lab", False),
+        for c in bk.get("lst") or {}:
+            why[c] = [*[x for x in why.get(c, []) if x[1] < 0], ["lst", -1, 1.0]]
+        rows.append({"key": k, "dip": dip.rows(bk, mids) if k in dip.KEYS else None, "lst": listing.rows(bk, mids) if k in listing.KEYS else None, "name": inf["name"], "desc": inf["desc"], "lab": inf.get("lab", False),
                      "cfg": cfg, "auto": cfg.get("usd") is None, "start": start,
                      "val": None if val is None else round(val, 2),
                      "pnl": None if val is None or start is None else round(val - start, 2),
@@ -1664,7 +1681,7 @@ def sims_due(t: datetime | None = None) -> list[str]:
     return out
 
 
-def sims_tick(mids: dict, plans: dict | None = None, sig: dict | None = None) -> list[str]:
+def sims_tick(mids: dict, plans: dict | None = None, sig: dict | None = None, lsig: dict | None = None) -> list[str]:
     """모의 운용들: 시세로 전략 가치 맞추기, 손절선 확인, (plans가 있으면) 그날 다시 맞추기, 잔고 기록."""
     msgs = []
     for k in sim_keys():
@@ -1678,6 +1695,7 @@ def sims_tick(mids: dict, plans: dict | None = None, sig: dict | None = None) ->
         if plans is not None and due(st) and k in plans.get("strats", {}):
             rebalance(st, b, {"mode": "run", "risk": 1.0}, plans=plans)
         msgs += [f"[모의 {multi.info(k)['name']}] {t}" for t in dip.step(st, b, {"mode": "run", "risk": 1.0}, mids, sig, now())]
+        msgs += [f"[모의 {multi.info(k)['name']}] {t}" for t in listing.step(st, b, {"mode": "run", "risk": 1.0}, mids, lsig, now())]
         record(st, b.equity())
         save_state(st, sp)
     return msgs

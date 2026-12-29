@@ -25,7 +25,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from . import dip
+from . import dip, listing
 from .lab import strategies as S
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,9 @@ STRATS = {s.key: s for s in [
     Strat("d15_dip", "전략6 전략5 + 폭락 되돌림 50%",
           "전략5를 그대로 돌리면서, BTC가 하루 4% 넘게 빠진 때만 급락한 변동성 큰 코인을 전략 가치의 최대 50%까지 더 산다(한 코인 5%, "
           "+20%에 팔거나 72시간 뒤 정리). 전략5가 들어 있으니 전략5와 함께 고르지 말고 바꿔서 쓴다."),
+    Strat("d15_dip_list", "전략7 전략6 + 원화 상장 숏",
+          "전략6을 그대로 돌리면서, 빗썸 원화 마켓에 새로 올라온 코인을 상장 다음 날부터 30일 숏하고 같은 금액만큼 BTC를 롱한다(한 코인 5~10%, "
+          "합 50%까지, 150% 오르면 손절). 전략5·6이 들어 있으니 함께 고르지 말고 바꿔서 쓴다."),
 ]}
 MV = {"look": 180, "shrink": 0.5, "cap": 0.5, "every": 7}
 DEFAULT = ("regime",)
@@ -77,6 +80,8 @@ PART_TEXT = {
     "low": ("20일", "매주 월요일 지난 20일 하루 수익 변동(표준편차)이 가장 작은 20%는 롱, 가장 큰 20%는 숏(덜 흔들리는 코인이 오래 버팀)"),
     "dip": ("1시간 봉", "BTC가 24시간 4% 넘게 빠졌을 때, 1시간 RSI14가 30 미만이고 변동성(168시간 표준편차)이 2.29% 이상인 코인을 많이 빠진 것부터 롱. "
             "+20%면 팔고, 아니면 72시간 뒤 정리. 손절 없음"),
+    "lst": ("빗썸 새 상장", "하이퍼리퀴드에 이미 있던 코인이 빗썸 원화 마켓에 새로 올라오면 다음 날 01시(UTC)부터 숏 + 같은 금액 BTC 롱. 상장날 거래량이 직전 20일 "
+            "중앙의 1.6배 이하면 10%, 넘으면 5%. 30일 뒤 정리, 150% 오르면 손절"),
     "fd_xs": ("3일", "매주 최근 3일 펀딩비가 가장 낮은 20%는 롱, 가장 높은 20%는 숏(쏠림 반대 + 펀딩 차이 받기)"),
 }
 _SIZING = ["묶음 안 매매법은 '같은 위험'으로 나눈다: 최근 90일 덜 흔들린 매매법에 돈을 더, 많이 흔들린 매매법엔 덜.",
@@ -138,7 +143,19 @@ EXPLAIN["d15_dip"] = {
                "PC가 꺼져 있으면 되돌림 진입·익절·72시간 정리가 켜질 때까지 멈춘다(놓친 신호는 건너뜀)."],
     "guard": _GUARD}
 
-PART_NAME = {"low": "저변동성 롱숏", "dip": "폭락 되돌림"}
+EXPLAIN["d15_dip_list"] = {
+    "how": [*EXPLAIN["d15_dip"]["how"],
+            "여기에 '원화 상장 숏'을 더 얹는다: 한 시간에 한 번 빗썸 새 상장을 확인한다. 새 상장이 없으면 전략6과 똑같다.",
+            "왜: 해외 선물이 있던 코인은 원화 상장 뒤 30일 동안 BTC보다 평균 13.5% 처졌다(2020-07~2026-11, 206건). 바이낸스에서 전략6 연 +114%·낙폭 −29% → "
+            "+175%·−28%(상장 숏 이익이 절반이면 +141%·−33%, 0이면 +112%·−38%). 하이퍼리퀴드에서 실제로 할 수 있던 40건(2024~26년)만 얹으면 연 +164% → +198%, "
+            "낙폭 −14% → −16%다. 이익 대부분이 2025~26년이고 2026년은 6건뿐이었다."],
+    "groups": [*EXPLAIN["d15_dip"]["groups"], {"when": "빗썸 원화 마켓에 새 코인이 올라온 다음 날부터 30일(위 묶음에 더해)", "keys": ["lst"]}],
+    "sizing": [*EXPLAIN["d15_dip"]["sizing"],
+               "상장 숏은 한 코인 전략 가치의 10% 또는 5%, 진입 금액 합 50%까지. 숏한 금액만큼 BTC를 롱하므로 포지션 합은 최대 100% 더 늘 수 있다.",
+               "숏은 코인이 폭등하면 넣은 돈보다 많이 잃을 수 있다. 150% 손절은 1분마다 봇이 보고 내므로 PC가 꺼져 있으면 작동하지 않는다."],
+    "guard": _GUARD}
+
+PART_NAME = {"low": "저변동성 롱숏", "dip": "폭락 되돌림", "lst": "원화 상장 숏"}
 
 
 def explain(key: str) -> dict | None:
@@ -297,7 +314,7 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
 
 
 PART_SHORT = {"tr_tsmom": "모멘텀", "tr_ma": "이평 교차", "pt_alligator": "앨리게이터", "xs_mom_long": "강한 코인",
-              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성", "dip": "폭락 되돌림"}
+              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성", "dip": "폭락 되돌림", "lst": "상장 숏"}
 
 
 def why(contrib: dict, target: pd.Series, min_share: float = 0.1) -> dict:
@@ -422,6 +439,13 @@ def lab_params(key: str) -> dict:
     return {s.key: s for s in S.SPECS}[key].grid[0]
 
 
+def _add_ret(key: str, ret: pd.Series) -> pd.Series:
+    """화면 성적: 전략5 하루 수익에 그 전략이 얹는 몫의 기록을 더한다."""
+    if key in dip.KEYS:
+        ret = dip.with_dip(ret)
+    return listing.with_listing(ret) if key in listing.KEYS else ret
+
+
 def _d15(ctx, live: bool, key: str = "d15") -> dict:
     """전략5(perp_bot/dfinal.py). 실제로 고른 전략이면 수집 장애 검사를 켠다(장애면 예외 → 오늘 주문 안 함).
     고르지 않았으면 성적 표시용이라 실패해도 빈 결과.
@@ -435,7 +459,7 @@ def _d15(ctx, live: bool, key: str = "d15") -> dict:
         if live:
             raise
         return {"ret": pd.Series(dtype=float), "target": pd.DataFrame()}
-    ret = dip.with_dip(p["ret"]) if key in dip.KEYS else p["ret"]
+    ret = _add_ret(key, p["ret"])
     return {"ret": ret, "target": p["target"], "mix": p["mix"], "state": p.get("state"), "why": p.get("why", {})}
 
 
@@ -473,7 +497,7 @@ def _plans(keys, ctx, guard: bool = True) -> dict:
         if key in ("d15", *dip.KEYS):
             if d5 is None:
                 d5 = _d15(ctx, guard and any(k in keys for k in ("d15", *dip.KEYS)))
-            p = d5 if key == "d15" else {**d5, "ret": dip.with_dip(d5["ret"])}
+            p = {**d5, "ret": _add_ret(key, d5["ret"])}
         elif key in STRATS:
             p = plan(key, R, W, btc)
         else:

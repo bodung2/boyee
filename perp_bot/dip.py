@@ -1,4 +1,4 @@
-"""전략6의 '폭락 되돌림' 몫(검증: docs/STRATEGY_FINDINGS.md 5-15·5-16, 규칙 A 고수익형).
+"""전략6·7의 '폭락 되돌림' 몫(검증: docs/STRATEGY_FINDINGS.md 5-15·5-16, 규칙 A 고수익형).
 
 BTC가 24시간 4% 넘게 빠진 때, 변동성이 크고 많이 밀린 코인을 다음 1시간 봉 시작에 사서 +20%에 팔거나 72시간 뒤 정리한다.
 - 신호(1시간 봉 마감): RSI14 < 30, 최근 168시간 1시간 수익 표준편차 ≥ 2.29%, BTC 24시간 수익 < −4%,
@@ -7,6 +7,8 @@ BTC가 24시간 4% 넘게 빠진 때, 변동성이 크고 많이 밀린 코인�
 - 전략5의 목표(core)와 되돌림 몫(slot)을 한 장부에서 더해 '한 코인 = 한 목표'로 주문한다. 같은 코인을 전략5가 숏이면 상쇄된다.
   정리할 때 목표는 늘 '전략5가 마지막으로 정한 수량'이라 되돌림 몫 때문에 반대 포지션이 생기지 않는다.
 - 관리자(control.py)가 1분마다 익절·시간 정리를 보고, 매시 정각 뒤 WINDOW분 안에 신호를 한 번 찾는다. 이때를 놓치면 그 시간은 건너뛴다.
+
+전략7은 여기에 원화 상장 숏 몫(listing.py)이 더 얹힌다: 되돌림을 얹기 전 목표 = listing.base().
 
 장부: bk["core"][코인] = 전략5 목표 수량, bk["dip"][코인] = {qty, entry, at, until} (주문 결과를 기다리는 동안은 want·base도).
 """
@@ -20,9 +22,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from . import listing
+
 log = logging.getLogger(__name__)
 
-KEYS = ("d15_dip",)              # 이 몫을 얹는 전략
+KEYS = ("d15_dip", "d15_dip_list")              # 이 몫을 얹는 전략
 DIP_W, SLOTS = 0.5, 10           # 전략 가치 대비 최대 비중, 칸 수
 RSI_MAX, VOL_MIN, BTC_MAX, LIQ_MIN = 30.0, 0.0229, -0.04, 1e6
 TP, HOLD_H = 0.20, 72
@@ -161,7 +165,6 @@ def step(st: dict, b, ctl: dict, mids: dict, sig: dict | None, t: datetime) -> l
     for k, bk in _books(st):
         if bk.get("off") or st.get("killed") or live.blocked(st):
             continue
-        core = bk.get("core") or {}
         out = {}
         for c, s in slots(bk).items():
             m = mids.get(c)
@@ -171,7 +174,7 @@ def step(st: dict, b, ctl: dict, mids: dict, sig: dict | None, t: datetime) -> l
                 out[c] = "72시간 정리"
         if out:
             text = ", ".join(f"{c} {w}({mids[c] / slots(bk)[c]['entry'] - 1:+.1%})" for c, w in out.items())
-            if live.rebalance(st, b, ctl, only={"key": k, "qty": {c: core.get(c, 0.0) for c in out},
+            if live.rebalance(st, b, ctl, only={"key": k, "qty": {c: listing.base(bk, c) for c in out},
                                                 "text": "[폭락 되돌림] 정리: " + text}) is not None:
                 for c in out:
                     slots(bk).pop(c, None)
@@ -187,7 +190,7 @@ def step(st: dict, b, ctl: dict, mids: dict, sig: dict | None, t: datetime) -> l
             for c, s in new.items():
                 slots(bk)[c] = s
             text = ", ".join(new)
-            ok = live.rebalance(st, b, ctl, only={"key": k, "qty": {c: core.get(c, 0.0) + s["want"] for c, s in new.items()},
+            ok = live.rebalance(st, b, ctl, only={"key": k, "qty": {c: listing.base(bk, c) + s["want"] for c, s in new.items()},
                                                   "text": f"[폭락 되돌림] BTC 24시간 {sig['btc24']:+.1%} — 사기: {text}"})
             if ok is None:                                     # 주문 전 확인에서 막힘: 다음 분에 다시(WINDOW 안에서만)
                 for c in new:
@@ -216,7 +219,7 @@ def _pick(st, b, k, bk, ctl, mids, sig, t) -> dict[str, dict]:
     gross = sum(abs(q) * mids.get(c, 0.0) for c, q in b.positions().items())
     out = {}
     for c in names[:free]:
-        core = (bk.get("core") or {}).get(c, 0.0)
+        core = listing.base(bk, c)
         x = usd if cap is None else min(usd, max(0.0, cap - core * mids[c]))
         if x < live.MIN_ORDER or gross + x > live.HARD_LEV * eq:
             continue
