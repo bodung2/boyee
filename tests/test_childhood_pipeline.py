@@ -1,4 +1,5 @@
 import json
+import json
 
 import pytest
 
@@ -381,6 +382,33 @@ def test_codex_factcheck_uses_subscription_cli(cfg, tmp_path):
     args = log.read_text().splitlines()[0]
     assert args.startswith("exec --search") and "--sandbox read-only" in args
     assert "mcp_servers={}" in args                  # 사용자 MCP 서버 로그인 문제로 실패하지 않게 끈다
+
+
+def test_codex_switches_to_account_model_when_model_is_removed(cfg, tmp_path, monkeypatch):
+    home = tmp_path / "codex_home"
+    home.mkdir()
+    (home / "models_cache.json").write_text(json.dumps({"models": [
+        {"slug": "hidden-one", "visibility": "hide", "priority": 0},
+        {"slug": "good-model", "visibility": "list", "priority": 1},
+        {"slug": "other", "visibility": "list", "priority": 2}]}), encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.delenv("CODEX_FALLBACK_MODEL", raising=False)
+    script = tmp_path / "codex_m"
+    script.write_text(f"""#!{__import__('sys').executable}
+import sys
+sys.stdin.read()
+args = sys.argv[1:]
+if "good-model" not in args:
+    print('ERROR: {{"type":"error","status":400,"error":{{"message":"The \\'gone-model\\' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}}}', file=sys.stderr)
+    sys.exit(1)
+out = args[args.index("--output-last-message") + 1]
+open(out, "w", encoding="utf-8").write("ok")
+""", encoding="utf-8")
+    script.chmod(0o755)
+    cfg.codex_bin = str(script)
+    cfg.codex_model = "gone-model"
+    cfg.log_dir = tmp_path / "logs"
+    assert openai_client.run_codex(cfg, "hi") == "ok"
 
 
 def test_codex_error_detail_skips_mcp_auth_noise(cfg, tmp_path):

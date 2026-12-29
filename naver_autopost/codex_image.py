@@ -19,7 +19,7 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Config
-from .openai_client import CodexAccountError, _LOGIN_OR_LIMIT, no_mcp_args
+from .openai_client import CodexAccountError, _LOGIN_OR_LIMIT, MODEL_UNSUPPORTED, no_mcp_args, pick_fallback_model
 
 log = logging.getLogger(__name__)
 IMAGE_EXTS = {".png", ".webp", ".jpg", ".jpeg"}
@@ -80,27 +80,20 @@ def _to_png(src: Path, out: Path, max_width: int = 1600) -> None:
     img.save(out, "PNG", optimize=True)
 
 
-# Codex 기본 모델이 ChatGPT 계정에서 안 되는 모델로 바뀌면(12/21: "... model is not supported when using
-# Codex with a ChatGPT account") 그림이 0장이 된다. 그때는 블로거 글쓰기에 쓰는 모델로 한 번 더 시도한다.
-_MODEL_UNSUPPORTED = re.compile(r"model is not supported|unsupported model|model_not_found", re.I)
-
-
-def fallback_model() -> str:
-    return (os.environ.get("CODEX_FALLBACK_MODEL") or "gpt-5.6-sol").strip()
-
-
 def run_for_image(cfg: Config, prompt: str, out: Path, convert, timeout: int, what: str = "그림",
                   images: list[Path] | None = None) -> Path:
     """Codex에 그림 한 장을 만들게 하고, 그 파일을 convert(원본, out)로 옮긴다.
     작업 폴더에 저장한 그림이 있으면 그것을, 없으면 image_gen 기본 폴더의 새 그림을 쓴다.
     images를 주면 그 그림들을 첫 메시지에 붙여 참고 그림으로 보여 준다.
-    지정한(또는 기본) 모델을 계정이 지원하지 않으면 fallback_model()로 한 번 더 시도한다."""
+    지정한(또는 기본) 모델을 계정이 지원하지 않으면 계정 모델 목록의 다른 모델로 한 번 더 시도한다."""
     model = getattr(cfg, "codex_model", "") or ""
     try:
         return _run_once(cfg, model, prompt, out, convert, timeout, what, images)
     except CodexImageError as e:
-        backup = fallback_model()
-        if not backup or backup == model or not _MODEL_UNSUPPORTED.search(e.output or str(e)):
+        text = e.output or str(e)
+        m = re.search(r"The '([^']+)' model is not supported", text)
+        backup = pick_fallback_model(m.group(1) if m else model, {model})
+        if not backup or not MODEL_UNSUPPORTED.search(text):
             raise
         log.warning("Codex 모델 '%s'을(를) 이 계정에서 쓸 수 없어 '%s'(으)로 다시 만듭니다", model or "(기본값)", backup)
         return _run_once(cfg, backup, prompt, out, convert, timeout, what, images)
