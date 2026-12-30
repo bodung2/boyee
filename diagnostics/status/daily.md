@@ -1,45 +1,40 @@
-# 하루 상태 · 2026-12-29 (22:43 기준)
+# 하루 상태 · 2026-12-30 (22:43 기준)
 
 ## 발행
 
 | 블로그 | 오늘 | 마지막 발행 |
 |---|---|---|
-| 네이버 교육 | 0편 | 2026-12-28 |
-| 교육 시리즈 | 0편 | 2026-12-28 |
-| 네이버 유아 | 0편 | 2026-12-28 |
+| 네이버 교육 | ✅ 1편 | 2026-12-30 |
+| 교육 시리즈 | ✅ 1편 | 2026-12-30 |
+| 네이버 유아 | ✅ 1편 | 2026-12-30 |
 | 네이버 유아 장소 | 0편 | 2026-11-11 |
 | 유아 무료 활동지 | 0편 | 2026-12-26 |
-| 네이버 투자 | 0편 | 2026-12-28 |
-| 네이버 시황 | 0편 | 2026-12-28 |
+| 네이버 투자 | ✅ 1편 | 2026-12-30 |
+| 네이버 시황 | ✅ 1편 | 2026-12-30 |
 | 티스토리 | 0편 | 2026-12-13 |
-| 구글 블로거 | ✅ 1편 | 2026-12-29 |
+| 구글 블로거 | ✅ 1편 | 2026-12-30 |
 
 ## 티스토리 로그인
 
-- 마지막 점검 2026-12-29 10:19 → 정상 · 직접 로그인 후 1일째 · 지금까지 유지 기간 0.5일, 7.4일, 9.9일, 1.2일 → 약 0일 남음
+- 마지막 점검 2026-12-30 07:50 → 정상 · 직접 로그인 후 2일째 · 지금까지 유지 기간 0.5일, 7.4일, 9.9일, 1.2일 → 약 0일 남음
 
 ## 구글 블로거 색인
 
-- 2026-12-29 색인 17/116편(14%, 확인한 글 116편) · 최근 28일 검색 노출 1·클릭 0 · 안 된 이유: 발견됨·색인 안 됨 45, 구글이 아직 모름 45, 읽어 갔지만 색인 안 됨 7
+- 2026-12-30 색인 17/117편(14%, 확인한 글 117편) · 최근 28일 검색 노출 1·클릭 0 · 안 된 이유: 발견됨·색인 안 됨 54, 구글이 아직 모름 37, 읽어 갔지만 색인 안 됨 7
 
 ## 오늘의 실패·경고 알림
 
-- 03:12 [구글 블로거 자동발행 완료 (21:00 예약)] Korean Public Elementary School Enrollment for Foreign Children: 2027 Guide (주소) 실제 사진 0장(커먼즈에 쓸 수 있는 후보 없음) · 생성 그림 2장 + 사진 대신 실사풍 생성 이미지 1장 · ⚠️ 인포그래픽을 넣지 못했습니다: Codex(ChatGPT)를 쓸 수 없습니다: Codex 실행 오류(exit 1): 2026-12-28T18:12:38.668264Z ERROR rmcp::transport::worker: wo
-- 06:06 [교육 정책 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-28T21:06:51.309609Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소)
-- 07:05 [돈·생활 숫자 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-28T22:05:46.559221Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주
-- 08:20 [티스토리 로그인 점검 실패] 다음 발행 전에 고쳐 주세요. 티스토리 로그인이 끝났고, 카카오가 비밀번호를 다시 묻습니다(이 자동화 브라우저에서는 카카오가 로그인을 오래 유지해 주지 않습니다 — 11/7 relogin-test --real로 확인). PC에서 `.venv\Scripts\python.exe -m tistory_autopost login`으로 다시 로그인하세요('로그인 상태 유지'·'간편로그인 정보 저장' 체크). 다시 로그인하면 티스토리 로그인이 끝날 때까지 하루 3번 점검이 계속 새로 고칩니다.
-- 09:11 [전략 운용] 다시 맞춤(실거래): 주문 14건, 실패 1건 — SNX: 보내기 직전 확인에서 취소(계획·정지·수량 변경) — 남은 진입 멈춤, 일부 체결 1건(SNX 0/172) · 잔고 564$ · BTC 하락장 — 10분 뒤 다시 맞춤(1/3)
-- 09:22 [전략 운용] 다시 맞춤(실거래): 주문 1건, 실패 1건 — SNX: 보내기 직전 확인에서 취소(계획·정지·수량 변경) — 남은 진입 멈춤, 일부 체결 1건(SNX 0/171.6) · 잔고 564$ · BTC 하락장 — 10분 뒤 다시 맞춤(2/3)
-- 09:33 [전략 운용] 다시 맞춤(실거래): 주문 1건, 실패 1건 — SNX: 보내기 직전 확인에서 취소(계획·정지·수량 변경) — 남은 진입 멈춤, 일부 체결 1건(SNX 0/170.8) · 잔고 564$ · BTC 하락장 — 오늘 3번 모두 다 맞추지 못함, 직접 확인 필요(남은 정리는 계속 추적)
-- 10:00 [돈·생활 숫자 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-29T01:00:19.526219Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주
-- 10:27 [티스토리 자동발행 실패] 2026-12-29 Codex 실행 오류(exit 1): 2026-12-29T01:27:10.995265Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소) error=\"invalid_token\", error_
-- 11:00 [교육 정책 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-29T02:00:19.139545Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소)
-- 14:10 [구글 블로거 2편째(트렌드) 자동발행 실패] 2026-12-29 Codex(ChatGPT)를 쓸 수 없습니다: Codex 실행 오류(exit 1): - 2026-11-25 | Korea Apartment Noise Rules in 2026: Decibel Limits and What to Do | (주소) | labels: Housing in Korea, Korean Apartments, Life in Korea, Apartment Noise, Foreign Residents | - 2026-11-23 | Opening a Kor
-- 16:02 [무료 활동지 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-29T07:02:02.679711Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소
-- 16:20 [티스토리] 카카오 로그인 유지가 약 0일 뒤 끝날 수 있어요(지금까지 0.5일, 7.4일, 9.9일, 1.2일 만에 끝남). 편할 때 PC에서 `.venv\Scripts\python.exe -m tistory_autopost login`을 한 번 해 주세요('로그인 상태 유지'·'간편로그인 정보 저장' 체크). 그러면 발행이 막히지 않습니다.
-- 17:07 [티스토리 자동발행 실패 2편째] 2026-12-29 Codex 실행 오류(exit 1): 2026-12-29T08:07:54.584990Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소) error=\"invalid_token\", er
-- 17:51 [매일 시황 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-29T08:51:43.511049Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소)
-- 19:00 [유아교육 이웃 후보 실패] 2026-12-29 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 19:00 [교육 정책 이웃 후보 실패] 2026-12-29 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 19:00 [돈·생활 숫자 이웃 후보 실패] 2026-12-29 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
-- 19:30 [매일 시황 자동발행 실패] 2026-12-29 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): 2026-12-29T10:30:18.159280Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer realm=\"OAuth\", resource_metadata=\"(주소)
+- 00:06 [PC 저장 공간 부족] C 드라이브 남은 공간이 3.0GB예요(자동 정리 뒤). 꽉 차면 그날 글쓰기가 모두 실패합니다. 휴지통 비우기·디스크 정리를 해 주세요. 큰 폴더: C:\Users\박보영\Downloads 88.5GB, C:\Users\박보영\AppData\Local\Google 24.9GB, C:\Users\박보영\.codex 17.9GB, C:\Users\박보영\AppData\Local\Microsoft 2.7GB, C:\Users\박보영\.claude 1.3GB, C:\Users\박보영\.local 1.3GB
+- 06:07 [교육 정책 자동발행 실패] 2026-12-30 ChatGPT(Codex) 팩트체크를 할 수 없습니다: Codex 실행 오류(exit 1): ERROR: exceeded retry limit, last status: 429 Too Many Requests (전체: logs/codex_last_error.log) → 11:00에 자동으로 한 번 더 시도합니다(멈춘 단계부터 이어서).
+- 07:12 [돈·생활 숫자 자동발행 완료] 가구소득 1억, 상위 몇 %일까? (주소) 카테고리: 숫자로 보는 한국 ⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인)
+- 07:50 [티스토리] 카카오 로그인 유지가 약 0일 뒤 끝날 수 있어요(지금까지 0.5일, 7.4일, 9.9일, 1.2일 만에 끝남). 편할 때 PC에서 `.venv\Scripts\python.exe -m tistory_autopost login`을 한 번 해 주세요('로그인 상태 유지'·'간편로그인 정보 저장' 체크). 그러면 발행이 막히지 않습니다.
+- 08:47 [티스토리 자동발행 실패] 2026-12-30 2번 시도했지만 발행 기준을 통과한 글을 만들지 못했습니다. 팩트체크 수정 후 구조 검증 실패: - 그림 자리 ['illust_a', 'illust_b']에 맞는 illustrations가 없습니다
+- 11:04 [교육 정책 자동발행 완료] 겨울방학 틈새돌봄 총정리 | 2,078곳, 점심·저녁 돌봄 신청 방법 (주소) 카테고리: 교육정보 ⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인) 📱 인스타·쓰레드 초안 준비 → 저녁 예약 시각에 발행(고치려면 C:\Users\박보영\boyee\output\edu\2026-12-30\social.json)
+- 12:09 [유아교육 자동발행 완료] 내년 3세 무상교육·보육, 우리 아이도 해당될까? | 2027년 확대 정리 (주소) 카테고리: 유아 발달 ⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인) 📱 인스타·쓰레드 초안 준비 → 저녁 예약 시각에 발행(고치려면 C:\Users\박보영\boyee\output\childhood\2026-12-30\social.json)
+- 14:22 [구글 블로거 2편째(트렌드) 자동발행 실패] 2026-12-30 2번 시도했지만 발행 기준을 통과한 글을 만들지 못했습니다. 팩트체크 불합격(fix): The festival details are supported, but corrupted Korean text needs correction. The two linked Blogger guides could not be accessed, so their contents and availability could not be verified. [{"text": "Jongno?s eve
+- 16:42 [교직 실무 시리즈 자동발행 완료] [저경력 교사 필수 시리즈 ⑭] 행동특성 종합의견, AI로 써도 될까? (주소) 카테고리: 교직 꿀팁 ⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인)
+- 17:15 [티스토리 자동발행 실패 2편째] 2026-12-30 2번 시도했지만 발행 기준을 통과한 글을 만들지 못했습니다. 팩트체크 수정 후 구조 검증 실패: - 그림 자리 ['illust_a', 'illust_b']에 맞는 illustrations가 없습니다
+- 17:53 [매일 시황 자동발행 완료] 12월 30일 시황 | 코스닥 2.27% 올라 779 마감 (주소) 카테고리: 매일 시황 ⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인)
+- 19:00 [유아교육 이웃 후보 실패] 2026-12-30 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
+- 19:00 [교육 정책 이웃 후보 실패] 2026-12-30 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
+- 19:00 [돈·생활 숫자 이웃 후보 실패] 2026-12-30 구글 시트 로그인이 만료되었거나 취소되었습니다 → python -m naver_autopost sheets-auth 구글 로그인이 만료되었거나 취소되었습니다(HTTP 400): { "error": "invalid_grant", "error_description": "Bad Request" } → python -m blogger_autopost auth 를 다시 실행하세요.
