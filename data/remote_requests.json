@@ -146,6 +146,12 @@
       "action": "diag",
       "profile": "edu",
       "day": "2026-12-29"
+    },
+    {
+      "id": "2026-12-30-tistory-diag-images",
+      "action": "diag",
+      "profile": "tistory",
+      "day": "2026-12-30"
     }
   ]
 }
