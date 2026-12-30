@@ -384,7 +384,7 @@ def test_codex_factcheck_uses_subscription_cli(cfg, tmp_path):
     assert "mcp_servers={}" in args                  # 사용자 MCP 서버 로그인 문제로 실패하지 않게 끈다
 
 
-def test_codex_switches_to_account_model_when_model_is_removed(cfg, tmp_path, monkeypatch):
+def test_codex_switches_to_account_model_when_model_is_removed(cfg, tmp_path, monkeypatch, fresh_models):
     home = tmp_path / "codex_home"
     home.mkdir()
     (home / "models_cache.json").write_text(json.dumps({"models": [
@@ -409,6 +409,46 @@ open(out, "w", encoding="utf-8").write("ok")
     cfg.codex_model = "gone-model"
     cfg.log_dir = tmp_path / "logs"
     assert openai_client.run_codex(cfg, "hi") == "ok"
+
+
+@pytest.fixture
+def fresh_models(monkeypatch):
+    monkeypatch.setattr(openai_client, "_BAD_MODELS", set())
+    monkeypatch.setattr(openai_client, "_GOOD_MODEL", "")
+
+
+def test_codex_image_walks_catalog_and_reuses_the_model_that_worked(cfg, tmp_path, monkeypatch, fresh_models):
+    from naver_autopost import codex_image
+    home = tmp_path / "codex_home"
+    home.mkdir()
+    (home / "models_cache.json").write_text(json.dumps({"models": [
+        {"slug": "also-gone", "priority": 1}, {"slug": "good-model", "priority": 2}]}), encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.delenv("CODEX_FALLBACK_MODEL", raising=False)
+    calls = tmp_path / "calls.txt"
+    script = tmp_path / "codex_walk"
+    script.write_text(f"""#!{__import__('sys').executable}
+import sys, os, pathlib
+sys.stdin.read()
+args = sys.argv[1:]
+m = args[args.index("--model") + 1] if "--model" in args else "default-gone"
+open({str(calls)!r}, "a").write(m + "\\n")
+if m != "good-model":
+    print("ERROR: The '" + m + "' model is not supported when using Codex with a ChatGPT account.")
+    sys.exit(1)
+from PIL import Image
+sid = "0199aaaa-bbbb-cccc-dddd-eeeeffff0002"
+print("session id: " + sid)
+d = pathlib.Path(os.environ["CODEX_HOME"]) / "generated_images" / sid
+d.mkdir(parents=True, exist_ok=True)
+Image.new("RGB", (1536, 1024), "#88aacc").save(d / ("ig_%d.png" % len(open({str(calls)!r}).read().split())))
+""", encoding="utf-8")
+    script.chmod(0o755)
+    cfg.codex_bin = str(script)
+    cfg.codex_model = "first-gone"
+    assert codex_image.generate_image(cfg, "x", tmp_path / "a.png").exists()
+    assert codex_image.generate_image(cfg, "y", tmp_path / "b.png").exists()
+    assert calls.read_text().split() == ["first-gone", "also-gone", "good-model", "good-model"]
 
 
 def test_codex_error_detail_skips_mcp_auth_noise(cfg, tmp_path):
@@ -482,7 +522,7 @@ def test_codex_image_missing_file_is_plain_error(cfg, tmp_path, monkeypatch):
         codex_image.generate_image(cfg, "x", tmp_path / "a.png")
 
 
-def test_codex_image_retries_with_fallback_model_when_default_is_unsupported(cfg, tmp_path, monkeypatch):
+def test_codex_image_retries_with_fallback_model_when_default_is_unsupported(cfg, tmp_path, monkeypatch, fresh_models):
     from naver_autopost import codex_image
     home = tmp_path / "codex_home"
     monkeypatch.setenv("CODEX_HOME", str(home))
