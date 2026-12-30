@@ -151,6 +151,20 @@ def make_illustrations(cfg: TistoryConfig, post: dict, out_dir: Path) -> None:
     post["illustrations"] = keep
 
 
+def drop_orphan_markers(post: dict) -> list[str]:
+    """그림이 빠졌는데(생성·검수 실패) 본문에 남은 [[IMAGE:이름]] 자리를 지운다.
+    12/29~30: 그림 생성이 모두 실패하자 빈 자리 때문에 구조 검증에서 글 전체가 떨어졌다."""
+    have = {str(i.get("name")) for i in post.get("illustrations") or [] if isinstance(i, dict)}
+    body = post.get("body_html", "")
+    gone = sorted(set(re.findall(r"\[\[IMAGE:(\w+)\]\]", body)) - have)
+    for n in gone:
+        body = re.sub(rf"<p>\s*\[\[IMAGE:{n}\]\]\s*</p>\s*|\[\[IMAGE:{n}\]\]", "", body)
+    if gone:
+        log.warning("그림이 없어 본문에서 자리를 뺍니다: %s", gone)
+        post["body_html"] = body
+    return gone
+
+
 def add_infographic(cfg: TistoryConfig, post: dict, out_dir: Path) -> None:
     """검수를 통과한 글로 핵심 숫자 인포그래픽을 만들어 한 줄 요약 앞에 넣는다. 실패해도 발행은 계속한다."""
     if not cfg.infographic:
@@ -199,6 +213,7 @@ def _attempt(cfg: TistoryConfig, today: str, out_dir: Path, feedback: str, resum
 
     if not stage.get("illustrated"):
         make_illustrations(cfg, post, out_dir)
+        drop_orphan_markers(post)
         _save(out_dir / "post.json", post)
         _mark(out_dir, illustrated=True)
 
@@ -211,6 +226,7 @@ def _attempt(cfg: TistoryConfig, today: str, out_dir: Path, feedback: str, resum
             post["illustrations"] = [i for i in post.get("illustrations") or [] if i.get("name") not in bad]
             for n in bad:
                 (out_dir / f"{n}.png").unlink(missing_ok=True)
+            drop_orphan_markers(post)
             _save(out_dir / "post.json", post)
         if fc.get("verdict") != "pass":
             raise Rejected(f"Claude 팩트체크 불합격: {fc.get('summary', '')}\n"
@@ -224,6 +240,8 @@ def _attempt(cfg: TistoryConfig, today: str, out_dir: Path, feedback: str, resum
         _mark(out_dir, gpt_pass=True)
         log.info("ChatGPT 팩트체크 통과")
 
+    if drop_orphan_markers(post):              # 팩트체크가 고쳐 쓰며 빈 자리를 되살린 경우
+        _save(out_dir / "post.json", post)
     errors = _validate(cfg, post)
     if errors:
         raise Rejected("팩트체크 수정 후 구조 검증 실패:\n- " + "\n- ".join(errors))
