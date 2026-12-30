@@ -332,6 +332,10 @@ padding:10px 12px 10px 16px;border-radius:14px;background:#111827;color:#fff;fon
 .sp-b.soon{color:var(--warn)}.sp-b.due{background:color-mix(in srgb,#f59e0b 22%,var(--card));color:var(--ink)}.sp-b.over{background:color-mix(in srgb,#ef4444 22%,var(--card));color:var(--ink)}
 .sp-ok{flex:none;padding:6px 10px;font-size:13px}
 .sp-form{border-top:1px solid var(--line);padding:10px 0 4px}
+.sp-del{flex:none;padding:6px 8px;font-size:14px}
+.sp-add{display:flex;align-items:center;gap:6px;padding-top:10px;margin-top:4px;border-top:1px dashed var(--line)}
+.sp-add input{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:6px 9px;font-size:15px;background:var(--card);color:var(--ink)}
+.sp-add [data-sp-name]{flex:1;min-width:0}.sp-add [data-sp-days]{width:64px;text-align:right}.sp-add span{font-size:13px;color:var(--sub);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -2046,7 +2050,7 @@ function renderGrowth() {
 }
 
 // 화면 버전: 폰이 새 화면을 받았는지 성장 탭 맨 아래에서 확인할 수 있게(바꿀 때마다 올린다)
-const APP_BUILD = "2026.12.30-a";
+const APP_BUILD = "2026.12.30-b";
 // 카드 하나를 그리다 오류가 나도 나머지 화면은 그대로 보이게, 오류 내용은 그 자리에 보여 준다
 function safeCard(name, fn) {
   try { return fn(); }
@@ -2549,10 +2553,6 @@ let TSIDE = store.get("tside") === "us" ? "us" : "me", SEDIT = "";
 const SIDE_GOALS = {me: ["body", "mind"], us: ["craft"]};
 // ---------------- 🏡 집·차 주기 점검표: 시트의 'space_chk' 항목(f.space 공간, f.every 주기(일), f.last 마지막으로 한 날, f.hist 최근 한 날들)
 const SPACE_ICON = {"집": "🏠", "차": "🚗"};
-const SPACE_PRESET = [["집", "에어컨 필터 청소", 90], ["집", "정수기 필터 교체", 180], ["집", "보일러 점검", 365], ["집", "화재감지기·소화기 점검", 180],
-  ["집", "욕실 배수구·실리콘 점검", 30], ["집", "주방 후드·환기구 필터 청소", 90], ["집", "침구 세탁", 14], ["집", "냉장고 정리", 14],
-  ["차", "엔진오일 교체", 180], ["차", "타이어 공기압 점검", 30], ["차", "와이퍼 교체", 365], ["차", "차량 에어컨 필터 교체", 180], ["차", "세차", 14], ["차", "보험·정기검사 일정 확인", 365]];
-const EVERY = [[7, "1주"], [14, "2주"], [30, "1달"], [60, "2달"], [90, "3달"], [180, "6달"], [365, "1년"], [730, "2년"]];
 const chks = () => DATA.items.filter(i => i.category === "space_chk");
 // 다음 할 날까지 남은 날(음수 = 지남). 한 번도 안 했으면 null(바로 할 일로 봄)
 function chkLeft(c) { if (!c.f.last) return null; return Math.round((parseDay(addDays(c.f.last, num(c.f.every) || 30)) - parseDay(DATA.today)) / 864e5); }
@@ -2563,64 +2563,64 @@ function chkBadge(c) {
   if (d === 0) return '<span class="sp-b due">오늘</span>';
   return `<span class="sp-b${d <= 7 ? " soon" : ""}">D-${d}</span>`;
 }
-const everyLabel = n => (EVERY.find(([d]) => d === n) || [0, n + "일"])[1];
+const everyLabel = n => n + "일";              // 주기는 직접 적은 날수 그대로
 function updLocal(it, what) {
   const i = DATA.items.findIndex(x => sameId(x, it.id)); if (i >= 0) DATA.items[i] = it;
   bgSave(() => api("saveItem", {id: realId(it.id), category: it.category, name: it.name, date: it.date || "", f: it.f}), what);
 }
-function spaceForm(c, space) {
-  const f = c ? c.f : {space, every: 30, last: ""}, ev = num(f.every) || 30;
-  return `<div class="sp-form" id="spform"><div class="f"><label>점검 항목</label><input id="sp_name" maxlength="60" value="${esc(c ? c.name : "")}" placeholder="예: 에어컨 필터 청소"></div>
-    <div class="row" style="gap:8px;align-items:flex-end"><div class="f" style="flex:1"><label>공간</label><input id="sp_space" list="sp_spaces" maxlength="20" value="${esc(f.space || "집")}">
-      <datalist id="sp_spaces">${[...new Set(["집", "차", ...chks().map(x => x.f.space)])].map(x => `<option value="${esc(x)}">`).join("")}</datalist></div>
-      <div class="f" style="flex:1"><label>주기</label><select id="sp_every">${(EVERY.some(([d]) => d === ev) ? EVERY : [...EVERY, [ev, ev + "일"]]).map(([d, l]) => `<option value="${d}"${d === ev ? " selected" : ""}>${l}마다</option>`).join("")}</select></div></div>
-    <div class="f"><label>마지막으로 한 날 (모르면 비워 두기)</label><input id="sp_last" type="date" max="${esc(DATA.today)}" value="${esc(f.last || "")}"></div>
-    <div class="row"><span>${c ? `<button class="btn danger" type="button" data-t="spdel" data-id="${esc(c.id)}">지우기</button>` : ""}</span>
-      <span><button class="btn" type="button" data-t="spcancel">취소</button> <button class="btn primary" type="button" data-t="spsave" data-id="${esc(c ? c.id : "")}">저장</button></span></div></div>`;
+function spaceForm(c) {
+  return `<div class="sp-form" id="spform"><div class="f"><label>잊지 않을 일</label><input id="sp_name" maxlength="60" value="${esc(c.name)}"></div>
+    <div class="row" style="gap:8px;align-items:flex-end"><div class="f" style="flex:1"><label>며칠마다</label><input id="sp_every" type="number" inputmode="numeric" min="1" max="3650" value="${esc(String(num(c.f.every) || 30))}"></div>
+      <div class="f" style="flex:1.4"><label>마지막으로 한 날(모르면 비워 두기)</label><input id="sp_last" type="date" max="${esc(DATA.today)}" value="${esc(c.f.last || "")}"></div></div>
+    <div class="row"><span></span><span><button class="btn" type="button" data-t="spcancel">취소</button> <button class="btn primary" type="button" data-t="spsave" data-id="${esc(c.id)}">저장</button></span></div></div>`;
 }
+// 집·차 칸: 내가 적은 '잊지 않을 일'과 며칠마다인지. 할 때가 된 것부터, 줄마다 ✓ 했어요 · 🗑 지우기, 맨 아래에서 바로 추가
 function spaceHTML() {
   const list = chks();
-  if (!list.length) return `<h2>🏡 집·차 주기 점검표</h2><div class="card"><p class="muted" style="margin:0 0 10px;line-height:1.6">필터 교체·엔진오일처럼 때가 되면 해야 하는 일을 주기와 함께 적어 두면, 할 때가 된 것부터 보여 줘요.</p>
-    <button class="btn primary" type="button" data-t="spreset">기본 점검표로 시작하기(집 8 · 차 6)</button> <button class="btn" type="button" data-t="spnew" data-space="집">＋ 직접 추가</button>
-    ${SEDIT === "new" ? spaceForm(null, "집") : ""}</div>`;
-  const spaces = [...new Set(["집", "차", ...list.map(c => c.f.space || "집")])].filter(sp => list.some(c => (c.f.space || "집") === sp));
+  const spaces = [...new Set(["집", "차", ...list.map(c => c.f.space || "집")])];
   const dueN = list.filter(c => { const d = chkLeft(c); return d == null || d <= 0; }).length;
   const order = c => { const d = chkLeft(c); return d == null ? -1e5 : d; };
-  return `<h2>🏡 집·차 주기 점검표 <span class="muted" style="font-size:13px;font-weight:400">${dueN ? `할 때가 된 것 <b style="color:var(--warn)">${dueN}개</b>` : "모두 제때 했어요 ✓"}</span></h2>`
-    + spaces.map(sp => `<div class="card sp-card"><div class="row"><b style="font-size:16px">${SPACE_ICON[sp] || "📦"} ${esc(sp)}</b><button class="btn" type="button" data-t="spnew" data-space="${esc(sp)}">＋ 항목</button></div>
-      ${SEDIT === "new:" + sp ? spaceForm(null, sp) : ""}
-      ${list.filter(c => (c.f.space || "집") === sp).sort((a, b) => order(a) - order(b)).map(c => SEDIT === c.id ? spaceForm(c) : `<div class="sp-item">
-        <button type="button" class="sp-n" data-t="spedit" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><small>${everyLabel(num(c.f.every) || 30)}마다${c.f.last ? " · 마지막 " + esc(c.f.last.slice(5).replace("-", "/")) : ""}</small></button>
-        ${chkBadge(c)}<button class="btn primary sp-ok" type="button" data-t="spdone" data-id="${esc(c.id)}">✓ 했어요</button></div>`).join("")}</div>`).join("")
-    + `<p class="muted" style="font-size:12px">항목 이름을 누르면 주기·마지막 한 날을 고치거나 지울 수 있어요. 공간 이름을 새로 적으면(예: 아이 방) 칸이 새로 생겨요.</p>`;
+  return `<h2>🏡 잊지 않을 일 <span class="muted" style="font-size:13px;font-weight:400">${!list.length ? "집·차에서 때마다 챙길 일을 적어 두세요" : dueN ? `할 때가 된 것 <b style="color:var(--warn)">${dueN}개</b>` : "모두 제때 했어요 ✓"}</span></h2>`
+    + spaces.map(sp => { const L = list.filter(c => (c.f.space || "집") === sp).sort((a, b) => order(a) - order(b));
+      return `<div class="card sp-card"><b style="font-size:16px">${SPACE_ICON[sp] || "📦"} ${esc(sp)}</b>
+      ${L.map(c => SEDIT === c.id ? spaceForm(c) : `<div class="sp-item">
+        <button type="button" class="sp-n" data-t="spedit" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><small>${num(c.f.every) || 30}일마다${c.f.last ? " · 마지막 " + esc(c.f.last.slice(5).replace("-", "/")) : ""}</small></button>
+        ${chkBadge(c)}<button class="btn primary sp-ok" type="button" data-t="spdone" data-id="${esc(c.id)}">✓ 했어요</button>
+        <button class="btn sp-del" type="button" data-t="spdel" data-id="${esc(c.id)}" aria-label="지우기">🗑</button></div>`).join("")}
+      <div class="sp-add"><input data-sp-name="${esc(sp)}" maxlength="60" placeholder="${sp === "차" ? "예: 엔진오일 교체" : sp === "집" ? "예: 정수기 필터" : "잊지 않을 일"}">
+        <input data-sp-days="${esc(sp)}" type="number" inputmode="numeric" min="1" max="3650" value="30" aria-label="며칠마다"><span>일마다</span>
+        <button class="btn primary" type="button" data-t="spadd" data-space="${esc(sp)}">추가</button></div></div>`; }).join("")
+    + `<p class="muted" style="font-size:12px">✓ 했어요를 누르면 오늘 한 것으로 기록되고 다음 날짜가 계산돼요. 이름을 누르면 며칠마다·마지막 한 날을 고쳐요.</p>`;
 }
 async function spaceAct(t, b) {
   const id = b.dataset.id;
-  if (t === "spreset") {
-    SPACE_PRESET.forEach(([space, name, every]) => addLocal({category: "space_chk", name, date: DATA.today, f: {space, every, last: ""}}, "점검표"));
-    renderTimer(); return toast("기본 점검표를 만들었어요 · 마지막으로 한 날을 알면 항목을 눌러 적어 주세요", true);
+  if (t === "spadd") {
+    const sp = b.dataset.space, box = b.closest(".sp-add");
+    const name = box.querySelector("[data-sp-name]").value.trim(), every = Math.round(num(box.querySelector("[data-sp-days]").value) || 0);
+    if (!name) return toast("잊지 않을 일을 적어 주세요");
+    if (!(every >= 1 && every <= 3650)) return toast("며칠마다인지 1~3650 사이로 적어 주세요");
+    addLocal({category: "space_chk", name, date: DATA.today, f: {space: sp, every, last: ""}}, "잊지 않을 일");
+    renderTimer(); return toast(`${SPACE_ICON[sp] || "📦"} ${name} · ${every}일마다`);
   }
-  if (t === "spnew") { SEDIT = chks().length ? "new:" + (b.dataset.space || "집") : "new"; return renderTimer(); }
   if (t === "spedit") { SEDIT = id; return renderTimer(); }
   if (t === "spcancel") { SEDIT = ""; return renderTimer(); }
   if (t === "spsave") {
-    const name = $("#sp_name").value.trim(), space = ($("#sp_space").value || "집").trim().slice(0, 20), every = num($("#sp_every").value) || 30, last = $("#sp_last").value || "";
-    if (!name) return toast("점검 항목 이름을 적어 주세요");
+    const c = chks().find(x => sameId(x, id)); if (!c) return;
+    const name = $("#sp_name").value.trim(), every = Math.round(num($("#sp_every").value) || 0), last = $("#sp_last").value || "";
+    if (!name) return toast("이름을 적어 주세요");
+    if (!(every >= 1 && every <= 3650)) return toast("며칠마다인지 1~3650 사이로 적어 주세요");
     if (last > DATA.today) return toast("앞으로의 날짜는 적을 수 없어요");
-    const c = id ? chks().find(x => sameId(x, id)) : null;
-    if (c) updLocal({...c, name, f: {...c.f, space, every, last}}, "점검표");
-    else addLocal({category: "space_chk", name, date: DATA.today, f: {space, every, last, hist: last}}, "점검표");
-    SEDIT = ""; renderTimer(); return toast(c ? "고쳤어요" : "점검 항목을 추가했어요");
+    updLocal({...c, name, f: {...c.f, every, last}}, "잊지 않을 일"); SEDIT = ""; renderTimer(); return toast("고쳤어요");
   }
   if (t === "spdel") {
-    const c = chks().find(x => sameId(x, id)); if (!c || !(await askConfirm(`'${c.name}' 점검 항목을 지울까요?`))) return;
+    const c = chks().find(x => sameId(x, id)); if (!c || !(await askConfirm(`'${c.name}'을(를) 지울까요?`))) return;
     DATA.items = DATA.items.filter(x => x !== c); SEDIT = ""; renderTimer(); toast("지웠어요");
     return bgSave(() => api("deleteItem", realId(c.id)), "지우기");
   }
   if (t === "spdone") {
     const c = chks().find(x => sameId(x, id)); if (!c) return;
     const hist = [DATA.today, ...String(c.f.hist || "").split(",").filter(d => d && d !== DATA.today)].slice(0, 12).join(",");
-    updLocal({...c, f: {...c.f, last: DATA.today, hist}}, "점검표"); renderTimer();
+    updLocal({...c, f: {...c.f, last: DATA.today, hist}}, "잊지 않을 일"); renderTimer();
     toast(`✓ ${c.name} · 다음은 ${addDays(DATA.today, num(c.f.every) || 30).slice(5).replace("-", "/")}`);
   }
 }
@@ -2808,6 +2808,11 @@ document.addEventListener("click", e => {
   else if (t === "edit") openTimeEdit(b.dataset.id);
   else if (t === "habit") habitLog(b.dataset.k);
   else timerAct(t, b.dataset.id);
+});
+// 잊지 않을 일: 이름·날수 칸에서 Enter = 추가
+$("#tmain").addEventListener("keydown", e => {
+  if (e.key !== "Enter" || !e.target.matches("[data-sp-name],[data-sp-days]")) return;
+  e.preventDefault(); const b = e.target.closest(".sp-add").querySelector("[data-t=spadd]"); if (b) b.click();
 });
 $("#form").addEventListener("submit", e => {
   if ($("#form").dataset.mode !== "tedit") return;
