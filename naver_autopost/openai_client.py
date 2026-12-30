@@ -297,10 +297,33 @@ def catalog_models() -> list[str]:
     return names
 
 
+# 한 번 실행(블로그 한 편) 안에서 알게 된 '안 되는 모델'·'되는 모델'. 12/30: 목록 첫 모델도 계정에 없어
+# 그림은 매번 같은 실패를 되풀이했다. 되는 모델을 찾으면 글쓰기·팩트체크·그림 모두 그 모델을 바로 쓴다.
+_BAD_MODELS: set[str] = set()
+_GOOD_MODEL = ""
+
+
+def remember_model(model: str, ok: bool) -> None:
+    global _GOOD_MODEL
+    if not model:
+        return
+    if ok:
+        _GOOD_MODEL = model
+    else:
+        _BAD_MODELS.add(model)
+        if _GOOD_MODEL == model:
+            _GOOD_MODEL = ""
+
+
+def usable_model(model: str) -> str:
+    """이미 안 된다고 알게 된 모델이면, 이번 실행에서 된 모델로 바꿔 준다."""
+    return _GOOD_MODEL if model in _BAD_MODELS and _GOOD_MODEL else model
+
+
 def pick_fallback_model(bad: str, tried: set[str] | None = None) -> str:
-    """쓸 수 없던 모델(bad) 대신 쓸 모델. CODEX_FALLBACK_MODEL이 있으면 그것, 없으면 계정 모델 목록의 첫 모델."""
-    skip = {bad, *(tried or set())}
-    for m in [(os.environ.get("CODEX_FALLBACK_MODEL") or "").strip(), *catalog_models()]:
+    """쓸 수 없던 모델(bad) 대신 쓸 모델. 이번 실행에서 된 모델 → CODEX_FALLBACK_MODEL → 계정 모델 목록 순."""
+    skip = {bad, *(tried or set()), *_BAD_MODELS}
+    for m in [_GOOD_MODEL, (os.environ.get("CODEX_FALLBACK_MODEL") or "").strip(), *catalog_models()]:
         if m and m not in skip:
             return m
     return ""
@@ -316,17 +339,23 @@ def run_codex(cfg: Config, prompt: str, cwd: Path | None = None, sandbox: str = 
     """Codex CLI를 웹 검색을 켜고 실행해 마지막 답변을 돌려준다.
     기본은 읽기 전용 임시 폴더. cwd·sandbox="workspace-write"를 주면 그 폴더에 파일을 쓸 수 있다.
     images를 주면 그 그림들을 첫 메시지에 붙여 보여 준다.
-    모델을 계정이 지원하지 않으면 계정 모델 목록에서 다른 모델로 두 번까지 바꿔 본다."""
-    model = getattr(cfg, "codex_model", "") or ""
+    모델을 계정이 지원하지 않으면 계정 모델 목록에서 다른 모델로 세 번까지 바꿔 본다."""
+    model = usable_model(getattr(cfg, "codex_model", "") or "")
     tried: set[str] = set()
-    for _ in range(3):
+    switched = False
+    for _ in range(4):
         try:
-            return _run_codex_once(cfg, prompt, cwd, sandbox, timeout, images, model)
+            out = _run_codex_once(cfg, prompt, cwd, sandbox, timeout, images, model)
+            if switched:
+                remember_model(model, True)
+            return out
         except CodexUnavailable as e:
             if not MODEL_UNSUPPORTED.search(str(e)):
                 raise
             bad = _bad_model(str(e), model)
+            remember_model(bad, False)
             tried |= {bad, model}
+            switched = True
             nxt = pick_fallback_model(bad, tried)
             if not nxt:
                 raise CodexUnavailable(f"Codex 모델 '{bad}'을(를) 이 계정에서 쓸 수 없고 대신 쓸 모델을 찾지 못했습니다. "

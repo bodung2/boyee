@@ -19,7 +19,8 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Config
-from .openai_client import CodexAccountError, _LOGIN_OR_LIMIT, MODEL_UNSUPPORTED, no_mcp_args, pick_fallback_model
+from .openai_client import (CodexAccountError, _LOGIN_OR_LIMIT, MODEL_UNSUPPORTED, no_mcp_args,
+                            pick_fallback_model, remember_model, usable_model)
 
 log = logging.getLogger(__name__)
 IMAGE_EXTS = {".png", ".webp", ".jpg", ".jpeg"}
@@ -85,18 +86,29 @@ def run_for_image(cfg: Config, prompt: str, out: Path, convert, timeout: int, wh
     """Codex에 그림 한 장을 만들게 하고, 그 파일을 convert(원본, out)로 옮긴다.
     작업 폴더에 저장한 그림이 있으면 그것을, 없으면 image_gen 기본 폴더의 새 그림을 쓴다.
     images를 주면 그 그림들을 첫 메시지에 붙여 참고 그림으로 보여 준다.
-    지정한(또는 기본) 모델을 계정이 지원하지 않으면 계정 모델 목록의 다른 모델로 한 번 더 시도한다."""
-    model = getattr(cfg, "codex_model", "") or ""
-    try:
-        return _run_once(cfg, model, prompt, out, convert, timeout, what, images)
-    except CodexImageError as e:
-        text = e.output or str(e)
-        m = re.search(r"The '([^']+)' model is not supported", text)
-        backup = pick_fallback_model(m.group(1) if m else model, {model})
-        if not backup or not MODEL_UNSUPPORTED.search(text):
-            raise
-        log.warning("Codex 모델 '%s'을(를) 이 계정에서 쓸 수 없어 '%s'(으)로 다시 만듭니다", model or "(기본값)", backup)
-        return _run_once(cfg, backup, prompt, out, convert, timeout, what, images)
+    지정한(또는 기본) 모델을 계정이 지원하지 않으면 계정 모델 목록의 다른 모델로 세 번까지 바꿔 본다."""
+    model = usable_model(getattr(cfg, "codex_model", "") or "")
+    tried: set[str] = set()
+    for attempt in range(4):
+        try:
+            out_path = _run_once(cfg, model, prompt, out, convert, timeout, what, images)
+            if attempt:
+                remember_model(model, True)
+            return out_path
+        except CodexImageError as e:
+            text = e.output or str(e)
+            if not MODEL_UNSUPPORTED.search(text) or attempt == 3:
+                raise
+            m = re.search(r"The '([^']+)' model is not supported", text)
+            bad = m.group(1) if m else model
+            remember_model(bad, False)
+            tried |= {bad, model}
+            backup = pick_fallback_model(bad, tried)
+            if not backup:
+                raise
+            log.warning("Codex 모델 '%s'을(를) 이 계정에서 쓸 수 없어 '%s'(으)로 다시 만듭니다", bad or "(기본값)", backup)
+            model = backup
+    raise CodexImageError(f"Codex가 {what}을 만들지 못했습니다(쓸 수 있는 모델 없음)")
 
 
 def _run_once(cfg, model: str, prompt: str, out: Path, convert, timeout: int, what: str,
