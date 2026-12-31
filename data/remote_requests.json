@@ -152,6 +152,12 @@
       "action": "diag",
       "profile": "tistory",
       "day": "2026-12-30"
+    },
+    {
+      "id": "2026-12-31-tistory-diag-captcha",
+      "action": "diag",
+      "profile": "tistory",
+      "day": "2026-12-31"
     }
   ]
 }

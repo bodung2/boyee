@@ -990,3 +990,13 @@ def test_trend_candidates_skip_politics_and_incidents():
                                                     ("화재 사고", "1000+"), ("서울 첫눈", "10000+"))) + "</channel></rss>")
     got = trend.candidates(fetch=lambda url, timeout=15: xml.encode())
     assert got == ["빼빼로데이 (검색량 20000+)", "서울 첫눈 (검색량 10000+)"]
+
+
+def test_question_mark_corruption_is_caught():
+    from blogger_autopost import content as bc
+    body = "<p>" + "Korea's rice cake soup is eaten at New Year. " * 60 + "</p><p>Tteokguk (떡국) and Baedal (??).</p>"
+    errs = bc.validate({"title": "Korea?s Rice Cake Soup", "body_html": body, "sources": [{}] * 5})
+    assert any("깨졌습니다" in e for e in errs)
+    ok = bc.validate({"title": "Korea's Rice Cake Soup — what is it?", "body_html": body.replace("(??)", "(배달)"),
+                      "sources": [{}] * 5})
+    assert not any("깨졌습니다" in e for e in ok)
