@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import os
 import re
 import time
 import urllib.request
@@ -1132,6 +1133,41 @@ def _published_anyway(page: Page, cfg: TistoryConfig, post: dict, tries: int = 6
     return False
 
 
+def _captcha_seen(net: dict) -> bool:
+    """12/31 진단: 발행 버튼 뒤 카카오 캡차 문제(dkaptcha.kakao.com/dkaptcha/quiz)를 받아 '저장중'에서 멈췄다.
+    12/13부터의 발행 멈춤 원인. 사람이 풀어야 하는 확인이라 자동으로 넘기지 않는다."""
+    return any("dkaptcha/quiz" in str(r.get("url", "")) for r in net.get("requests") or [])
+
+
+def _wait_for_human(page: Page, cfg: TistoryConfig, post: dict, minutes: int) -> bool:
+    """블로그 주인이 PC 화면의 브라우저에서 캡차를 풀고 발행할 때까지 기다린다. 올라가면 True."""
+    deadline = time.time() + minutes * 60
+    while time.time() < deadline:
+        if "/manage/newpost" not in page.url or rss_item(cfg, post["title"]):
+            return True
+        page.wait_for_timeout(15_000)
+    return False
+
+
+def _save_draft(page: Page) -> bool:
+    """발행 창을 닫고 '임시저장'을 누른다(실패해도 티스토리 자동 저장이 남아 있다)."""
+    try:
+        for name in ("취소", "닫기"):
+            btn = page.get_by_role("button", name=name)
+            if btn.count() and btn.first.is_visible():
+                btn.first.click()
+                page.wait_for_timeout(800)
+                break
+        draft = page.get_by_role("button", name=re.compile("임시저장"))
+        if draft.count():
+            draft.first.click()
+            page.wait_for_timeout(3000)
+            return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("임시저장을 누르지 못했습니다: %s", e)
+    return False
+
+
 def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False,
             images: list[tuple[str, Path]] | None = None) -> str:
     """글을 발행하고 주소를 돌려준다. images는 [(그림 이름, 파일)] 순서. dry_run이면 마지막 '공개 발행' 직전에 멈춘다."""
@@ -1157,6 +1193,20 @@ def publish(cfg: TistoryConfig, post: dict, out_dir: Path, dry_run: bool = False
                 page.wait_for_timeout(2000)
             except Exception as e:
                 _shot(page, out_dir, "after_publish_error")
+                if _captcha_seen(net) and not cfg.headless and not _published_anyway(page, cfg, post, tries=1):
+                    wait_min = int(os.environ.get("TISTORY_CAPTCHA_WAIT_MIN", "20") or 20)
+                    from naver_autopost.notify import send_text
+                    send_text(cfg.telegram_bot_token, cfg.telegram_chat_id, f"[티스토리] 발행할 때 카카오 '사람 확인'(캡차)이 떴어요. PC 앞이시면 열려 있는 브라우저에서 "
+                                f"풀고 발행을 눌러 주세요. {wait_min}분 기다립니다: {post['title']}")
+                    if _wait_for_human(page, cfg, post, wait_min):
+                        log.info("사람 확인을 풀어 발행됐습니다")
+                        return _verify_published(page, cfg, post, out_dir)
+                    _net_note(net, out_dir)
+                    saved = _save_draft(page)
+                    raise PublishUncertain(
+                        "티스토리가 발행할 때 카카오 '사람 확인'(캡차)을 요구해 자동 발행을 못 했습니다. "
+                        + ("글은 임시저장해 두었어요" if saved else "글은 티스토리 자동 저장에 남아 있어요")
+                        + " → 휴대폰 티스토리 앱이나 PC 티스토리 글쓰기에서 저장된 글을 열어 직접 발행해 주세요.") from e
                 if not _published_anyway(page, cfg, post):
                     seen = _screen_note(page, out_dir)
                     calls = _net_note(net, out_dir)
