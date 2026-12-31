@@ -45,6 +45,10 @@ def normalize(post: dict) -> dict:
     return post
 
 
+# 12/30~31: 새 Codex 모델이 post.json을 PowerShell로 쓰면서 한글·’가 '?'로 바뀌었다("Korea?s", "Baedal (??)").
+_BROKEN_CHARS = re.compile(r"\w*[A-Za-z]\?[a-z]\w*|\(\?{2,}\)|\?{3,}")
+
+
 def validate(post: dict, min_sources: int = 3, min_body_chars: int = 2000) -> list[str]:
     errors: list[str] = []
     title, body = post.get("title", ""), post.get("body_html", "")
@@ -57,6 +61,10 @@ def validate(post: dict, min_sources: int = 3, min_body_chars: int = 2000) -> li
         errors.append(f"본문이 너무 짧습니다({len(text)}자 < {min_body_chars}자)")
     if not re.search(r"<(p|h2|h3|ul|ol|table)\b", body, re.I):
         errors.append("본문이 HTML이 아닙니다(<p>·<h2> 등이 없음)")
+    broken = _BROKEN_CHARS.findall(title + "\n" + text)
+    if broken:
+        errors.append(f"글자가 '?'로 깨졌습니다(예: {', '.join(dict.fromkeys(broken[:3]))}) — post.json을 PowerShell·cmd로 쓰지 말고 "
+                      "파일 편집 도구로 UTF-8로 저장하세요")
     if _MD_HEADING.search(text) or len(_MD_BOLD.findall(body)) >= 3:
         errors.append("본문에 마크다운(#, **)이 섞여 있습니다")
     lowered = (title + "\n" + text).lower()

@@ -35,7 +35,9 @@ Already published posts (newest first):
 {persona}{feedback}
 DELIVERABLE (this replaces only the skill's output/delivery format; keep ALL of its writing rules, and follow
 its guidance on images — what to show, style, placement — when you fill "illustrations" and "photos" below):
-Save ONE file named post.json (UTF-8) in the current working directory, exactly this shape:
+Save ONE file named post.json (UTF-8) in the current working directory, exactly this shape.
+Write it with your file-editing tool (apply_patch), never through PowerShell or cmd (Set-Content, Out-File, echo, >):
+those turn Korean words and curly quotes into "?".
 {{
   "title": "post title",
   "body_html": "the full post body as Blogger-ready HTML",
@@ -114,7 +116,8 @@ Its findings are below. For each finding, first check the evidence yourself with
 - If the finding is right, fix post.json (body_html, title, labels, summary, sources) accordingly; delete a
   sentence when the correct fact cannot be confirmed.
 - If the finding is wrong, keep the original.
-Change nothing else. Keep the same JSON shape and HTML rules. Save post.json, and also save review_applied.json:
+Change nothing else. Keep the same JSON shape and HTML rules. Save post.json (UTF-8, with your file-editing tool, never
+PowerShell or cmd redirection, which turns Korean words and curly quotes into "?"), and also save review_applied.json:
 {{"applied": ["..."], "rejected": [{{"text": "...", "reason": "..."}}]}}
 Then reply with just: done
 

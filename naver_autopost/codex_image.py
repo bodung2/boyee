@@ -135,6 +135,9 @@ def _run_once(cfg, model: str, prompt: str, out: Path, convert, timeout: int, wh
         except subprocess.TimeoutExpired as e:
             raise CodexImageError(f"Codex {what} 생성 시간 초과({timeout}초)") from e
         output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        if proc.returncode != 0 and MODEL_UNSUPPORTED.search(output):   # 로그인 문제로 오인하지 않고 다른 모델로
+            raise CodexImageError(f"Codex 모델을 이 계정에서 쓸 수 없어 {what}을 만들지 못했습니다(exit {proc.returncode})",
+                                  output=output)
         if proc.returncode != 0 and _LOGIN_OR_LIMIT.search(output):
             raise CodexAccountError(f"Codex 로그인·사용 한도 문제로 {what}을 만들지 못했습니다: {output.strip()[-400:]}")
         saved = sorted((p for p in Path(work).rglob("*") if p.suffix.lower() in IMAGE_EXTS),
