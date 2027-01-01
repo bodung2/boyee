@@ -10,6 +10,8 @@ Codex 검증 코드(study5.py·strategy7.py, 재현 키 (15, 'btc', 0.30, 0), �
   약세장에 20일 수익 양수 비율 ≥ 30%면 눌림목 2개 합 50%·펀딩 30%·저변동성 20%로 덮어쓰기, 흔들림 30%·최대 3배(_finish).
 - 마지막에 고른 모드의 코인별 목표를 ±0.30으로 자른다(남는 몫은 다시 나누지 않음).
 - 지표 시작일은 2023-02-19(일요일)로 고정한다. 최소 분산 7일 주기가 이 날짜 기준이라 바꾸면 결과가 달라진다.
+- (2027-01-01, Codex 확정안과 다른 점) 주간 매매법 4개(xs_mom·xs_mom_long·fd_xs·low)는 월요일에 한꺼번에 갈아타지 않고
+  매일 7분의 1씩 갈아탄다(PHASES). 어느 요일에 갈아타느냐는 운을 줄이려는 것(STRATEGY_FINDINGS.md 5-23). 종목군(TOP15/ALL)은 그대로 월요일.
 주문·안전장치(10배 한도, 잔고 2/3 하한, 전략 손절선, 10달러·10% 문턱)는 live.py 그대로다.
 """
 from __future__ import annotations
@@ -25,6 +27,7 @@ from .lab import strategies as S
 
 START = "2023-02-19"
 TOP_N, CAP = 15, 0.30
+PHASES = tuple(range(7))             # 주간 매매법이 갈아타는 요일들(0=월)의 평균. (0,)이면 Codex 원안(월요일에 한꺼번에)
 SIGNED = ("tr_tsmom", "tr_ma", "pt_alligator", "sw_pullback", "sw_ndown")
 
 
@@ -61,6 +64,18 @@ def weekly(score: pd.DataFrame, long=False, gate=None) -> np.ndarray:
     return pd.DataFrame(a, index=ix, columns=score.columns).loc[ix.weekday == 0].reindex(ix).ffill().fillna(0).to_numpy()
 
 
+def phased(score: pd.DataFrame, long=False, gate=None, day=0) -> np.ndarray:
+    """weekly와 같되 월요일이 아니라 day일 뒤 요일(0=월, 6=일)의 점수로 갈아탄다. 미래 점수는 쓰지 않는다."""
+    def back(x):
+        return x.set_axis(x.index - pd.Timedelta(days=day))
+    return weekly(back(score), long, None if gate is None else back(gate))
+
+
+def spread(score: pd.DataFrame, long=False, gate=None) -> np.ndarray:
+    """주간 매매법 비중: 요일별(PHASES) 비중의 평균 → 매일 7분의 1씩 갈아타는 것과 같다."""
+    return np.mean([phased(score, long, gate, d) for d in PHASES], axis=0)
+
+
 def signed(data, c) -> dict:
     class Local:
         def bars(self, *a):
@@ -85,7 +100,7 @@ def model(c, f, valid, sig, up, r, ret, costs):
     scores = {"xs_mom": c.pct_change(14, fill_method=None), "xs_mom_long": c.pct_change(30, fill_method=None),
               "fd_xs": -f.rolling(3).mean(), "low": -r.rolling(20).std()}
     for k, x in scores.items():
-        W[k] = weekly(x.where(valid), k == "xs_mom_long", up if k == "xs_mom_long" else None) * mask
+        W[k] = spread(x.where(valid), k == "xs_mom_long", up if k == "xs_mom_long" else None) * mask
 
     def calc(w):
         held = np.roll(w, 1, axis=0)

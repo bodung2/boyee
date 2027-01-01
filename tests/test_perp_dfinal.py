@@ -127,7 +127,8 @@ HL = Path(__file__).resolve().parents[1] / "data" / "lab" / "hl" / "candles"
 
 
 @pytest.mark.skipif(not (HL / "BTC_1d.pkl").exists(), reason="하이퍼리퀴드 일봉 캐시가 있는 PC·작업 공간에서만")
-def test_matches_codex_spec_cases():
+def test_matches_codex_spec_cases(monkeypatch):
+    monkeypatch.setattr(DF, "PHASES", (0,))                     # Codex 원안은 월요일에 한꺼번에 갈아탄다
     from perp_bot.lab.hl_ctx import HLCtx
     p = DF.plan(HLCtx(), end="2026-11-30")
     T, mode = p["target"], p["mode_top"]
