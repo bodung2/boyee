@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>경기 교감 승진점수 계산기</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1020);--ink:light-dark(#12162a,#eef0fa);--soft:light-dark(#555d75,#a9b0c8);--zone:light-dark(#eef1fd,#181d36);--line:light-dark(#cfd5ea,#343b5c);--main:light-dark(#2340c8,#8ea2ff);--band:#2340c8;--hot:light-dark(#c2185b,#ff8fb6);--c2:light-dark(#6f86ec,#5a70dd);--c3:light-dark(#c2185b,#ff8fb6)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Pretendard,"Apple SD Gothic Neo","Malgun Gothic","맑은 고딕","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+.w{max-width:1160px;margin:auto;padding-inline:max(16px,3vw)}
+header{background:var(--band);color:#fff;padding-block:clamp(24px,4vw,44px)}
+h1{font-size:clamp(28px,4.4vw,44px);line-height:1.15;margin:0 0 8px;letter-spacing:-.02em}h2{font-size:24px;line-height:1.3;margin:0 0 14px;letter-spacing:-.01em}
+header p{margin:0;max-width:62ch}
+.go{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:14px;margin-top:22px}
+button,.drop,select{font:inherit}button{min-height:44px;padding:8px 18px;border:1px solid currentColor;border-radius:6px;background:none;color:inherit;cursor:pointer;font-weight:700}
+.go .dl{background:#fff;color:#2340c8;border:0;min-height:96px;font-size:18px;text-align:left}.dl small,.drop small{display:block;font-weight:400;font-size:14px}
+.drop{display:flex;flex-direction:column;justify-content:center;min-height:96px;padding:10px 18px;border:2px dashed #fff;border-radius:6px;cursor:pointer;font-weight:700;font-size:18px}.drop.on{background:#fff3}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}:focus-visible,.drop:focus-within{outline:3px solid var(--hot);outline-offset:2px}
+header .row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:14px;font-size:15px}
+main section{padding-block:clamp(24px,3.5vw,44px)}section+section{border-top:1px solid var(--line)}
+.msg{background:var(--zone);border-radius:8px;padding:14px 18px;margin-top:22px}.msg h2{font-size:18px;margin:0 0 6px}.msg ul{margin:0;padding-left:20px}.bad h2{color:var(--hot)}
+.sum{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:clamp(20px,4vw,56px);align-items:center}
+.big{font-size:clamp(52px,8vw,88px);line-height:1;font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--main)}.big small{font-size:20px;letter-spacing:0;color:var(--soft);font-weight:500}
+.sum p{margin:10px 0 0}.need{font-weight:700;color:var(--hot)}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 8.5em;gap:12px;align-items:center;padding-block:7px;font-variant-numeric:tabular-nums}.bar span:last-child{text-align:right}
+.tr{display:flex;height:20px;background:var(--zone);border-radius:3px;overflow:hidden}.tr i{display:block;background:var(--main)}.tr i.b{background:var(--c2)}.tr i.c{background:var(--c3)}
+.years button{display:grid;grid-template-columns:5.5em minmax(0,1fr) 5em 7em;gap:12px;align-items:center;width:100%;border:0;border-radius:6px;padding:4px 10px;text-align:left;font-weight:500;font-variant-numeric:tabular-nums}.years button[aria-pressed=true]{background:var(--zone);font-weight:800}.years button span:nth-child(n+3){text-align:right}
+.yh{display:grid;grid-template-columns:5.5em minmax(0,1fr) 5em 7em;gap:12px;padding:0 10px;font-size:14px;color:var(--soft)}.yh span:nth-child(n+3){text-align:right}.key i{display:inline-block;width:11px;height:11px;margin:0 4px 0 10px;background:var(--main)}.key i:first-child{margin-left:0}.key i.b{background:var(--c2)}.key i.c{background:var(--c3)}
+.gap{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) minmax(0,15em);gap:12px;align-items:center;padding-block:7px;border-bottom:1px solid var(--line)}.gap b{font-variant-numeric:tabular-nums}.gap .tr i{background:var(--hot)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:14px;color:var(--soft);font-weight:600}td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}th.n{text-align:right}tr.g td{font-weight:800;background:var(--zone)}td small{color:var(--soft);font-size:14px}
+.soft{color:var(--soft);font-size:15px}details{margin-top:12px}summary{cursor:pointer;font-weight:700;min-height:32px}footer{background:var(--zone);padding-block:28px;font-size:15px}footer p{margin:0 0 8px;max-width:78ch}
+[hidden]{display:none!important}
+@media(max-width:700px){.go,.sum{grid-template-columns:minmax(0,1fr)}.bar{grid-template-columns:5.5em minmax(0,1fr) 7.6em;font-size:15px}.years button,.yh{grid-template-columns:3.4em minmax(0,1fr) 4em 5.2em;gap:8px;padding-inline:6px;font-size:14px}.gap{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}.gap span:last-child{text-align:right}.gap .tr{grid-column:1/-1;grid-row:2;height:10px}.stack thead{display:none}.stack tr{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 8px}.stack tr.g td{padding-block:6px}.stack td.wide{grid-column:1/-1}.stack td:empty{display:none}}
+@media print{header .go,header .row,.noprint{display:none!important}header{background:none;color:#000;padding:0}section{break-inside:avoid;padding-block:12px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><div class="w">
+  <h1>경기 교감 승진점수 계산기</h1>
+  <p>엑셀 양식에 경력을 적어 올리면 경력·근평·연수·가산점을 계산하고, 몇 년 뒤 몇 점이 되는지 보여 줍니다. 유치원·초등·특수 교사용입니다.</p>
+  <div class="go">
+    <button class="dl" id="dl" type="button">1. 입력 양식 내려받기<small>승진점수_입력양식.xlsx</small></button>
+    <label class="drop" id="drop" for="file">2. 작성한 파일 올리기<small>눌러서 고르거나 여기로 끌어다 놓으세요</small><input type="file" id="file" accept=".xlsx"></label>
+  </div>
+  <div class="row"><button id="demo" type="button">예시로 먼저 보기</button><span>올린 파일은 이 브라우저 안에서만 계산합니다. 서버로 보내거나 저장하지 않으며, 창을 닫으면 사라집니다.</span></div>
+</div></header>
+<main class="w">
+  <div id="msg" role="alert" class="msg bad" hidden></div>
+  <div id="out" hidden>
+    <section><p class="soft" id="from"></p><div class="sum"><div><div class="big" id="total"></div><p id="lead"></p><p id="goal" class="need"></p></div><div id="bars"></div></div></section>
+    <section><h2>연도별 예상 점수</h2><p class="soft">2027은 2027년 2월 말 평정입니다. 연도를 누르면 그 평정일 기준으로 모든 결과가 바뀝니다. 종료일을 비운 경력은 계속하는 것으로, 학점·학교폭력은 적은 해까지만 계산합니다. 직무연수는 이수한 지 10년이 지나면 빠지므로, 새로 듣지 않으면 점수가 내려갑니다.</p>
+      <div class="yh"><span>평정</span><span class="key"><i></i>경력<i class="b"></i>연수<i class="c"></i>가산점</span><span>근평 제외</span><span>근평 포함</span></div><div class="years" id="years"></div></section>
+    <section id="gapsec"><h2>더 채울 수 있는 점수</h2><div id="gaps"></div></section>
+    <section><h2>항목별 점수</h2><div class="scroll"><table class="stack"><thead><tr><th>항목</th><th class="n">점수 / 만점</th><th>계산 근거</th><th>만점까지</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <details><summary>가산점 세부 내역</summary><div class="scroll"><table><thead><tr><th>가산점</th><th>인정 기간</th><th class="n">월 평정점</th><th class="n">점수</th><th class="n">상한</th></tr></thead><tbody id="items"></tbody></table></div></details></section>
+    <section><h2>확인할 점</h2><ul id="notes"></ul><button id="print" type="button" class="noprint">인쇄하거나 PDF로 저장</button></section>
+  </div>
+  <section id="how"><h2>이렇게 계산합니다</h2>
+    <div class="scroll"><table><thead><tr><th>영역</th><th class="n">만점</th><th>기준</th></tr></thead><tbody>
+      <tr><td>경력</td><td class="n">70</td><td>기본 15년 64점, 초과 5년 6점. 기간제·강사 경력은 나경력</td></tr>
+      <tr><td>근무성적</td><td class="n">100</td><td>최근 5개 학년도 중 유리한 3개를 가까운 순으로 34·33·33% 반영</td></tr>
+      <tr><td>연수성적</td><td class="n">30</td><td>자격연수 9, 직무연수 18, 연구실적 3</td></tr>
+      <tr><td>공통가산점</td><td class="n">3.5</td><td>연구학교 1, 재외파견 0.5, 직무연수 학점 1, 학교폭력 1</td></tr>
+      <tr><td>선택가산점</td><td class="n">8</td><td>부장 2, 지역 2, 담임·초과부장·돌봄 등 묶음 3, 연구학교 등(공통과 합산) 1</td></tr></tbody></table></div>
+    <p class="soft">표의 선택가산점 8점에는 공통가산점과 합산해 1점까지만 인정되는 연구학교 항목이 들어 있습니다. 그래서 실제로 받을 수 있는 가산점은 모두 10.5점, 총점은 210.5점까지입니다.</p>
+    <details><summary>예전 교감 자격연수 점수(비공식)</summary><p class="soft">교사들이 만들어 돌려 쓰던 계산표에 적힌 차출 점수입니다. 공식 발표가 아니고 2024학년도 이후 값은 없습니다. 선발 인원이 해마다 달라 목표로 삼을 때는 여유를 두세요.</p>
+      <div class="scroll"><table><thead><tr><th>학년도</th><th class="n">차출 점수</th></tr></thead><tbody><tr><td>2019</td><td class="n">208.158</td></tr><tr><td>2020</td><td class="n">208.258</td></tr><tr><td>2021</td><td class="n">208.383</td></tr><tr><td>2022</td><td class="n">208.405</td></tr><tr><td>2023</td><td class="n">208.451</td></tr></tbody></table></div></details></section>
+</main>
+<footer><div class="w"><p>기준: 경기도교육청 「2026.2.28.자 교육공무원 승진규정에 따른 평정업무 처리요령(유치원, 초등, 특수, 보건)」. 경기도교육청이 만들거나 확인한 프로그램이 아닙니다.</p><p>결과는 참고용입니다. 최종 점수는 나이스 인사기록과 증빙으로 교육청이 확정합니다. 선택가산점은 인사위원회 결정으로 바뀔 수 있으니 그해 공문을 꼭 확인하세요.</p><p>중등 교사, 교장 자격·승진, 교육전문직원 평정은 계산하지 않습니다.</p></div></footer>
+<script>@@ENGINE@@</script>
+<script>@@READER@@</script>
+<script>
+{
+const T64 = '@@TEMPLATE@@', $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), n3 = x => x.toFixed(3);
+const d = (y, m, a) => Engine.D(y, m, a);
+const DEMO = { base: { gubun: '교감 자격연수', kind: '초등', year: 2027, first: d(2011, 8, 12), history: true, license: 94, expect: 95, goal: 208.451, demo: [0, 1, 0, 0] },
+  periods: [['교사 근무(정규)', d(2007, 3, 1)], ['군 복무', d(2003, 1, 6), d(2005, 1, 5)], ['휴직: 경력 전부 인정(육아·병역·공상 등)', d(2016, 3, 1), d(2017, 2, 28)], ['담임', d(2020, 3, 1), d(2023, 2, 28)], ['담임', d(2025, 3, 1)], ['부장(보직교사)', d(2017, 3, 1)], ['공단지역(2009.3.1.이후)', d(2012, 3, 1), d(2016, 2, 29)], ['농어촌 면지역', d(2017, 3, 1), d(2022, 2, 28)], ['연구·선도·중심학교: 교육감 지정', d(2019, 3, 1), d(2021, 2, 28)], ['청소년단체 지도', d(2018, 3, 1), d(2020, 2, 29)]].map(([kind, s, e]) => ({ kind, s, e: e ?? null })),
+  years: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [2015 + i, { credit: i === 1 ? 0 : 4, violence: i > 5, merit: i === 11 ? 99 : null, rank: i === 9 ? 2 : i === 10 ? 1 : null, n: i === 9 || i === 10 ? 20 : null }])),
+  courses: [{ day: d(2019, 8, 2), hours: 60, score: 96.5 }, { day: d(2021, 1, 20), hours: 60, score: 92 }, { day: d(2024, 1, 12), hours: 60, score: null }], contests: [{ year: 2022, scope: '시도', grade: 2, people: 1 }], degrees: [{ type: '석사', related: true, day: d(2014, 2, 20) }] };
+let cur = null, res = {}, label = '';
+const fail = (title, list) => { $('msg').hidden = !list.length; $('msg').innerHTML = `<h2>${esc(title)}</h2><ul>${list.slice(0, 30).map(e => `<li>${esc(e)}</li>`).join('')}</ul>${list.length > 30 ? `<p>이 밖에 ${list.length - 30}건이 더 있습니다.</p>` : ''}`; };
+function draw(y) {
+  const r = res[y], g = cur.base.goal, few = r.merits.length < 3;
+  $('from').textContent = `${label} · ${r.date}. 평정 기준 · ${cur.base.gubun}`;
+  $('total').innerHTML = `${n3(r.total)} <small>/ 210.5점</small>`;
+  $('lead').textContent = `근평을 뺀 점수는 ${n3(r.noMerit)}점입니다.` + (few ? ` 근평이 ${r.merits.length}개뿐이라 총점이 실제보다 낮게 나옵니다.` : '');
+  $('goal').textContent = g == null ? '' : r.total >= g ? `목표 ${g}점을 넘었습니다.` : `목표 ${g}점까지 ${n3(g - r.total)}점 남았습니다.`;
+  $('bars').innerHTML = [['경력', r.career, 70], ['근무성적', r.merit, 100], ['연수성적', r.training, 30], ['가산점', r.bonus, 10.5]].map(([k, v, m]) => `<div class="bar"><span>${k}</span><span class="tr"><i style="width:${v / m * 100}%"></i></span><span>${n3(v)} / ${m}</span></div>`).join('');
+  $('years').innerHTML = Object.values(res).map(q => `<button type="button" data-y="${q.year}" aria-pressed="${q.year === y}"><span>${q.year}</span><span class="tr"><i style="width:${q.career / 110.5 * 100}%"></i><i class="b" style="width:${q.training / 110.5 * 100}%"></i><i class="c" style="width:${q.bonus / 110.5 * 100}%"></i></span><span>${n3(q.noMerit)}</span><span>${q.merits.length < 3 ? '근평 부족' : n3(q.total)}</span></button>`).join('');
+  const gaps = r.rows.filter(x => x.cap - x.got > .0005 && x.group !== '근무성적').map(x => ({ ...x, gap: x.cap - x.got })).sort((a, b) => b.gap - a.gap), top = Math.max(...gaps.map(x => x.gap), 1);
+  $('gapsec').hidden = !gaps.length; $('gaps').innerHTML = gaps.map(x => `<div class="gap"><span>${esc(x.name)}</span><span class="tr"><i style="width:${x.gap / top * 100}%"></i></span><span><b>${n3(x.gap)}점</b> ${x.left && !/점 더$/.test(x.left) ? '· ' + esc(x.left) : ''}</span></div>`).join('');
+  let last = ''; const sub = { 경력: [r.career, 70], 근무성적: [r.merit, 100], 연수성적: [r.training, 30] };
+  $('rows').innerHTML = r.rows.slice().sort((a, b) => ['경력', '근무성적', '연수성적', '공통가산점', '선택가산점'].indexOf(a.group) - ['경력', '근무성적', '연수성적', '공통가산점', '선택가산점'].indexOf(b.group)).map(x => { const h = x.group !== last ? `<tr class="g"><td>${x.group}</td><td class="n">${sub[x.group] ? `${n3(sub[x.group][0])} / ${sub[x.group][1]}` : n3(r.rows.filter(z => z.group === x.group).reduce((t, z) => t + z.got, 0))}</td><td></td><td></td></tr>` : ''; last = x.group;
+    return h + `<tr><td>${esc(x.name)}</td><td class="n">${n3(x.got)} / ${x.cap}</td><td class="wide"><small>${esc(x.info)}</small></td><td class="wide">${esc(x.left)}</td></tr>`; }).join('');
+  $('items').innerHTML = r.areas.flatMap(a => a.items).map(i => `<tr><td>${esc(i.name)}</td><td>${Engine.human(i.u)}</td><td class="n">${+i.rate.toFixed(4)}</td><td class="n">${n3(i.got)}</td><td class="n">${i.cap}</td></tr>`).join('') || '<tr><td colspan="5">기간으로 계산한 가산점이 없습니다.</td></tr>';
+  const o = { todo: 0, warn: 1, info: 2 }; $('notes').innerHTML = r.notes.slice().sort((a, b) => o[a.lv] - o[b.lv]).map(x => `<li${x.lv === 'info' ? '' : ' class="need"'}>${esc(x.t)}</li>`).join('');
+}
+function show(input, name) { cur = input; label = name; res = {}; for (let y = input.base.year; y < input.base.year + 10; y++) res[y] = Engine.evaluate(input, y); $('out').hidden = false; draw(input.base.year); $('out').scrollIntoView(); }
+async function load(f) { if (!f) return; $('out').hidden = true; try { if (!/\.xlsx$/i.test(f.name)) throw new Error('xlsx'); if (f.size > 20 * 1024 * 1024) throw new Error('big'); if (!self.DecompressionStream) throw new Error('old');
+    const { input, errors } = Reader.toInput(await Reader.parseXlsx(await f.arrayBuffer())), L = errors.map(e => `${e.sheet}${e.cell ? ' 시트 ' + e.cell + ' 칸' : ''}: ${e.msg}`);
+    fail(input ? `고쳐야 할 칸이 ${L.length}곳 있습니다. 그 칸은 빼고 계산했습니다.` : '파일을 계산하지 못했습니다.', L); if (input) show(input, '올린 파일'); if (L.length) $('msg').scrollIntoView();
+  } catch (e) { fail('파일을 읽지 못했습니다.', [{ old: '브라우저가 오래되어 엑셀을 읽을 수 없습니다. 크롬, 엣지, 사파리, 웨일의 최신 버전으로 열어 주세요.', big: '파일이 너무 큽니다. 이 프로그램의 입력 양식인지 확인해 주세요.' }[e.message] || '엑셀 통합 문서(.xlsx)인지, 암호가 걸려 있지 않은지 확인해 주세요. 엑셀이나 한셀에서 [다른 이름으로 저장]을 눌러 .xlsx로 저장하면 됩니다.']); }
+  $('file').value = ''; }
+$('file').onchange = e => load(e.target.files[0]);
+for (const t of ['dragover', 'dragleave', 'drop']) addEventListener(t, e => { e.preventDefault(); $('drop').classList.toggle('on', t === 'dragover'); if (t === 'drop') load(e.dataTransfer.files[0]); });
+$('dl').onclick = () => { const u = URL.createObjectURL(new Blob([Uint8Array.from(atob(T64), c => c.charCodeAt(0))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), a = document.createElement('a'); a.href = u; a.download = '승진점수_입력양식.xlsx'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
+$('demo').onclick = () => { $('msg').hidden = true; show(DEMO, '예시(실제 인물이 아닌 가상의 교사)'); };
+$('years').onclick = e => { const b = e.target.closest('button'); if (b) { const y = +b.dataset.y; draw(y); document.querySelector(`[data-y="${y}"]`).focus(); } };
+$('print').onclick = () => print();
+}
+</script>
+</body>
+</html>

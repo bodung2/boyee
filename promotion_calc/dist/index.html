@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>경기 교감 승진점수 계산기</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1020);--ink:light-dark(#12162a,#eef0fa);--soft:light-dark(#555d75,#a9b0c8);--zone:light-dark(#eef1fd,#181d36);--line:light-dark(#cfd5ea,#343b5c);--main:light-dark(#2340c8,#8ea2ff);--band:#2340c8;--hot:light-dark(#c2185b,#ff8fb6);--c2:light-dark(#6f86ec,#5a70dd);--c3:light-dark(#c2185b,#ff8fb6)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Pretendard,"Apple SD Gothic Neo","Malgun Gothic","맑은 고딕","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+.w{max-width:1160px;margin:auto;padding-inline:max(16px,3vw)}
+header{background:var(--band);color:#fff;padding-block:clamp(24px,4vw,44px)}
+h1{font-size:clamp(28px,4.4vw,44px);line-height:1.15;margin:0 0 8px;letter-spacing:-.02em}h2{font-size:24px;line-height:1.3;margin:0 0 14px;letter-spacing:-.01em}
+header p{margin:0;max-width:62ch}
+.go{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:14px;margin-top:22px}
+button,.drop,select{font:inherit}button{min-height:44px;padding:8px 18px;border:1px solid currentColor;border-radius:6px;background:none;color:inherit;cursor:pointer;font-weight:700}
+.go .dl{background:#fff;color:#2340c8;border:0;min-height:96px;font-size:18px;text-align:left}.dl small,.drop small{display:block;font-weight:400;font-size:14px}
+.drop{display:flex;flex-direction:column;justify-content:center;min-height:96px;padding:10px 18px;border:2px dashed #fff;border-radius:6px;cursor:pointer;font-weight:700;font-size:18px}.drop.on{background:#fff3}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}:focus-visible,.drop:focus-within{outline:3px solid var(--hot);outline-offset:2px}
+header .row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:14px;font-size:15px}
+main section{padding-block:clamp(24px,3.5vw,44px)}section+section{border-top:1px solid var(--line)}
+.msg{background:var(--zone);border-radius:8px;padding:14px 18px;margin-top:22px}.msg h2{font-size:18px;margin:0 0 6px}.msg ul{margin:0;padding-left:20px}.bad h2{color:var(--hot)}
+.sum{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:clamp(20px,4vw,56px);align-items:center}
+.big{font-size:clamp(52px,8vw,88px);line-height:1;font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--main)}.big small{font-size:20px;letter-spacing:0;color:var(--soft);font-weight:500}
+.sum p{margin:10px 0 0}.need{font-weight:700;color:var(--hot)}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 8.5em;gap:12px;align-items:center;padding-block:7px;font-variant-numeric:tabular-nums}.bar span:last-child{text-align:right}
+.tr{display:flex;height:20px;background:var(--zone);border-radius:3px;overflow:hidden}.tr i{display:block;background:var(--main)}.tr i.b{background:var(--c2)}.tr i.c{background:var(--c3)}
+.years button{display:grid;grid-template-columns:5.5em minmax(0,1fr) 5em 7em;gap:12px;align-items:center;width:100%;border:0;border-radius:6px;padding:4px 10px;text-align:left;font-weight:500;font-variant-numeric:tabular-nums}.years button[aria-pressed=true]{background:var(--zone);font-weight:800}.years button span:nth-child(n+3){text-align:right}
+.yh{display:grid;grid-template-columns:5.5em minmax(0,1fr) 5em 7em;gap:12px;padding:0 10px;font-size:14px;color:var(--soft)}.yh span:nth-child(n+3){text-align:right}.key i{display:inline-block;width:11px;height:11px;margin:0 4px 0 10px;background:var(--main)}.key i:first-child{margin-left:0}.key i.b{background:var(--c2)}.key i.c{background:var(--c3)}
+.gap{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) minmax(0,15em);gap:12px;align-items:center;padding-block:7px;border-bottom:1px solid var(--line)}.gap b{font-variant-numeric:tabular-nums}.gap .tr i{background:var(--hot)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:14px;color:var(--soft);font-weight:600}td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}th.n{text-align:right}tr.g td{font-weight:800;background:var(--zone)}td small{color:var(--soft);font-size:14px}
+.soft{color:var(--soft);font-size:15px}details{margin-top:12px}summary{cursor:pointer;font-weight:700;min-height:32px}footer{background:var(--zone);padding-block:28px;font-size:15px}footer p{margin:0 0 8px;max-width:78ch}
+[hidden]{display:none!important}
+@media(max-width:700px){.go,.sum{grid-template-columns:minmax(0,1fr)}.bar{grid-template-columns:5.5em minmax(0,1fr) 7.6em;font-size:15px}.years button,.yh{grid-template-columns:3.4em minmax(0,1fr) 4em 5.2em;gap:8px;padding-inline:6px;font-size:14px}.gap{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}.gap span:last-child{text-align:right}.gap .tr{grid-column:1/-1;grid-row:2;height:10px}.stack thead{display:none}.stack tr{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 8px}.stack tr.g td{padding-block:6px}.stack td.wide{grid-column:1/-1}.stack td:empty{display:none}}
+@media print{header .go,header .row,.noprint{display:none!important}header{background:none;color:#000;padding:0}section{break-inside:avoid;padding-block:12px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><div class="w">
+  <h1>경기 교감 승진점수 계산기</h1>
+  <p>엑셀 양식에 경력을 적어 올리면 경력·근평·연수·가산점을 계산하고, 몇 년 뒤 몇 점이 되는지 보여 줍니다. 유치원·초등·특수 교사용입니다.</p>
+  <div class="go">
+    <button class="dl" id="dl" type="button">1. 입력 양식 내려받기<small>승진점수_입력양식.xlsx</small></button>
+    <label class="drop" id="drop" for="file">2. 작성한 파일 올리기<small>눌러서 고르거나 여기로 끌어다 놓으세요</small><input type="file" id="file" accept=".xlsx"></label>
+  </div>
+  <div class="row"><button id="demo" type="button">예시로 먼저 보기</button><span>올린 파일은 이 브라우저 안에서만 계산합니다. 서버로 보내거나 저장하지 않으며, 창을 닫으면 사라집니다.</span></div>
+</div></header>
+<main class="w">
+  <div id="msg" role="alert" class="msg bad" hidden></div>
+  <div id="out" hidden>
+    <section><p class="soft" id="from"></p><div class="sum"><div><div class="big" id="total"></div><p id="lead"></p><p id="goal" class="need"></p></div><div id="bars"></div></div></section>
+    <section><h2>연도별 예상 점수</h2><p class="soft">2027은 2027년 2월 말 평정입니다. 연도를 누르면 그 평정일 기준으로 모든 결과가 바뀝니다. 종료일을 비운 경력은 계속하는 것으로, 학점·학교폭력은 적은 해까지만 계산합니다. 직무연수는 이수한 지 10년이 지나면 빠지므로, 새로 듣지 않으면 점수가 내려갑니다.</p>
+      <div class="yh"><span>평정</span><span class="key"><i></i>경력<i class="b"></i>연수<i class="c"></i>가산점</span><span>근평 제외</span><span>근평 포함</span></div><div class="years" id="years"></div></section>
+    <section id="gapsec"><h2>더 채울 수 있는 점수</h2><div id="gaps"></div></section>
+    <section><h2>항목별 점수</h2><div class="scroll"><table class="stack"><thead><tr><th>항목</th><th class="n">점수 / 만점</th><th>계산 근거</th><th>만점까지</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <details><summary>가산점 세부 내역</summary><div class="scroll"><table><thead><tr><th>가산점</th><th>인정 기간</th><th class="n">월 평정점</th><th class="n">점수</th><th class="n">상한</th></tr></thead><tbody id="items"></tbody></table></div></details></section>
+    <section><h2>확인할 점</h2><ul id="notes"></ul><button id="print" type="button" class="noprint">인쇄하거나 PDF로 저장</button></section>
+  </div>
+  <section id="how"><h2>이렇게 계산합니다</h2>
+    <div class="scroll"><table><thead><tr><th>영역</th><th class="n">만점</th><th>기준</th></tr></thead><tbody>
+      <tr><td>경력</td><td class="n">70</td><td>기본 15년 64점, 초과 5년 6점. 기간제·강사 경력은 나경력</td></tr>
+      <tr><td>근무성적</td><td class="n">100</td><td>최근 5개 학년도 중 유리한 3개를 가까운 순으로 34·33·33% 반영</td></tr>
+      <tr><td>연수성적</td><td class="n">30</td><td>자격연수 9, 직무연수 18, 연구실적 3</td></tr>
+      <tr><td>공통가산점</td><td class="n">3.5</td><td>연구학교 1, 재외파견 0.5, 직무연수 학점 1, 학교폭력 1</td></tr>
+      <tr><td>선택가산점</td><td class="n">8</td><td>부장 2, 지역 2, 담임·초과부장·돌봄 등 묶음 3, 연구학교 등(공통과 합산) 1</td></tr></tbody></table></div>
+    <p class="soft">표의 선택가산점 8점에는 공통가산점과 합산해 1점까지만 인정되는 연구학교 항목이 들어 있습니다. 그래서 실제로 받을 수 있는 가산점은 모두 10.5점, 총점은 210.5점까지입니다.</p>
+    <details><summary>예전 교감 자격연수 점수(비공식)</summary><p class="soft">교사들이 만들어 돌려 쓰던 계산표에 적힌 차출 점수입니다. 공식 발표가 아니고 2024학년도 이후 값은 없습니다. 선발 인원이 해마다 달라 목표로 삼을 때는 여유를 두세요.</p>
+      <div class="scroll"><table><thead><tr><th>학년도</th><th class="n">차출 점수</th></tr></thead><tbody><tr><td>2019</td><td class="n">208.158</td></tr><tr><td>2020</td><td class="n">208.258</td></tr><tr><td>2021</td><td class="n">208.383</td></tr><tr><td>2022</td><td class="n">208.405</td></tr><tr><td>2023</td><td class="n">208.451</td></tr></tbody></table></div></details></section>
+</main>
+<footer><div class="w"><p>기준: 경기도교육청 「2026.2.28.자 교육공무원 승진규정에 따른 평정업무 처리요령(유치원, 초등, 특수, 보건)」. 경기도교육청이 만들거나 확인한 프로그램이 아닙니다.</p><p>결과는 참고용입니다. 최종 점수는 나이스 인사기록과 증빙으로 교육청이 확정합니다. 선택가산점은 인사위원회 결정으로 바뀔 수 있으니 그해 공문을 꼭 확인하세요.</p><p>중등 교사, 교장 자격·승진, 교육전문직원 평정은 계산하지 않습니다.</p></div></footer>
+<script>/* 경기도 초등(유·특) 교감 승진평정 계산 엔진. 화면·파일과 무관한 순수 계산만 한다.
+   기준: 경기도교육청 「2026.2.28.자 교육공무원 승진규정에 따른 평정업무 처리요령(유치원, 초등, 특수, 보건)」
+   규칙이 바뀌면 RULES만 고치고 tests/test_promotion_calc.py를 돌린다. */
+(function (root) {
+'use strict';
+/* ---------- 날짜 ---------- */
+const DAY = 86400000;
+const D = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / DAY);
+const ymd = n => { const t = new Date(n * DAY); return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()]; };
+const fmt = n => ymd(n).map((x, i) => i ? String(x).padStart(2, '0') : x).join('.');
+const addM = (n, k) => { const [y, m, d] = ymd(n); const t = y * 12 + m - 1 + k; const Y = Math.floor(t / 12), M = t - Y * 12 + 1;
+  return Math.min(D(Y, M, d), D(Y, M + 1, 1) - 1); };
+/* [s, e) 기간을 '만 개월 + 나머지 일'로 (승진규정: 월 단위, 1개월 미만은 일 단위) */
+function md(s, e) { if (e <= s) return [0, 0]; const a = ymd(s), b = ymd(e);
+  let m = Math.max(0, (b[0] - a[0]) * 12 + b[1] - a[1]); while (m > 0 && addM(s, m) > e) m--; while (addM(s, m + 1) <= e) m++;
+  return [m, e - addM(s, m)]; }
+const S = x => D(...x.split('-').map(Number));
+
+/* ---------- 기간 집합 연산: [[s,e),...] ---------- */
+const merge = L => { const r = []; for (const [s, e] of L.filter(x => x[1] > x[0]).sort((a, b) => a[0] - b[0])) {
+  const t = r[r.length - 1]; if (t && s <= t[1]) t[1] = Math.max(t[1], e); else r.push([s, e]); } return r; };
+const clip = (L, a, b) => L.map(([s, e]) => [Math.max(s, a), Math.min(e, b)]).filter(x => x[1] > x[0]);
+const minus = (L, X) => { let r = L; for (const [a, b] of X) r = r.flatMap(([s, e]) => [[s, Math.min(e, a)], [Math.max(s, b), e]]).filter(x => x[1] > x[0]); return r; };
+/* 30일 = 1개월 환산 단위(일). 월평정점 ÷ 30 = 일평정점 */
+const units = L => L.reduce((t, [s, e]) => { const [m, d] = md(s, e); return t + m * 30 + d; }, 0);
+const human = u => { const m = Math.floor(u / 30), d = u % 30, y = Math.floor(m / 12); return [y && y + '년', m % 12 && m % 12 + '개월', d && d + '일'].filter(Boolean).join(' ') || '0일'; };
+/* 받침에 맞는 조사: josa('담임','은는') → '담임은' */
+const josa = (w, pair) => { const c = w.replace(/\([^)]*\)$/, '').slice(-1).charCodeAt(0), f = c >= 0xAC00 && c <= 0xD7A3 ? (c - 0xAC00) % 28 > 0 : false; return w + pair[f ? 0 : 1]; };
+const r3 = x => Math.round((x + 1e-9) * 1000) / 1000;
+const r5 = x => Math.round((x + 1e-11) * 1e5) / 1e5;
+
+/* ---------- 규칙 ---------- */
+const LATE = S('2028-03-01');      // 이날 이후 평정은 종료된 가산점을 60% 수준으로 낮춰 인정
+const END22 = '2022-03-01';        // 2022.2.28. 경력까지만 인정
+const NEW20 = '2020-03-01';
+/* rate/cap: [2028.2.29.까지 평정, 2028.3.1.이후 평정] 또는 값 하나. from/to: 인정되는 경력 기간 [from, to) */
+const ITEMS = {
+  부장:       { name: '보직교사(부장) 기본', area: '부장·전문직', rate: .027, cap: 2, from: '1998-01-01', old: '종전부장' },
+  전문직:     { name: '교육전문직원 경력', area: '부장·전문직', rate: .012, cap: .75, from: '2025-03-01' },
+  벽지가:     { name: '도서벽지 가지역', area: '지역', rate: .045, cap: 2, from: '1998-01-01' },
+  벽지나:     { name: '도서벽지 나지역', area: '지역', rate: .036, cap: 2, from: '1998-01-01' },
+  벽지다:     { name: '도서벽지 다지역', area: '지역', rate: .027, cap: 2, from: '1998-01-01' },
+  벽지라:     { name: '도서벽지 라지역', area: '지역', rate: .018, cap: 2, from: '1998-01-01' },
+  면:         { name: '농어촌 면지역', area: '지역', rate: .018, cap: 2, from: '1998-01-01' },
+  접경:       { name: '접경지역(2014.2.28.까지)', area: '지역', rate: .018, cap: 2, from: '2004-01-01', to: '2014-03-01' },
+  읍:         { name: '농어촌 읍지역', area: '지역', rate: .015, cap: 2, from: '1998-01-01' },
+  동:         { name: '농어촌 동지역(2009.2.28.까지)', area: '지역', rate: .015, cap: 2, from: '1998-01-01', to: '2009-03-01' },
+  감접경:     { name: '교육감지정 접경·교육특별', area: '지역', rate: .015, cap: 2, from: '2013-03-01' },
+  공단:       { name: '공단지역(2009.3.1.이후)', area: '지역', rate: .012, cap: 2, from: '2009-03-01' },
+  연구장관:   { name: '연구학교(장관 지정)', area: '연구학교', rate: .018, cap: 1 },
+  연구교육감: { name: '연구·선도·중심학교(교육감 지정)', area: '연구학교', rate: .018, cap: 1 },
+  연구교육장: { name: '연구학교(교육장 지정)', area: '연구학교', rate: .009, cap: 1, from: '2003-01-01' },
+  체험:       { name: '체험학습장', area: '연구학교', rate: [.0144, .0108], cap: 1, to: END22 },
+  특별학급:   { name: '특별학급', area: '연구학교', rate: [.0144, .0108], cap: 1, to: END22 },
+  재외:       { name: '재외국민교육기관 파견', area: '재외파견', rate: .015, cap: .5, onLeave: true },
+  돌봄:       { name: '돌봄교실·교과특성화·자율체육·종일반', area: '선택3점', rate: [.012, .009], cap: [1.28, .96], from: '2004-09-01', to: END22 },
+  청소년:     { name: '청소년단체 지도', area: '선택3점', rate: [.0048, .0036], cap: [.51, .38], from: '2008-01-01', to: END22, months: true, capKey: '청소년' },
+  청소년전:   { name: '청소년단체 지도(2007년까지)', area: '선택3점', rate: [.0072, .0054], cap: [.51, .38], from: '2002-01-01', to: '2008-01-01', months: true, capKey: '청소년' },
+  영재:       { name: '영재·영재학급·발명교실', area: '선택3점', rate: [.0096, .0072], cap: [.57, .43], from: '2007-03-01', to: END22 },
+  진로센터:   { name: '진로직업특수교육지원센터', area: '선택3점', rate: .012, cap: .72, from: '2014-03-01' },
+  직업거점:   { name: '통합형직업교육거점학교', area: '선택3점', rate: .012, cap: .72, from: '2014-03-01' },
+  장애대회:   { name: '장애학생 체육·기능대회 지도', area: '선택3점', rate: [.0096, .0072], cap: [1.4, 1.05], from: '2014-03-01', to: END22 },
+  특수센터:   { name: '교육지원청 특수교육지원센터', area: '선택3점', rate: .027, cap: 2, from: '2017-03-01', capKey: '특수센터' },
+  특수센터전: { name: '특수교육지원센터(2017.2.28.까지)', area: '선택3점', rate: .012, cap: .72, from: '2013-03-01', to: '2017-03-01', capKey: '특수센터전' },
+  초과부장:   { name: '보직교사 초과 경력', area: '선택3점', rate: .021, cap: 1.4, from: NEW20 },
+  담임:       { name: '담임교사 경력', area: '선택3점', rate: .009, cap: 1.62, from: NEW20 },
+};
+const AREAS = { '부장·전문직': 2, 지역: 2, 연구학교: 1, 재외파견: .5, 선택3점: 3 };
+
+/* 엑셀 '항목' 목록(표시 이름) → 처리 */
+const KINDS = {
+  '교사 근무(정규)': { career: '가' }, '군 복무': { career: '가', army: true }, '교육전문직원 근무': { career: '가', item: ['전문직'] },
+  '기간제·강사 근무': { career: '나' },
+  '휴직: 경력 전부 인정(육아·병역·공상 등)': { leave: 1 }, '휴직: 경력 50% 인정(유학·연수)': { leave: .5 },
+  '휴직·정직·직위해제: 경력 불인정': { leave: 0 }, '파견(연수·교류 등)': { dispatch: true },
+  '부장(보직교사)': { item: ['부장'] }, '담임': { item: ['담임'] },
+  '도서벽지 가지역': { item: ['벽지가'] }, '도서벽지 나지역': { item: ['벽지나'] }, '도서벽지 다지역': { item: ['벽지다'] }, '도서벽지 라지역': { item: ['벽지라'] },
+  '농어촌 면지역': { item: ['면'] }, '농어촌 읍지역': { item: ['읍'] }, '농어촌 동지역(2009.2.28.까지)': { item: ['동'] },
+  '접경지역(2014.2.28.까지)': { item: ['접경'] }, '교육감지정 접경·교육특별': { item: ['감접경'] }, '공단지역(2009.3.1.이후)': { item: ['공단'] },
+  '연구학교: 장관 지정': { item: ['연구장관'] }, '연구·선도·중심학교: 교육감 지정': { item: ['연구교육감'] }, '연구학교: 교육장 지정': { item: ['연구교육장'] },
+  '체험학습장': { item: ['체험'] }, '특별학급': { item: ['특별학급'] }, '재외국민교육기관 파견': { item: ['재외'] },
+  '돌봄교실·교과특성화·자율체육·종일반': { item: ['돌봄'] }, '청소년단체 지도': { item: ['청소년전', '청소년'] },
+  '영재·영재학급·발명교실': { item: ['영재'] }, '진로직업특수교육지원센터': { item: ['진로센터'] }, '통합형직업교육거점학교': { item: ['직업거점'] },
+  '장애학생 체육·기능대회 지도': { item: ['장애대회'] }, '교육지원청 특수교육지원센터': { item: ['특수센터전', '특수센터'] },
+};
+
+/* 같은 기간에 함께 인정되지 않는 조합. [묶음, 시행일, 끝, 특수교사만] — 묶음 안에서는 하나만 */
+const EXCL = [
+  [['연구장관', '연구교육감', '연구교육장', '체험', '특별학급']],
+  [['벽지가', '벽지나', '벽지다', '벽지라', '면', '읍', '동', '접경', '감접경', '공단']],
+  [['전문직', '벽지가', '벽지나', '벽지다', '벽지라']],
+  [['체험', '돌봄', '청소년', '청소년전'], '2007-03-01'],
+  [['체험', '돌봄', '청소년', '영재'], '2013-03-01'],
+  [['초과부장', '담임', '체험', '돌봄', '청소년', '영재'], NEW20],
+  [['담임', '특별학급'], NEW20],
+  [['진로센터', '직업거점', '장애대회', '돌봄'], '2017-03-01', null, true],
+  [['담임', '초과부장', '진로센터', '직업거점', '특수센터'], '2023-03-01', null, true],
+  ...['면', '읍', '동', '접경', '벽지가', '벽지나', '벽지다', '벽지라'].map(x => [['영재', x], null, '2009-03-01']),
+].map(([set, a, b, sp]) => ({ set: new Set(set), a: a ? S(a) : -1e9, b: b ? S(b) : 1e9, sp: !!sp }));
+const clash = (a, b, day, special) => a !== b && EXCL.some(x => day >= x.a && day < x.b && (!x.sp || special) && x.set.has(a) && x.set.has(b));
+
+/* 근무성적 조정점 조견표(요령 별표 2, 3~110명): 인원마다 수·우·미양 [인원, 급간×100] */
+const RANK = '1,0,1,0,1,0;1,0,2,100,1,0;2,100,2,100,1,0;2,100,2,100,2,100;2,100,3,79,2,100;2,100,3,79,3,80;3,80,3,79,3,80;3,80,4,60,3,80;3,80,5,63,3,80;4,74,5,63,3,80;4,74,5,63,4,74;4,74,6,59,4,74;5,69,6,59,4,74;5,69,6,59,5,69;5,69,7,56,5,69;5,69,7,56,6,66;6,66,7,56,6,66;6,66,8,53,6,66;6,66,9,51,6,66;7,64,9,51,6,66;7,64,9,51,7,64;7,64,10,50,7,64;8,62,10,50,7,64;8,62,10,50,8,62;8,62,11,45,8,62;8,62,11,45,9,55;9,55,11,45,9,55;9,55,12,41,9,55;9,55,13,38,9,55;10,50,13,38,9,55;10,50,13,38,10,50;10,50,14,35,10,50;11,45,14,35,10,50;11,45,14,35,11,45;11,45,15,33,11,45;11,45,15,33,12,41;12,41,15,33,12,41;12,41,16,31,12,41;12,41,17,29,12,41;13,38,17,29,12,41;13,38,17,29,13,38;13,38,18,27,13,38;14,35,18,27,13,38;14,35,18,27,14,35;14,35,19,26,14,35;14,35,19,26,15,33;15,33,19,26,15,33;15,33,20,25,15,33;15,33,21,23,15,33;16,31,21,23,15,33;16,31,21,23,16,31;16,31,22,22,16,31;17,29,22,22,16,31;17,29,22,22,17,29;17,29,23,21,17,29;17,29,23,21,18,27;18,27,23,21,18,27;18,27,24,20,18,27;18,27,25,20,18,27;19,26,25,20,18,27;19,26,25,20,19,26;19,26,26,19,19,26;20,25,26,19,19,26;20,25,26,19,20,25;20,25,27,18,20,25;20,25,27,18,21,23;21,23,27,18,21,23;21,23,28,17,21,23;21,23,29,17,21,23;22,22,29,17,21,23;22,22,29,17,22,22;22,22,30,16,22,22;23,21,30,16,22,22;23,21,30,16,23,21;23,21,31,16,23,21;23,21,31,16,24,20;24,20,31,16,24,20;24,20,32,15,24,20;24,20,33,15,24,20;25,20,33,15,24,20;25,20,33,15,25,20;25,20,34,14,25,20;26,19,34,14,25,20;26,19,34,14,26,19;26,19,35,14,26,19;26,19,35,14,27,18;27,18,35,14,27,18;27,18,36,13,27,18;27,18,37,13,27,18;28,17,37,13,27,18;28,17,37,13,28,17;28,17,38,13,28,17;29,17,38,13,28,17;29,17,38,13,29,17;29,17,39,12,29,17;29,17,39,12,30,16;30,16,39,12,30,16;30,16,40,12,30,16;30,16,41,12,30,16;31,16,41,12,30,16;31,16,41,12,31,16;31,16,42,11,31,16;32,15,42,11,31,16;32,15,42,11,32,15;32,15,43,11,32,15;32,15,43,11,33,15;33,15,43,11,33,15;33,15,44,11,33,15'.split(';').map(x => x.split(',').map(Number));
+function rankScore(rank, n) { if (n === 1 && rank === 1) return 100; const g = RANK[n - 3]; if (!g || !(rank >= 1 && rank <= n)) return null;
+  let k = rank - 1; for (const [i, top] of [[0, 100], [2, 94.99], [4, 89.99]]) { if (k < g[i]) return Math.round((top * 100 - k * g[i + 1])) / 100; k -= g[i]; } return null; }
+
+const evalEnd = y => D(y, 3, 1);                       // y년 2월 말일 평정 → 배타적 끝
+const at = (v, late) => Array.isArray(v) ? v[late ? 1 : 0] : v;
+
+/* ---------- 계산 ---------- */
+/* input: { base:{gubun, kind, year, first, history, license, expect, oldHead, oldIsland, oldRural, demo:[1등급,2등급,3등급,종전]},
+   periods:[{kind,s,e}] (e는 마지막 날 포함, 없으면 계속), years:{학년도:{credit, violence, merit, rank, n}},
+   courses:[{day,hours,score}], contests:[{year,scope,grade,people}], degrees:[{type,related,day}] } */
+function evaluate(input, year) {
+  const b = input.base, end = evalEnd(year), late = end - 1 >= LATE, special = b.kind === '특수';
+  const notes = [], note = (lv, t) => { if (!notes.some(x => x.t === t)) notes.push({ lv, t }); };
+  const P = input.periods.filter(p => KINDS[p.kind] && p.s < end).map(p => ({ k: KINDS[p.kind], kind: p.kind, s: p.s, e: Math.min(p.e == null ? end : p.e + 1, end) }));
+  const pick = f => merge(P.filter(f).map(p => [p.s, p.e]));
+
+  /* 1) 경력 70점 — 평정일에서 거꾸로 기본 15년, 그 앞 초과 5년 */
+  const lv0 = pick(p => p.k.leave === 0), lvH = minus(pick(p => p.k.leave === .5), lv0), lvAll = pick(p => p.k.leave != null);
+  let army = pick(p => p.k.army);
+  if (units(army) > 36 * 30) { note('info', '군 복무 기간은 최대 3년까지만 경력으로 계산했습니다.'); let left = 1080; army = army.map(([s, e]) => { const u = Math.min(units([[s, e]]), left); left -= u; return [s, Math.min(e, addM(s, Math.floor(u / 30)) + u % 30)]; }); }
+  const ga = merge([...pick(p => p.k.career === '가' && !p.k.army), ...army]), na = minus(pick(p => p.k.career === '나'), ga);
+  const seg = [];
+  for (const [L, g] of [[ga, '가'], [na, '나']]) { const W = minus(L, lv0); for (const [s, e] of minus(W, lvH)) seg.push({ e, g, u: units([[s, e]]) });
+    for (const [a, z] of lvH) for (const [s, e] of clip(W, a, z)) seg.push({ e, g, u: Math.floor(units([[s, e]]) / 2) }); }
+  seg.sort((x, y) => y.e - x.e);
+  const use = { b: { 가: 0, 나: 0 }, x: { 가: 0, 나: 0 } }; let B = 5400, X = 1800;
+  for (const q of seg) { let u = q.u; const t = Math.min(u, B); use.b[q.g] += t; B -= t; u -= t; const v = Math.min(u, X); use.x[q.g] += v; X -= v; }
+  const CR = { b: { 가: [.3555, .0118, 64], 나: [.3333, .0111, 60] }, x: { 가: [.1, .0033, 6], 나: [.0833, .0027, 5] } };
+  const part = (k, full) => { let t = 0; for (const g of ['가', '나']) { const u = use[k][g], [m, d, max] = CR[k][g]; if (u === full) return max; t += Math.floor(u / 30) * m + u % 30 * d; } return Math.min(t, CR[k].가[2]); };
+  const cb = part('b', 5400), cx = part('x', 1800), career = r3(cb + cx);
+
+  /* 2) 근무성적 100점 — 최근 5개 학년도 중 유리한 3개, 가까운 순 34·33·33% */
+  const merits = []; for (let y = year - 1; y >= year - 5; y--) { const q = input.years[y] || {}; let v = q.merit, src = '입력';
+    if (v == null && q.rank && q.n) { v = rankScore(q.rank, q.n); src = `${q.n}명 중 ${q.rank}위`; if (v == null) note('warn', `${y}학년도 근평: ${q.n}명 중 ${q.rank}위는 조견표로 환산할 수 없어 점수를 직접 적어야 합니다.`); }
+    if (v == null && b.expect != null && y > lastMerit(input)) { v = b.expect; src = '예상값'; }
+    if (v != null) merits.push({ y, v, src }); }
+  let merit = 0, chosen = [];
+  const combos = merits.length <= 3 ? [merits] : merits.flatMap((a, i) => merits.slice(i + 1).flatMap((c, j) => merits.slice(i + j + 2).map(d => [a, c, d])));
+  for (const c of combos) { const t = c.reduce((q, x, i) => q + x.v * [.34, .33, .33][i], 0); if (t > merit) { merit = t; chosen = c; } }
+  merit = r3(merit);
+  if (merits.length < 3) note('warn', `근평이 최근 5개 학년도(${year - 5}~${year - 1}) 안에 ${merits.length}개뿐이라 3개가 안 됩니다. 빈 자리는 0점으로 계산했습니다.`);
+  if (chosen.some(x => x.src === '예상값')) note('info', '아직 나오지 않은 학년도의 근평은 적어 주신 예상값으로 채웠습니다.');
+
+  /* 3) 연수성적 30점 */
+  const q = b.license, lic = q == null || q < 60 ? 0 : r5(9 - (100 - Math.max(q, 80)) * (b.gubun === '교감 승진' ? .05 : .025));
+  if (q == null) note('warn', '자격연수 성적이 비어 있어 0점으로 계산했습니다.');
+  const back = addM(end, year <= 2026 ? -122 : -120);
+  const C = input.courses.filter(c => c.hours >= 60 && c.day < end && c.day >= back);
+  const scored = C.filter(c => c.score != null).sort((a, z) => z.score - a.score)[0];
+  const conv = !scored ? 0 : scored.score > 95 ? 100 : scored.score > 90 ? 95 : scored.score > 85 ? 90 : 85;
+  const cScore = r5(6 * conv / 100), cCount = Math.min(2, C.length - (scored ? 1 : 0)) * 6;
+  const dead = input.courses.filter(c => c.hours >= 60 && c.day < back).length, shrt = input.courses.filter(c => c.hours < 60).length;
+  if (dead) note('warn', `60시간 연수 ${dead}건은 이수한 지 10년이 지나 ${year}년 평정에서 빠졌습니다.`);
+  if (shrt) note('info', `60시간이 안 되는 연수 ${shrt}건은 직무연수성적에 쓸 수 없습니다. 학점으로는 '3_연도별' 시트에 적으세요.`);
+  if (cScore + cCount < 18) note('todo', `직무연수성적은 10년 안의 60시간 이상 연수 3건(1건은 95점 초과)이 있어야 18점입니다. 지금 인정되는 연수는 ${C.length}건입니다.`);
+
+  const byYear = {}; for (const c of input.contests) { if (c.year >= year) continue;
+    const v = ({ 전국: [1.5, 1.25, 1], 시도: [1, .75, .5] }[c.scope] || [])[c.grade - 1] * (c.people >= 4 ? .3 : { 1: 1, 2: .7, 3: .5 }[c.people]); if (v > (byYear[c.year] || 0)) byYear[c.year] = r5(v); }
+  if (new Set(input.contests.map(c => c.year)).size < input.contests.length) note('info', '한 학년도에 연구대회 입상이 여러 건이면 가장 높은 1건만 반영했습니다.');
+  const contest = Object.values(byYear).reduce((a, z) => a + z, 0);
+  const dg = t => Math.max(0, ...input.degrees.filter(x => x.type === t && x.day < end).map(x => t === '박사' ? (x.related ? 3 : 1.5) : (x.related ? 1.5 : 1)));
+  if (input.degrees.filter(x => x.type === '석사').length > 1) note('info', '석사 학위는 1개만 반영했습니다. 2005년 1학기 이전 입학자는 2개까지 인정되니 따로 확인하세요.');
+  const degree = dg('석사') + dg('박사'), research = Math.min(3, r5(contest + degree));
+
+  /* 4) 기간으로 계산하는 가산점 */
+  const offAdd = lvAll, offDuty = merge([...lvAll, ...pick(p => p.k.dispatch)]), raw = {};
+  for (const p of P) for (const id of p.k.item || []) { const r = ITEMS[id], lo = Math.max(r.from ? S(r.from) : -1e9, id === '부장' && b.first != null ? b.first : -1e9), hi = r.to ? S(r.to) : 1e9;
+    const ok = clip([[p.s, p.e]], lo, hi), whole = (p.k.item || []).length > 1;
+    if (!whole && units(ok) < units([[p.s, p.e]])) note('info', `${r.name}: ${fmt(p.s)}~${fmt(p.e - 1)} 가운데 인정되는 기간${ok.length ? `(${fmt(ok[0][0])}~${fmt(ok[0][1] - 1)})만` : '이 없어 0점으로'} 계산했습니다.`);
+    (raw[id] = raw[id] || []).push(...ok); }
+  for (const id in raw) { const off = ITEMS[id].onLeave ? [] : ['부장', '담임'].includes(id) ? offDuty : offAdd, L = merge(raw[id]), K = minus(L, off);
+    if (units(K) < units(L)) note('info', `${ITEMS[id].name}: 휴직${off === offDuty ? '·파견' : ''} 기간은 가산점에서 뺐습니다.`); raw[id] = K; }
+  if (b.kind === '유치원' && raw.담임) { delete raw.담임; note('info', '담임교사 경력 가산점은 유치원 교사에게 적용되지 않아 뺐습니다.'); }
+  if (raw.부장 && b.first == null) note('warn', '1급 정교사 자격 취득일이 없어, 2급 때 맡은 부장 경력이 섞였는지 확인하지 못했습니다.');
+  /* 기본 부장 2.00점을 채우는 날부터 초과 부장 */
+  const oldHead = Math.min(b.oldHead || 0, 1.43);
+  if (raw.부장) { const need = Math.max(0, 2 - oldHead); let left = Math.floor(need / .027 + 1e-9) * 30 + Math.ceil((need - Math.floor(need / .027 + 1e-9) * .027) / .0009 - 1e-9);
+    const A = [], Z = []; for (const [s, e] of raw.부장) { const u = units([[s, e]]); if (u <= left) { A.push([s, e]); left -= u; } else { const c = addM(s, Math.floor(left / 30)) + left % 30; if (c > s) A.push([s, c]); Z.push([c, e]); left = 0; } }
+    raw.부장 = A; const Z2 = clip(Z, S(NEW20), 1e9); if (Z2.length) raw.초과부장 = Z2; }
+
+  const pts = (id, L) => { const r = ITEMS[id]; let u = units(L); if (r.months) u = L.reduce((t, [s, e]) => t + md(s, e)[0] * 30, 0); return { u, p: r5(Math.floor(u / 30) * at(r.rate, late) + u % 30 * at(r.rate, late) / 30) }; };
+  const fixed = { 지역: Math.min(2, b.oldIsland || 0) + (b.oldRural || 0), '부장·전문직': oldHead };
+  const demo = Math.min(1, [.2, .17, .13, .12].reduce((t, v, i) => t + v * ((b.demo || [])[i] || 0), 0)); fixed.선택3점 = demo;
+  const score = sets => { const item = {}, area = {}, capUsed = {};
+    for (const id in sets) { const r = ITEMS[id], { u, p } = pts(id, sets[id]), key = r.capKey || id, cap = at(r.cap, late), got = Math.max(0, Math.min(p, r5(cap - (capUsed[key] || 0)))); capUsed[key] = (capUsed[key] || 0) + got; item[id] = { u, raw: p, got: r5(got), cap }; }
+    let total = 0; for (const a in AREAS) { const sum = r5(Object.keys(item).filter(i => ITEMS[i].area === a).reduce((t, i) => t + item[i].got, 0) + (fixed[a] || 0)); area[a] = { sum, got: Math.min(AREAS[a], sum), cap: AREAS[a] }; total += area[a].got; }
+    return { item, area, total: r5(total) }; };
+
+  /* 중복 불가 기간은 가장 유리한 조합으로: 우선순위를 바꿔 가며 총점이 가장 큰 것을 고른다 */
+  const ids = Object.keys(raw).filter(i => raw[i].length), cuts = new Set(EXCL.flatMap(x => [x.a, x.b]));
+  for (const i of ids) for (const [s, e] of raw[i]) { cuts.add(s); cuts.add(e); }
+  if (ids.length) { const lo = Math.min(...ids.map(i => raw[i][0][0])), [y0] = ymd(lo); for (let m = D(y0, 1, 1); m < end; m = addM(m, 1)) cuts.add(m); }
+  const T = [...cuts].filter(x => Math.abs(x) < 1e8).sort((a, z) => a - z), steps = [], hot = new Set(), pairs = {};
+  for (let i = 0; i + 1 < T.length; i++) { const s = T[i], e = T[i + 1], A = ids.filter(x => raw[x].some(([a, z]) => a <= s && z >= e)); if (!A.length) continue;
+    const C2 = A.filter(x => A.some(z => clash(x, z, s, special))); C2.forEach(x => hot.add(x)); steps.push({ s, e, A, C2 });
+    for (const x of C2) for (const z of C2) if (x < z && clash(x, z, s, special)) (pairs[x + '|' + z] = pairs[x + '|' + z] || []).push([s, e]); }
+  const base = [...hot].sort((a, z) => at(ITEMS[z].rate, late) - at(ITEMS[a].rate, late)); let orders = [[]];
+  if (base.length && base.length <= 6) { const perm = a => a.length < 2 ? [a] : a.flatMap((x, i) => perm([...a.slice(0, i), ...a.slice(i + 1)]).map(p => [x, ...p])); orders = perm(base); } else if (base.length) orders = base.map((x) => [x, ...base.filter(z => z !== x)]);
+  let best = null, bestSets = {};
+  for (const o of orders) { const sets = {}, acc = {}; for (const st of steps) { const ok = st.A.filter(x => !st.C2.includes(x));
+      const full = x => (acc[x] || 0) >= at(ITEMS[x].cap, late);
+      for (const x of [...o.filter(x => st.C2.includes(x) && !full(x)), ...o.filter(x => st.C2.includes(x) && full(x))]) if (!ok.some(z => clash(x, z, st.s, special))) ok.push(x);
+      for (const x of ok) { (sets[x] = sets[x] || []).push([st.s, st.e]); acc[x] = (acc[x] || 0) + (st.e - st.s) / 30.4369 * at(ITEMS[x].rate, late); } }
+    for (const x in sets) sets[x] = merge(sets[x]); const r = score(sets); if (!best || r.total > best.total + 1e-9) { best = r; bestSets = sets; } }
+  best = best || score({});
+  for (const k in pairs) { const [x, z] = k.split('|'), L = merge(pairs[k]), u = units(L), lost = i => units(raw[i]) - units(bestSets[i] || []); const keep = lost(x) <= lost(z) ? x : z;
+    note('info', `${josa(ITEMS[x].name, '과와')} ${josa(ITEMS[z].name, '은는')} 같은 기간에 함께 인정되지 않습니다. 겹친 ${human(u)}은 총점이 높은 쪽(주로 ${ITEMS[keep].name})으로 계산했습니다.`); }
+
+  /* 5) 학점·학교폭력 */
+  let credit = 0, violence = 0, over = false;
+  for (const y in input.years) if (+y < year) { const v = input.years[y]; if (v.credit) { credit += Math.min(.08, v.credit * .02); if (v.credit > 4) over = true; } if (v.violence && +y >= 2013) violence += .1; }
+  if (over) note('info', '직무연수 학점은 한 해 4학점(0.08점)까지만 인정해 계산했습니다.');
+  credit = Math.min(1, r5(credit)); violence = Math.min(1, r5(violence));
+
+  if (b.gubun !== '교감 승진') { if (b.history === false) note('todo', '한국사 요건(한국사능력검정 3급 이상 또는 관련 연수 60시간)이 없으면 점수와 상관없이 교감 자격연수 대상이 될 수 없습니다.');
+    if (b.history == null) note('warn', '한국사 요건 충족 여부가 비어 있습니다.');
+    if (b.first != null && addM(b.first, 36) > end) note('todo', '1급 정교사 자격 취득 뒤 교육경력 3년이 되지 않아 이 평정일에는 대상이 아닙니다.'); }
+  if (year > 2026) note('info', `${year}.2월 말 평정은 2026.2.28.자 요령의 기준이 그대로 이어진다고 보고 계산했습니다.`);
+
+  const bonus = r3(Object.values(best.area).reduce((t, a) => t + a.got, 0) + credit + violence), training = r3(lic + cScore + cCount + research);
+  const rows = [];
+  const add = (group, name, got, cap, info, left) => rows.push({ group, name, got: r3(got), cap, info: info || '', left: left || '' });
+  add('경력', '기본경력 15년', cb, 64, human(use.b.가 + use.b.나), B ? human(B) + ' 더' : ''); add('경력', '초과경력 5년', cx, 6, human(use.x.가 + use.x.나), X ? human(X) + ' 더' : '');
+  add('근무성적', '최근 5년 중 유리한 3년', merit, 100, chosen.map(x => `${x.y}학년도 ${x.v}`).join(', '));
+  add('연수성적', '자격연수', lic, 9, q == null ? '' : `성적 ${q}점`); add('연수성적', '직무연수 성적', cScore, 6, scored ? `${scored.score}점 → 환산 ${conv}` : '성적이 있는 연수 없음', cScore < 6 ? '95점 초과 연수' : '');
+  add('연수성적', '직무연수 이수 2회', cCount, 12, `${cCount / 6}회`, cCount < 12 ? `${2 - cCount / 6}건 더` : ''); add('연수성적', '연구실적(대회·학위)', research, 3, `대회 ${r3(contest)} + 학위 ${degree}`, research < 3 ? r3(3 - research) + '점 더' : '');
+  add('공통가산점', '직무연수 학점', credit, 1, '', credit < 1 ? `${Math.ceil(r5(1 - credit) / .08 - 1e-9)}년 더` : ''); add('공통가산점', '학교폭력 기여', violence, 1, `${Math.round(violence * 10)}회`, violence < 1 ? `${Math.round((1 - violence) * 10)}회 더` : '');
+  const GN = { 연구학교: '공통가산점', 재외파견: '공통가산점' };
+  const areaRows = Object.keys(AREAS).map(a => ({ area: a, ...best.area[a], items: Object.keys(best.item).filter(i => ITEMS[i].area === a && (best.item[i].u || raw[i])).map(i => ({ id: i, name: ITEMS[i].name, ...best.item[i], rate: at(ITEMS[i].rate, late) })), fixed: r5(fixed[a] || 0) }));
+  const LABEL = { '부장·전문직': ['부장 기본(+전문직)', .027], 지역: ['도서벽지·농어촌·공단', 0], 연구학교: ['연구학교·체험학습장 등', .018], 재외파견: ['재외국민교육기관 파견', 0], 선택3점: ['담임·초과부장 등 묶음', .009] };
+  for (const a of areaRows) { if (a.area === '재외파견' && !a.got) continue; const gap = r5(a.cap - a.got), rate = a.area === '지역' ? Math.max(0, ...a.items.filter(i => i.id !== '동' && i.id !== '접경').map(i => i.rate)) : LABEL[a.area][1];
+    const time = (g, r) => human(Math.ceil(g / r * 30 - 1e-6)) + ' 더', home = 1.62 - (best.item.담임 ? best.item.담임.got : 0), near = a.items.find(i => i.rate === rate);
+    const need = gap <= 0 ? '' : a.area === '선택3점' ? (gap <= home ? `담임 ${time(gap, .009)}` : `담임만으로는 ${r3(home)}점까지 가능. 나머지는 초과 부장 등으로`) : rate ? time(gap, rate) + (a.area === '지역' ? `(${near.name} 기준)` : '') : r3(gap) + '점 더';
+    add(GN[a.area] || '선택가산점', LABEL[a.area][0], a.got, a.cap, a.items.map(i => `${i.name} ${human(i.u)}`).concat(a.area === '선택3점' && demo ? [`수업실기 ${r3(demo)}점`] : a.fixed && a.area !== '선택3점' ? [`종전 ${a.fixed}점`] : []).join(', '), need); }
+  return { year, date: fmt(end - 1), career, merit, merits, chosen, training, bonus, total: r3(career + merit + training + bonus), noMerit: r3(career + training + bonus), rows, areas: areaRows, notes,
+    max: { career: 70, merit: 100, training: 30, bonus: 10.5, total: 210.5 } };
+}
+const lastMerit = input => Math.max(-1, ...Object.keys(input.years).filter(y => input.years[y].merit != null || input.years[y].rank).map(Number));
+
+const api = { evaluate, KINDS, ITEMS, AREAS, rankScore, D, fmt, md, addM, human, units, josa };
+if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>/* 입력 양식(.xlsx) 읽기. 외부 라이브러리 없이 브라우저 기능만 쓴다(통신 없음).
+   parseXlsx(ArrayBuffer) → {시트이름: 행배열[행][열]} · toInput(sheets) → {input, errors} */
+(function (root) {
+'use strict';
+const E = root.Engine;
+const MAX = 30 * 1024 * 1024;
+async function unzip(buf) {
+  const v = new DataView(buf), n = buf.byteLength; let p = n - 22;
+  while (p >= 0 && p > n - 70000 && v.getUint32(p, true) !== 0x06054b50) p--;
+  if (p < 0 || v.getUint32(p, true) !== 0x06054b50) throw new Error('xlsx');
+  let o = v.getUint32(p + 16, true); const cnt = v.getUint16(p + 10, true), dec = new TextDecoder(), files = {};
+  for (let i = 0; i < cnt; i++) { if (v.getUint32(o, true) !== 0x02014b50) throw new Error('xlsx');
+    const nl = v.getUint16(o + 28, true), name = dec.decode(new Uint8Array(buf, o + 46, nl)).replace(/\\/g, '/');
+    files[name] = { how: v.getUint16(o + 10, true), size: v.getUint32(o + 20, true), full: v.getUint32(o + 24, true), at: v.getUint32(o + 42, true) };
+    o += 46 + nl + v.getUint16(o + 30, true) + v.getUint16(o + 32, true); }
+  return async name => { const f = files[name]; if (!f) return null; if (f.full > MAX) throw new Error('big');
+    const s = f.at + 30 + v.getUint16(f.at + 26, true) + v.getUint16(f.at + 28, true), data = new Uint8Array(buf, s, f.size);
+    if (f.how === 0) return dec.decode(data); if (f.how !== 8) throw new Error('xlsx');
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(); };
+}
+const tags = (x, t) => [...x.getElementsByTagNameNS('*', t)];
+const xml = t => new DOMParser().parseFromString(t, 'application/xml');
+async function parseXlsx(buf) {
+  const get = await unzip(buf), wbx = await get('xl/workbook.xml'); if (!wbx) throw new Error('xlsx');
+  const wb = xml(wbx), rel = {}; for (const r of tags(xml(await get('xl/_rels/workbook.xml.rels')), 'Relationship')) rel[r.getAttribute('Id')] = r.getAttribute('Target');
+  const sst = await get('xl/sharedStrings.xml'), str = sst ? tags(xml(sst), 'si').map(s => tags(s, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('')) : [], out = {};
+  for (const s of tags(wb, 'sheet')) { const name = s.getAttribute('name'); if (!/^[1-5]_/.test(name)) { out[name] = []; continue; }
+    const id = [...s.attributes].find(a => a.localName === 'id' && a.name.includes(':')).value, t = rel[id], doc = xml(await get(t[0] === '/' ? t.slice(1) : 'xl/' + t)), rows = [];
+    for (const c of tags(doc, 'c')) { const m = /^([A-Z]+)(\d+)$/.exec(c.getAttribute('r') || ''); if (!m) continue; const ty = c.getAttribute('t'), ve = tags(c, 'v')[0];
+      let val = ty === 'inlineStr' ? tags(c, 't').map(x => x.textContent).join('') : ve ? ve.textContent : ''; if (ty === 's' && ve) val = str[+val]; else if ((!ty || ty === 'n') && val !== '') val = +val;
+      if (val === '' || val == null) continue; let col = 0; for (const ch of m[1]) col = col * 26 + ch.charCodeAt(0) - 64; (rows[m[2] - 1] = rows[m[2] - 1] || [])[col - 1] = val; }
+    out[name] = rows; }
+  return out;
+}
+/* 날짜: 엑셀 일련번호, 2020-03-01 · 2020.3.1 · 20200301 · 2020년 3월 1일 */
+function toDay(v) { if (typeof v === 'number' && v > 10000 && v < 80000) return Math.floor(v) - 25569;
+  const m = /^\s*(\d{4})\D*(\d{1,2})\D+(\d{1,2})\D*$/.exec(String(v)) || /^\s*(\d{4})(\d\d)(\d\d)\s*$/.exec(String(v)); if (!m) return null;
+  const d = E.D(+m[1], +m[2], +m[3]); return +m[2] >= 1 && +m[2] <= 12 && E.fmt(d) === [m[1], m[2].padStart(2, '0'), m[3].padStart(2, '0')].join('.') ? d : null; }
+const txt = v => v == null ? '' : String(v).trim();
+const colName = i => String.fromCharCode(65 + i);
+
+function toInput(sheets) {
+  const errors = [], err = (sheet, cell, msg) => errors.push({ sheet, cell, msg }), key = n => Object.keys(sheets).find(s => s.startsWith(n + '_'));
+  const need = ['1', '2', '3', '4', '5'].filter(n => !key(n));
+  if (need.length) return { input: null, errors: [{ sheet: '파일', cell: '', msg: sheets['기초'] ? '예전 계산표(연도별 시트 방식)입니다. 이 프로그램의 입력 양식을 내려받아 옮겨 적어 주세요.' : '이 프로그램의 입력 양식이 아닙니다. 시트 이름을 바꾸거나 지웠다면 양식을 다시 내려받아 주세요.' }] };
+  const table = (n, heads) => { const sh = key(n), R = sheets[sh]; for (let r = 0; r < Math.min(R.length, 15); r++) { const row = [...(R[r] || [])].map(x => txt(x).replace(/\s+/g, '')), ix = heads.map(h => row.indexOf(h.replace(/\s+/g, '')));
+      if (ix.every(i => i >= 0)) { const out = []; for (let k = r + 1; k < R.length; k++) { const v = ix.map(i => (R[k] || [])[i]); if (v.some(x => txt(x) !== '')) out.push({ v, cell: j => colName(ix[j]) + (k + 1), sh }); } return out; } }
+    err(sh, '', `표 머리글(${heads.join(', ')})을 찾지 못했습니다. 양식의 제목 줄을 지우지 마세요.`); return []; };
+  const num = (r, j, lo, hi, what, whole) => { const v = r.v[j]; if (txt(v) === '') return null; const x = typeof v === 'number' ? v : Number(txt(v).replace(/[점회%명위등\s]/g, '')); if (!isFinite(x) || x < lo || x > hi || (whole && x % 1)) { err(r.sh, r.cell(j), `${E.josa(what, '은는')} ${lo}~${hi} 사이 ${whole ? '정수' : '숫자'}로 적어 주세요. (지금 값: ${txt(v)})`); return null; } return x; };
+  const day = (r, j, what, req) => { const v = r.v[j]; if (txt(v) === '') { if (req) err(r.sh, r.cell(j), `${E.josa(what, '이가')} 비어 있습니다.`); return null; } const d = toDay(v); if (d == null) err(r.sh, r.cell(j), `${E.josa(what, '을를')} 날짜로 읽지 못했습니다. 2020-03-01처럼 적어 주세요. (지금 값: ${txt(v)})`); return d; };
+  const oneOf = (r, j, list, what, req) => { const v = txt(r.v[j]); if (!v) { if (req) err(r.sh, r.cell(j), `${E.josa(what, '이가')} 비어 있습니다.`); return null; } if (!list.includes(v)) { err(r.sh, r.cell(j), `${E.josa(what, '은는')} 목록에서 골라 주세요. (지금 값: ${v})`); return null; } return v; };
+
+  const kv = {}; for (const r of table('1', ['항목', '입력'])) { const k = txt(r.v[0]); if (k) kv[k.replace(/\s+/g, '')] = r; }
+  const g = name => kv[name.replace(/\s+/g, '')] || { v: ['', ''], sh: key('1'), cell: () => '' };
+  const N = (k, lo, hi, w) => num(g(k), 1, lo, hi, k, w);
+  const base = { gubun: oneOf(g('평정 구분'), 1, ['교감 자격연수', '교감 승진'], '평정 구분') || '교감 자격연수', kind: oneOf(g('교사 구분'), 1, ['초등', '특수', '유치원'], '교사 구분') || '초등',
+    year: N('평정 연도(2월 말)', 2026, 2045, true), first: day(g('1급 정교사 자격 취득일'), 1, '1급 정교사 자격 취득일'),
+    history: { 예: true, 아니오: false }[oneOf(g('한국사 요건 충족'), 1, ['예', '아니오'], '한국사 요건 충족')] ?? null,
+    license: N('자격연수 성적', 0, 100), expect: N('앞으로 받을 근평 예상 점수', 0, 100), goal: N('목표 점수', 0, 210.5),
+    oldHead: N('1997년까지 부장 점수(종전)', 0, 1.43), oldIsland: N('1997년까지 도서벽지 점수(종전)', 0, 2), oldRural: N('1997년까지 농어촌 점수(종전)', 0, 10),
+    demo: ['수업실기대회 1등급 횟수', '수업실기대회 2등급 횟수', '수업실기대회 3등급 횟수', '수업실기대회 2002~2004년 횟수'].map(k => N(k, 0, 20, true) || 0) };
+  if (base.year == null) base.year = 2027;
+  const periods = []; for (const r of table('2', ['항목', '시작일', '종료일'])) { const kind = oneOf(r, 0, Object.keys(E.KINDS), '항목', true), s = day(r, 1, '시작일', true), e = day(r, 2, '종료일'); if (!kind || s == null || (e == null && txt(r.v[2]) !== '')) continue;
+    if (e != null && e < s) { err(r.sh, r.cell(2), '종료일이 시작일보다 빠릅니다.'); continue; } periods.push({ kind, s, e }); }
+  const years = {}; for (const r of table('3', ['학년도', '직무연수학점', '학교폭력가산점', '근평점수', '근평순위', '근평인원'])) { if (r.v.slice(1).every(x => txt(x) === '')) continue; const y = num(r, 0, 1970, 2050, '학년도', true); if (y == null) { if (txt(r.v[0]) === '') err(r.sh, r.cell(0), '학년도가 비어 있습니다.'); continue; }
+    if (years[y]) { err(r.sh, r.cell(0), `${y}학년도가 두 번 적혀 있습니다.`); continue; }
+    const q = { credit: num(r, 1, 0, 100, '직무연수 학점'), violence: oneOf(r, 2, ['예', '아니오'], '학교폭력 가산점') === '예', merit: num(r, 3, 0, 100, '근평 점수'), rank: num(r, 4, 1, 110, '근평 순위', true), n: num(r, 5, 1, 110, '근평 인원', true) };
+    if (q.rank && q.n && q.rank > q.n) err(r.sh, r.cell(4), '순위가 인원보다 큽니다.'); if (!q.rank !== !q.n) err(r.sh, r.cell(q.rank ? 5 : 4), '근평 순위와 인원은 함께 적어 주세요.'); years[y] = q; }
+  const courses = []; for (const r of table('4', ['이수일', '시간', '성적'])) { const d = day(r, 0, '이수일', true), h = num(r, 1, 1, 2000, '시간'), score = num(r, 2, 0, 100, '성적'); if (h == null && txt(r.v[1]) === '') err(r.sh, r.cell(1), '시간이 비어 있습니다.'); if (d != null && h != null) courses.push({ day: d, hours: h, score }); }
+  const contests = []; for (const r of table('5', ['입상 학년도', '대회 규모', '등급', '공동 인원'])) { const y = num(r, 0, 1970, 2050, '입상 학년도', true), scope = oneOf(r, 1, ['전국', '시도'], '대회 규모', true), gr = oneOf(r, 2, ['1등급', '2등급', '3등급'], '등급', true), pp = oneOf(r, 3, ['1인', '2인', '3인', '4인 이상'], '공동 인원', true); if (y == null && txt(r.v[0]) === '') err(r.sh, r.cell(0), '입상 학년도가 비어 있습니다.'); if (y != null && scope && gr && pp) contests.push({ year: y, scope, grade: +gr[0], people: +pp[0] }); }
+  const degrees = []; for (const r of table('5', ['학위', '직무 관련', '취득일'])) { const type = oneOf(r, 0, ['석사', '박사'], '학위', true), rel = oneOf(r, 1, ['예', '아니오'], '직무 관련', true), d = day(r, 2, '취득일', true); if (type && rel && d != null) degrees.push({ type, related: rel === '예', day: d }); }
+  if (!periods.some(p => E.KINDS[p.kind].career)) err(key('2'), '', "경력이 하나도 없습니다. '교사 근무(정규)'를 첫 임용일부터 한 줄로 적어 주세요.");
+  return { input: { base, periods, years, courses, contests, degrees }, errors };
+}
+root.Reader = { parseXlsx, toInput, toDay };
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>
+{
+const T64 = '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', $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), n3 = x => x.toFixed(3);
+const d = (y, m, a) => Engine.D(y, m, a);
+const DEMO = { base: { gubun: '교감 자격연수', kind: '초등', year: 2027, first: d(2011, 8, 12), history: true, license: 94, expect: 95, goal: 208.451, demo: [0, 1, 0, 0] },
+  periods: [['교사 근무(정규)', d(2007, 3, 1)], ['군 복무', d(2003, 1, 6), d(2005, 1, 5)], ['휴직: 경력 전부 인정(육아·병역·공상 등)', d(2016, 3, 1), d(2017, 2, 28)], ['담임', d(2020, 3, 1), d(2023, 2, 28)], ['담임', d(2025, 3, 1)], ['부장(보직교사)', d(2017, 3, 1)], ['공단지역(2009.3.1.이후)', d(2012, 3, 1), d(2016, 2, 29)], ['농어촌 면지역', d(2017, 3, 1), d(2022, 2, 28)], ['연구·선도·중심학교: 교육감 지정', d(2019, 3, 1), d(2021, 2, 28)], ['청소년단체 지도', d(2018, 3, 1), d(2020, 2, 29)]].map(([kind, s, e]) => ({ kind, s, e: e ?? null })),
+  years: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [2015 + i, { credit: i === 1 ? 0 : 4, violence: i > 5, merit: i === 11 ? 99 : null, rank: i === 9 ? 2 : i === 10 ? 1 : null, n: i === 9 || i === 10 ? 20 : null }])),
+  courses: [{ day: d(2019, 8, 2), hours: 60, score: 96.5 }, { day: d(2021, 1, 20), hours: 60, score: 92 }, { day: d(2024, 1, 12), hours: 60, score: null }], contests: [{ year: 2022, scope: '시도', grade: 2, people: 1 }], degrees: [{ type: '석사', related: true, day: d(2014, 2, 20) }] };
+let cur = null, res = {}, label = '';
+const fail = (title, list) => { $('msg').hidden = !list.length; $('msg').innerHTML = `<h2>${esc(title)}</h2><ul>${list.slice(0, 30).map(e => `<li>${esc(e)}</li>`).join('')}</ul>${list.length > 30 ? `<p>이 밖에 ${list.length - 30}건이 더 있습니다.</p>` : ''}`; };
+function draw(y) {
+  const r = res[y], g = cur.base.goal, few = r.merits.length < 3;
+  $('from').textContent = `${label} · ${r.date}. 평정 기준 · ${cur.base.gubun}`;
+  $('total').innerHTML = `${n3(r.total)} <small>/ 210.5점</small>`;
+  $('lead').textContent = `근평을 뺀 점수는 ${n3(r.noMerit)}점입니다.` + (few ? ` 근평이 ${r.merits.length}개뿐이라 총점이 실제보다 낮게 나옵니다.` : '');
+  $('goal').textContent = g == null ? '' : r.total >= g ? `목표 ${g}점을 넘었습니다.` : `목표 ${g}점까지 ${n3(g - r.total)}점 남았습니다.`;
+  $('bars').innerHTML = [['경력', r.career, 70], ['근무성적', r.merit, 100], ['연수성적', r.training, 30], ['가산점', r.bonus, 10.5]].map(([k, v, m]) => `<div class="bar"><span>${k}</span><span class="tr"><i style="width:${v / m * 100}%"></i></span><span>${n3(v)} / ${m}</span></div>`).join('');
+  $('years').innerHTML = Object.values(res).map(q => `<button type="button" data-y="${q.year}" aria-pressed="${q.year === y}"><span>${q.year}</span><span class="tr"><i style="width:${q.career / 110.5 * 100}%"></i><i class="b" style="width:${q.training / 110.5 * 100}%"></i><i class="c" style="width:${q.bonus / 110.5 * 100}%"></i></span><span>${n3(q.noMerit)}</span><span>${q.merits.length < 3 ? '근평 부족' : n3(q.total)}</span></button>`).join('');
+  const gaps = r.rows.filter(x => x.cap - x.got > .0005 && x.group !== '근무성적').map(x => ({ ...x, gap: x.cap - x.got })).sort((a, b) => b.gap - a.gap), top = Math.max(...gaps.map(x => x.gap), 1);
+  $('gapsec').hidden = !gaps.length; $('gaps').innerHTML = gaps.map(x => `<div class="gap"><span>${esc(x.name)}</span><span class="tr"><i style="width:${x.gap / top * 100}%"></i></span><span><b>${n3(x.gap)}점</b> ${x.left && !/점 더$/.test(x.left) ? '· ' + esc(x.left) : ''}</span></div>`).join('');
+  let last = ''; const sub = { 경력: [r.career, 70], 근무성적: [r.merit, 100], 연수성적: [r.training, 30] };
+  $('rows').innerHTML = r.rows.slice().sort((a, b) => ['경력', '근무성적', '연수성적', '공통가산점', '선택가산점'].indexOf(a.group) - ['경력', '근무성적', '연수성적', '공통가산점', '선택가산점'].indexOf(b.group)).map(x => { const h = x.group !== last ? `<tr class="g"><td>${x.group}</td><td class="n">${sub[x.group] ? `${n3(sub[x.group][0])} / ${sub[x.group][1]}` : n3(r.rows.filter(z => z.group === x.group).reduce((t, z) => t + z.got, 0))}</td><td></td><td></td></tr>` : ''; last = x.group;
+    return h + `<tr><td>${esc(x.name)}</td><td class="n">${n3(x.got)} / ${x.cap}</td><td class="wide"><small>${esc(x.info)}</small></td><td class="wide">${esc(x.left)}</td></tr>`; }).join('');
+  $('items').innerHTML = r.areas.flatMap(a => a.items).map(i => `<tr><td>${esc(i.name)}</td><td>${Engine.human(i.u)}</td><td class="n">${+i.rate.toFixed(4)}</td><td class="n">${n3(i.got)}</td><td class="n">${i.cap}</td></tr>`).join('') || '<tr><td colspan="5">기간으로 계산한 가산점이 없습니다.</td></tr>';
+  const o = { todo: 0, warn: 1, info: 2 }; $('notes').innerHTML = r.notes.slice().sort((a, b) => o[a.lv] - o[b.lv]).map(x => `<li${x.lv === 'info' ? '' : ' class="need"'}>${esc(x.t)}</li>`).join('');
+}
+function show(input, name) { cur = input; label = name; res = {}; for (let y = input.base.year; y < input.base.year + 10; y++) res[y] = Engine.evaluate(input, y); $('out').hidden = false; draw(input.base.year); $('out').scrollIntoView(); }
+async function load(f) { if (!f) return; $('out').hidden = true; try { if (!/\.xlsx$/i.test(f.name)) throw new Error('xlsx'); if (f.size > 20 * 1024 * 1024) throw new Error('big'); if (!self.DecompressionStream) throw new Error('old');
+    const { input, errors } = Reader.toInput(await Reader.parseXlsx(await f.arrayBuffer())), L = errors.map(e => `${e.sheet}${e.cell ? ' 시트 ' + e.cell + ' 칸' : ''}: ${e.msg}`);
+    fail(input ? `고쳐야 할 칸이 ${L.length}곳 있습니다. 그 칸은 빼고 계산했습니다.` : '파일을 계산하지 못했습니다.', L); if (input) show(input, '올린 파일'); if (L.length) $('msg').scrollIntoView();
+  } catch (e) { fail('파일을 읽지 못했습니다.', [{ old: '브라우저가 오래되어 엑셀을 읽을 수 없습니다. 크롬, 엣지, 사파리, 웨일의 최신 버전으로 열어 주세요.', big: '파일이 너무 큽니다. 이 프로그램의 입력 양식인지 확인해 주세요.' }[e.message] || '엑셀 통합 문서(.xlsx)인지, 암호가 걸려 있지 않은지 확인해 주세요. 엑셀이나 한셀에서 [다른 이름으로 저장]을 눌러 .xlsx로 저장하면 됩니다.']); }
+  $('file').value = ''; }
+$('file').onchange = e => load(e.target.files[0]);
+for (const t of ['dragover', 'dragleave', 'drop']) addEventListener(t, e => { e.preventDefault(); $('drop').classList.toggle('on', t === 'dragover'); if (t === 'drop') load(e.dataTransfer.files[0]); });
+$('dl').onclick = () => { const u = URL.createObjectURL(new Blob([Uint8Array.from(atob(T64), c => c.charCodeAt(0))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), a = document.createElement('a'); a.href = u; a.download = '승진점수_입력양식.xlsx'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
+$('demo').onclick = () => { $('msg').hidden = true; show(DEMO, '예시(실제 인물이 아닌 가상의 교사)'); };
+$('years').onclick = e => { const b = e.target.closest('button'); if (b) { const y = +b.dataset.y; draw(y); document.querySelector(`[data-y="${y}"]`).focus(); } };
+$('print').onclick = () => print();
+}
+</script>
+</body>
+</html>
