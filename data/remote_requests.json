@@ -163,6 +163,11 @@
       "id": "2027-01-02-promotion-calculator-draft",
       "action": "manual_draft",
       "slug": "promotion-calculator"
+    },
+    {
+      "id": "2027-01-02-promotion-calculator-publish",
+      "action": "manual_publish",
+      "slug": "promotion-calculator"
     }
   ]
 }
