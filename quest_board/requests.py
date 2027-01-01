@@ -48,7 +48,15 @@ def command(req: dict) -> list[str] | None:
     if req.get("action") == "rerun" and req.get("profile") in PROFILES:
         day = ["--day", req["day"]] if _is_day(req.get("day")) else []   # 자정 넘어 전날 글을 이어 쓸 때
         return [sys.executable, "-m", "naver_autopost", "run", "--profile", req["profile"], *day]
+    # 대화에서 함께 쓴 글: draft는 그림을 넣어 드라이브 미리보기까지, publish는 주인이 확인한 그 글만 발행
+    if req.get("action") in ("manual_draft", "manual_publish") and _is_slug(req.get("slug")):
+        return [sys.executable, "-m", "naver_autopost", req["action"].replace("_", "-"), req["slug"]]
     return None
+
+
+def _is_slug(value) -> bool:
+    import re
+    return bool(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", str(value or "")))
 
 
 def _is_day(value) -> bool:

@@ -1,0 +1,61 @@
+{
+  "lane": "B",
+  "topic": "경기 교사 승진점수 계산기 소개",
+  "title": "경기 교사 승진점수 계산기 | 엑셀 올리면 빈 점수까지",
+  "thumbnail": {
+    "chip": "교직 꿀팁",
+    "main_lines": [
+      "내 승진점수",
+      "어디가",
+      "비었을까?"
+    ],
+    "sub": "경기 교사 승진점수 계산기"
+  },
+  "illustrations": [
+    {
+      "name": "illust_a",
+      "desc_ko": "도입: 방과 후 교실에서 점수 칸을 들여다보는 선생님",
+      "prompt": "A quiet Korean elementary school classroom after class, late afternoon sunlight through the windows. A teacher sits at the teacher's desk, chin resting on one hand, looking with curiosity at a laptop. The laptop screen faces the viewer and shows only a neat grid of small rounded squares in blue, teal, orange and violet, where a few squares are empty dashed outlines. A green chalkboard (blank) behind, small student desks, a mug and a small plant on the desk.\nCute flat vector illustration, soft pastel lighting, clean rounded shapes, calm friendly mood. Accent colors: deep chalkboard green, blue, teal, warm orange, soft violet, a little chalk yellow. Wide 16:9 composition, main subject centered with safe margins. Natural Korean school context, generic people, not any real person or real building. No text, no letters, no numbers, no logos, no watermark, including on screens, papers, books and the chalkboard.",
+      "alt": "경기 교사 승진점수 계산기 일러스트"
+    },
+    {
+      "name": "illust_b",
+      "desc_ko": "2번 챕터: 겹친 두 경력 가운데 하나를 고르는 장면",
+      "prompt": "Top-down three-quarter view of a wide wooden desk in a Korean school staff room. A long blank paper strip lies across the desk like a timeline. Two long translucent colored ribbons, one violet and one teal, lie side by side on the left half; on the right half they overlap each other. A teacher's hands gently lift one of the two ribbons off the overlapping right half, keeping only one there. Simple stationery around: a pencil, a ruler without markings, a blank notebook.\nCute flat vector illustration, soft pastel lighting, clean rounded shapes, calm friendly mood. Accent colors: deep chalkboard green, blue, teal, warm orange, soft violet, a little chalk yellow. Wide 16:9 composition, main subject centered with safe margins. Natural Korean school context, generic people, not any real person or real building. No text, no letters, no numbers, no logos, no watermark, including on screens, papers, books and the chalkboard.",
+      "alt": "경기 교사 승진점수 계산기 일러스트"
+    },
+    {
+      "name": "illust_c",
+      "desc_ko": "4번 챕터: 오래된 연수를 새 연수로 바꿔 꽂는 장면",
+      "prompt": "A Korean school staff room with a wooden bookshelf holding one row of ten folders in a gentle color gradient. A teacher takes out the oldest, faded gray folder at the left end with one hand, and with the other hand is about to slide in a fresh bright orange folder at the right end. Warm light, a tidy desk and a window with trees in the background. The folders have blank spines.\nCute flat vector illustration, soft pastel lighting, clean rounded shapes, calm friendly mood. Accent colors: deep chalkboard green, blue, teal, warm orange, soft violet, a little chalk yellow. Wide 16:9 composition, main subject centered with safe margins. Natural Korean school context, generic people, not any real person or real building. No text, no letters, no numbers, no logos, no watermark, including on screens, papers, books and the chalkboard.",
+      "alt": "경기 교사 승진점수 계산기 일러스트"
+    }
+  ],
+  "photos": [
+    {
+      "name": "shot_total"
+    },
+    {
+      "name": "shot_fill"
+    },
+    {
+      "name": "shot_years"
+    }
+  ],
+  "image_names": {
+    "thumbnail": "승진점수계산기_썸네일"
+  },
+  "body_html": "<ol><li>경기도 유치원·초등·특수 교사의 교감 승진평정 점수를 계산하는 무료 웹페이지를 만들었습니다. 엑셀 양식에 경력을 적어 올리면 210.5점 만점에서 지금 몇 점인지 나옵니다.</li><li>총점만이 아니라 항목별로 비어 있는 점수, 앞으로 10년의 예상 점수까지 보여 줍니다.</li><li>올린 파일은 내 브라우저 안에서만 계산합니다. 2026.2.28.자 경기도교육청 요령 기준의 참고용이라 최종 점수는 교육청 평정과 다를 수 있습니다.</li></ol>\n<p>안녕하세요, 꾸쓰입니다. 오늘은 정책 이야기 대신 직접 만든 도구 하나를 소개해 볼게요. 이름은 '경기 교사 승진점수 계산기'예요.</p>\n<p>승진점수는 네 가지를 더하면 끝나는 것처럼 보여요. 그런데 막상 계산하려고 하면 \"부장이랑 담임을 같이 한 해는 둘 다 넣어도 되나?\", \"몇 년 전에 들은 연수는 아직 살아 있나?\" 같은 질문에서 멈추게 됩니다. 이런 부분을 대신 따져 주는 계산기예요. 🌿</p>\n<p>[[IMAGE:illust_a]]</p>\n<p><strong>▶ 경기 교사 승진점수 계산기</strong><br>https://bodung2.github.io/got_promoted/</p>\n<h2>1. 🧭 큰 그림: 승진점수 210.5점은 어떻게 나뉘나요?</h2>\n<p>교감 승진평정 점수는 경력, 근무성적, 연수성적, 가산점 네 영역을 더한 값입니다. 실제로 받을 수 있는 만점은 210.5점이에요(경기도교육청 평정업무 처리요령, 2026.2.28.자 기준).</p>\n<table border=\"1\"><tr><th>영역</th><th>만점</th><th>어떻게 채워지나요?</th></tr><tr><td>경력</td><td>70점</td><td>정규 교사 경력 20년이면 만점</td></tr><tr><td>근무성적</td><td>100점</td><td>최근 5년 가운데 유리한 3년 반영</td></tr><tr><td>연수성적</td><td>30점</td><td>자격연수 9점, 직무연수 18점, 연구실적 3점</td></tr><tr><td>가산점</td><td>10.5점</td><td>부장, 담임, 근무 지역, 연구학교, 연수 학점 등</td></tr></table>\n<p>경력과 연수는 시간이 지나면 어느 정도 채워지지만, 가산점은 항목마다 점수와 상한이 달라요. 그래서 '내가 지금 몇 점인가'보다 <strong>'어디가 비어 있는가'</strong>를 아는 게 더 쓸모 있습니다.</p>\n<h2>2. 직접 계산하면 어디에서 틀리기 쉬울까요?</h2>\n<p>겹치는 경력, 연수 점수, 연수 기한, 근평 비율에서 실수하기 쉽습니다. 요령에서 확인한 네 가지만 먼저 볼게요.</p>\n<h3>▸ 부장과 담임 | 2점을 채우기 전과 후가 달라요</h3>\n<p>부장 가산점은 2.00점까지가 기본 경력이고, 그 뒤는 초과 보직교사 경력이에요. 기본 부장 경력과 담임 경력은 함께 인정되지만, 초과 부장과 담임은 같은 기간에 하나만 인정됩니다. 부장 1년이 0.324점이니 2.00점까지는 약 6년 2개월이 걸려요. 담임 가산점은 초등·특수 교사에게만 적용되고 유치원 교사는 제외됩니다.</p>\n<p>[[IMAGE:illust_b]]</p>\n<h3>▸ 직무연수 성적 | 95점은 만점이 아니에요</h3>\n<p>95점을 넘어야 100점으로 환산됩니다. 딱 95점이면 95점으로 환산되어 6점 만점 가운데 5.7점이에요.</p>\n<h3>▸ 직무연수 기한 | 10년이 지나면 빠져요</h3>\n<p>60시간 이상 직무연수는 평정기준일로부터 10년 안에 이수한 것만 인정돼요. 10년 2개월까지 봐 주던 경과조치는 2025학년도 평정까지였습니다.</p>\n<h3>▸ 근평 3년 | 높은 해에 34%가 아니에요</h3>\n<p>34%는 점수가 가장 높은 해가 아니라, 반영되는 3년 가운데 명부 작성기준일에서 가장 가까운 해에 곱합니다. 나머지 두 해는 33%씩이에요.</p>\n<p>💡 계산기 아래쪽에는 이런 실수 17가지를 흔한 계산과 규정으로 나누어 정리해 두었어요. 파일을 올리면 내 경력에 해당하는 것을 먼저 보여 줍니다.</p>\n<h2>3. 계산기는 어떻게 쓰나요?</h2>\n<p>양식 받기, 적기, 올리기 세 단계면 됩니다.</p>\n<ul><li>양식 받기: '입력 양식 받기'를 누르면 엑셀 파일이 내려와요.</li><li>노란 칸 적기: 담임, 부장, 근무 지역, 휴직처럼 구역이 나뉘어 있고 옆에 회색 예시가 있어요. 대부분 학년도만 적으면 되고, 모르는 칸은 비워 둬도 됩니다.</li><li>파일 올리기: 저장한 파일을 다시 올리면 결과가 바로 나와요.</li></ul>\n<p>근평 점수를 모르면 결과 화면에서 '근평 제외하고 계산'을 눌러 보세요. 근평을 만점으로 놓고 나머지 점수를 보여 줍니다. 구경만 하고 싶다면 '파일 없이 예시 결과부터 보기'가 가장 빨라요.</p>\n<h2>4. 결과에서는 무엇을 알 수 있나요?</h2>\n<p>결과 화면은 한 칸을 1점으로 그려서, 채운 점수와 빈 점수가 한눈에 보입니다. 아래는 가상의 교사로 계산한 예시예요.</p>\n<p>[[IMAGE:shot_total]]</p>\n<h3>▸ 더 채울 점수 | 많이 비어 있는 항목부터</h3>\n<p>항목별로 얼마나 비었는지, 무엇을 얼마나 더 하면 되는지 알려 줍니다.</p>\n<p>[[IMAGE:shot_fill]]</p>\n<h3>▸ 10년 전망 | 점수는 내려가기도 해요</h3>\n<p>지금 하는 일이 이어진다고 보고 앞으로 10년의 예상 점수를 그려 줍니다. 예시의 교사는 2030년에 7.664점이 내려가요. 들은 지 10년이 지난 직무연수가 빠지는 것이 가장 큰 이유입니다. 이런 해를 미리 알면 그 전에 연수를 준비할 수 있어요.</p>\n<p>[[IMAGE:shot_years]]</p>\n<p>[[IMAGE:illust_c]]</p>\n<h2>5. 쓰기 전에 꼭 확인할 것은 무엇인가요?</h2>\n<p>이 계산기는 개인이 만든 참고용 도구이고, 경기도교육청이 만들거나 확인한 것이 아닙니다.</p>\n<ul><li>최종 점수: 교육청 평정과 다를 수 있어요. 다르면 교육청 점수가 맞습니다.</li><li>기준: 2026.2.28.자 요령으로 계산해요. 그 뒤에 바뀐 내용은 반영되지 않았을 수 있으니 그해 공문을 먼저 확인하세요.</li><li>대상: 경기도 유치원·초등·특수 교사의 교감 승진평정이에요. 중등과 다른 시도, 교장 승진은 계산하지 않습니다.</li><li>개인정보: 파일은 브라우저 안에서만 계산하고 서버로 보내지 않아요. 이름, 학교, 생년월일을 적는 칸도 없습니다. 이용자 수를 알기 위해 방문, 양식 받기, 파일 올리기 같은 횟수만 셉니다.</li></ul>\n<p>계산이 이상한 곳을 발견하면 <strong>항목 이름과 기간만</strong> 댓글로 알려 주세요. 작성한 엑셀 파일은 올리지 말아 주세요.</p>\n<p>저는 승진을 준비하든 하지 않든, 내 경력이 어떤 점수로 정리되는지 한 번쯤 알아 두는 건 도움이 된다고 봐요. 다만 점수는 여러 선택 가운데 하나를 비추는 숫자일 뿐이에요. 모든 선택에는 장단점이 있으니, 내 상황에 맞게 참고만 해 주세요.</p>\n<div data-block=\"oneline\"><p>승진점수는 총점보다 '빈칸'이 중요합니다. 엑셀에 경력을 적어 올리면 지금 점수와 비어 있는 점수를 함께 볼 수 있습니다.</p></div>\n<div data-block=\"related\"><p>「[저경력 교사 필수 시리즈 ⑩] 1정 자격연수, 3년 지나면 자동으로 갈까?」 — 연수성적 9점이 걸린 1급 정교사 자격연수 이야기예요.</p><p>https://blog.naver.com/flw3148/224519075141</p><p>「[저경력 교사 필수 시리즈 ⑪] 교사 전보 내신, 몇 년 차에 가능할까?」 — 근무 지역 가산점과 함께 생각해 볼 전보 기준이에요.</p><p>https://blog.naver.com/flw3148/224525604873</p></div>\n<p>출처: 경기도교육청 「2026.2.28.자 교육공무원 승진규정에 따른 평정업무 처리요령(유치원, 초등, 특수, 보건)」</p>",
+  "tags": [
+    "승진점수",
+    "교감승진",
+    "승진점수계산기",
+    "경기도교사",
+    "승진가산점",
+    "교사승진",
+    "초등교사",
+    "유치원교사",
+    "특수교사",
+    "교직꿀팁"
+  ]
+}

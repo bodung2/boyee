@@ -158,6 +158,11 @@
       "action": "diag",
       "profile": "tistory",
       "day": "2026-12-31"
+    },
+    {
+      "id": "2027-01-02-promotion-calculator-draft",
+      "action": "manual_draft",
+      "slug": "promotion-calculator"
     }
   ]
 }
