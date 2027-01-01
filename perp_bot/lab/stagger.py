@@ -1,7 +1,7 @@
 """전략5가 주 1회 갈아타는 요일의 운, 그리고 7일에 나눠 갈아타면 어떤가(docs/STRATEGY_FINDINGS.md 5-23).
 
-    python -m perp_bot.lab.stagger BN|HL phase     # 월~일 요일마다(지금 봇은 월요일 자료 기준)
-    python -m perp_bot.lab.stagger BN|HL split     # 지금 / 펀딩·저변동만 나눔 / 4개 모두 나눔
+    python -m perp_bot.lab.stagger BN|HL phase     # 월~일 요일마다(옛 봇은 월요일만)
+    python -m perp_bot.lab.stagger BN|HL split     # 월요일만(옛 봇) / 펀딩·저변동만 나눔 / 4개 모두 나눔(지금 봇)
 
 주간 매매법 4개(14일 강약·30일 강한 것 롱·펀딩·저변동)의 갈아타는 요일만 바꾼다. 상위 15개 종목을 고르는 요일은 그대로다.
 """
@@ -9,33 +9,23 @@ import sys
 from unittest import mock
 
 import numpy as np
-import pandas as pd
 
 from .. import dfinal as DF
 from . import d15_check as Q
 
-WEEKLY = DF.weekly
 ALL = (0, 1, 2, 3)                   # model 안에서 weekly를 부르는 순서: xs_mom, xs_mom_long, fd_xs, low
 WINDOWS = {"BN": [("2021-01-01", "2024-01-01"), ("2024-01-01", "2026-12-01")], "HL": [("2024-01-01", "2026-12-01")]}
 
 
-def phased(score, long=False, gate=None, day=0):
-    """월요일이 아니라 day일 뒤 요일의 점수로 갈아탄다(0=월, 6=일). 미래 자료는 쓰지 않는다."""
-    def back(x):
-        x = x.copy()
-        x.index = x.index - pd.Timedelta(days=day)
-        return x
-    return WEEKLY(back(score), long, None if gate is None else back(gate))
-
-
 def target(ctx, start, days=(0,), which=ALL):
+    """days = 갈아타는 요일들, which에 없는 매매법은 월요일 그대로."""
     n = [0]
 
     def wk(score, long=False, gate=None):
         i = n[0] % 4
         n[0] += 1
-        return np.mean([phased(score, long, gate, d) for d in days], axis=0) if i in which else WEEKLY(score, long, gate)
-    with mock.patch.object(DF, "weekly", wk):
+        return np.mean([DF.phased(score, long, gate, d) for d in (days if i in which else (0,))], axis=0)
+    with mock.patch.object(DF, "spread", wk):
         return Q.s5_target(ctx, start)
 
 
@@ -46,7 +36,7 @@ def main():
     ctx, start = Ctx() if nm == "BN" else HLCtx(refresh=False).full_fund(), Q.STARTS[nm]
     c, f = Q.market(ctx, start)
     jobs = ([(k, (i,), ALL) for i, k in enumerate("월화수목금토일")] if what == "phase" else
-            [("지금", (0,), ALL), ("펀딩·저변동만 나눔", range(7), (2, 3)), ("4개 모두 나눔", range(7), ALL)])
+            [("월요일만", (0,), ALL), ("펀딩·저변동만 나눔", range(7), (2, 3)), ("4개 모두 나눔", range(7), ALL)])
     base = None
     for k, days, which in jobs:
         x = Q.evaluate(target(ctx, start, days, which), c, f).sum(axis=1)
