@@ -1,4 +1,4 @@
-"""장세를 잘게 나눠 칸마다 다른 매매법을 쓰면 나아지는가(docs/STRATEGY_FINDINGS.md 5-21). 결과를 보기 전에 정한 규칙.
+"""장세를 잘게 나눠 칸마다 다른 매매법을 쓰면 나아지는가(docs/STRATEGY_FINDINGS.md 5-22). 결과를 보기 전에 정한 규칙.
 
     python -m perp_bot.lab.regimes build     # 매매법별 하루 수익(바이낸스 40개 코인) → data/lab/deep/sleeves.pkl
     python -m perp_bot.lab.regimes split     # 1~64칸 × 가짜 장세(날짜 밀기)
