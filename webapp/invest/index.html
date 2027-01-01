@@ -304,6 +304,34 @@ function gapTable(x, g) {
 function gapBest(x) {
   return `<div class="tile"><span class="muted">가장 좋은 조합</span><b class="${cls(x.best && x.best.avg)}">${x.best ? pct(x.best.avg, 3) : "–"}</b><span class="muted small">${x.best ? `틈 ${pctAbs(x.best.th, 2)} · ${esc(x.best.label)} 뒤 · ${x.best.n}번` : "아직 없음"}</span></div>`;
 }
+// 수집 결과 분석(요약 표의 숫자만으로 계산): 모든 조합 부호, 장부상 대 실제, 수수료 빼기 전, 이긴 비율
+function gapAnalysis(g) {
+  const parts = [["① 표시가격", g], ["② 기준가", g.oracle]].filter(x => x[1] && (x[1].table || []).length);
+  const cells = parts.flatMap(([, x]) => x.table.flatMap(r => r.cells.filter(c => c.n)));
+  if (!cells.length) return "";
+  const plus = cells.filter(c => c.avg > 0).length;
+  const row = (x, th) => (x.table || []).find(r => Math.abs(r.th - th) < 1e-9);
+  const cell = (r, lb) => r && r.cells.find(c => c.label === lb);
+  const lines = parts.map(([nm, x]) => {
+    const r = row(x, 0.001), c = cell(r, "30초"), c5 = cell(r, "5분"), c3 = cell(r, "3초");
+    if (!r || !c) return "";
+    return `<tr><td>${esc(nm)}</td><td>${nf(r.per_day, 0)}번</td><td class="${cls(r.paper)}">${pct(r.paper, 2)}</td><td class="${cls(c.avg)}">${pct(c.avg, 2)}</td><td class="${cls(c.avg + g.fee)}">${pct(c.avg + g.fee, 2)}</td><td>${pctAbs(c3 && c3.win, 1)} · ${pctAbs(c5 && c5.win, 0)}</td></tr>`;
+  }).join("");
+  const bad = plus === 0;
+  return `<div class="${bad ? "critbox" : "warnbox"}" style="margin:8px 0 10px">
+      <b style="font-size:15px">${bad ? "❌ 분석 결과: 버림" : `⚠️ 분석 결과: ${cells.length}개 중 ${plus}개만 플러스`}</b>
+      <span class="small"> · ${nf(g.hours, 0)}시간 · 코인 ${g.coins}개 · ${nf((g.rows || 0) / 1e4, 0)}만 기록</span>
+      <div class="small" style="margin-top:4px">틈 크기 ${(g.table || []).length}가지 × 정리 시간 ${((g.table[0] || {}).cells || []).length}가지 × 기준 ${parts.length}가지 = ${cells.length}개 조합 중 수수료 뒤 플러스 <b>${plus}개</b></div>
+    </div>
+    <h3>틈 0.1% 이상일 때 <span class="muted small">대표 조합 · 30초 뒤 정리</span></h3>
+    <div class="tscroll"><table class="t"><tr><th>기준</th><th>하루</th><th>장부상</th><th>실제(수수료 뒤)</th><th>수수료 빼기 전</th><th>이긴 비율 3초 · 5분</th></tr>${lines}</table></div>
+    ${bad ? `<ul class="lines small">
+      <li><b>장부상 플러스는 실제로 없었어요.</b> 틈을 본 다음 기록(약 ${nf(g.every, 0)}초 뒤)에 실제로 살 수 있는 가격으로 들어가면 이미 사라져 있었고, 틈이 클수록 손실도 커졌어요.</li>
+      <li>수수료를 빼기 전에도 마이너스라 수수료가 싸져도 해결되지 않아요.</li>
+      <li>5분을 기다려도 이긴 비율이 30% 안팎이에요. 하이퍼리퀴드 호가가 먼저 움직이고 표시가격·기준가가 늦게 따라오는 것으로 보여요(추정). 그래서 '표시가격 쪽으로 돌아간다'에 걸면 거꾸로 걸게 돼요.</li>
+      <li>'들어가자마자 장부상 플러스 → 그걸 담보로 크게 키우기'는 그 플러스가 실제로 없으니 성립하지 않아요. 검증 결론 문서 5-21에 적었어요.</li>
+    </ul>` : ""}`;
+}
 function gapHtml() {
   const g = S() && S().gapwatch;
   if (!g) return "";
@@ -315,6 +343,7 @@ function gapHtml() {
       <div class="tile"><span class="muted">모은 시간</span><b>${nf(g.hours, 1)}시간</b><span class="muted small">코인 ${g.coins}개 · ${nf(g.every, 0)}초마다</span></div>
       <div class="tile"><span class="muted">넘어야 할 수수료</span><b>${pctAbs(g.fee, 2)}</b><span class="muted small">왕복 · 호가 차이는 따로</span></div>
     </div>
+    ${gapAnalysis(g)}
     <h3>① 표시가격과의 틈 <span class="muted small">들어가자마자 장부상 플러스가 진짜인가</span></h3>
     <p style="margin:4px 0 8px"><b>${GAP_ICON[g.tone] || "⏳"} ${esc(g.verdict)}</b></p>
     <div class="tiles">${gapBest(g)}</div>
