@@ -230,18 +230,43 @@ def _load_fixed(post_path: Path, card: bool = True, formats: bool = False) -> di
     return post
 
 
-def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
+def _fix_structure(cfg: Config, out_dir: Path, post_path: Path, today: str) -> dict:
     """구조 검사. 떨어지면 글을 버리기 전에 같은 글을 한 번 고치게 한다(출처 부족 같은 형식 문제로 주제를 날리지 않게)."""
-    post = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
-    errors = content.validate(post, cfg.profile)
-    if not errors:
+    entries = history.load(cfg.history_file) if cfg.profile.formats else []
+
+    def check() -> tuple[dict, list[str], list[str], list[str]]:
+        """(글, 발행을 막는 문제, 형식 뼈대 문제, 최근 글과 틀 반복). 뒤의 둘은 고쳐 보되 그것 때문에 글을 버리지 않는다."""
+        p = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
+        shape = post_formats.problems(p) if cfg.profile.formats else []
+        again = post_formats.repeats(p, entries, today) if cfg.profile.formats else []
+        return p, [e for e in content.validate(p, cfg.profile) if e not in shape], shape, again
+
+    post, errors, shape, again = check()
+    if not (errors or shape or again):
         return post
-    log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors))
-    generate.repair_post(cfg, out_dir, errors)
-    post = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
-    errors = content.validate(post, cfg.profile)
+    log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors + shape + again))
+    good = None if errors else (json.loads(json.dumps(post)), shape, again)     # 틀만 어긋난 글은 그대로도 발행할 수 있다
+    try:
+        generate.repair_post(cfg, out_dir, errors + shape + again)
+        post, errors, shape, again = check()
+    except generate.ClaudeLimitError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if good is None:
+            raise
+        log.warning("글 틀을 고치다 실패했습니다: %s", e)
+        errors = [str(e)]
+    if errors and good is not None:
+        log.warning("글 틀을 고친 글을 쓸 수 없어 고치기 전 글로 되돌립니다:\n- %s", "\n- ".join(errors))
+        (post, shape, again), errors = good, []
+        _save_json(post_path, post)
     if errors:
         raise Rejected("구조 검증 실패:\n- " + "\n- ".join(errors))
+    if shape or again:
+        log.warning("글 틀이 다 맞지 않지만 발행합니다:\n- %s", "\n- ".join(shape + again))
+    if shape:                                     # 형식별 조회수 비교에서는 뺀다
+        post["format_ok"] = False
+        _save_json(post_path, post)
     log.info("고친 글이 구조 검증을 통과했습니다")
     return post
 
@@ -342,7 +367,7 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         lab_problem = _lab_check(cfg, post_path)
         if lab_problem:
             raise Rejected(lab_problem)
-        post = _fix_structure(cfg, out_dir, post_path)
+        post = _fix_structure(cfg, out_dir, post_path, today)
         _mark(out_dir, written=True)
     else:
         log.info("이미 쓴 글을 이어서 처리합니다: %s", _load_post(post_path)["title"])
@@ -829,6 +854,9 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
             if post.get("image_arm"):
                 cat_note += "\n🧪 이미지 실험: " + ("공식 자료 화면" if post["image_arm"] == "shot" else "AI 그림") \
                     + (f"\n{shot_note}" if shot_note else "")
+            if cfg.profile.formats:
+                cat_note += f"\n🧩 글 형식: {post.get('format')} {post_formats.LABELS.get(post.get('format'), '')}" \
+                    + ("(뼈대가 덜 맞아 비교에서 제외)" if post.get("format_ok") is False else "")
             if post.get("_attached") is False:
                 cat_note += ("\n⚠️ PDF 첨부가 안 돼 드라이브 주소로 대신 넣었습니다" if post.get("worksheet_pdf_url")
                              else "\n⚠️ PDF 첨부가 안 됐습니다. 글에 직접 첨부해 주세요(로그·attach-failed 화면 확인)")
@@ -843,6 +871,7 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 "persona_used": persona.clean_used(post.get("persona_used"), persona.load()),
                 **({"notes_used": used} if (used := exp_notes.clean_used(post.get("notes_used"), out_dir)) else {}),
                 **({"format": post["format"]} if post.get("format") else {}),
+                **({"format_ok": False} if post.get("format_ok") is False else {}),
                 **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),

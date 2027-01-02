@@ -87,3 +87,77 @@ def test_recent_formats_are_given_to_the_writer(tmp_path, monkeypatch):
     assert formats.recent(json.loads(cfg.history_file.read_text()), "2027-01-03") == [("2027-01-02", "F3"), ("2026-12-31", "F1")]
     assert "RECENT_FORMATS=" in generate._persona_lines(cfg, out_dir=tmp_path)
     assert "RECENT_FORMATS" not in generate._persona_lines(Config.load("edu"), out_dir=tmp_path)
+
+
+def _hist(*fmts, title="질문일까? | 기준 정리"):
+    """최근 것부터 적는다."""
+    return [{"date": f"2027-01-{19 - i:02d}", "title": title, "source": "autopost", **({"format": f} if f else {})}
+            for i, f in enumerate(fmts)]
+
+
+def test_same_format_three_times_in_a_row_is_reported():
+    def n(*fmts):
+        return sum("연달아" in e for e in formats.repeats({"format": "F3", "title": "제목"}, _hist(*fmts), "2027-01-20"))
+    assert n("F3", "F3") == 1
+    assert n("F3", "F2", "F3") == 0 and n("F3") == 0
+    assert n(None, None, None) == 0                     # 형식 기록이 없는 옛 글은 세지 않는다
+
+
+def test_repeated_title_shape_is_reported():
+    def errs(title, hist):
+        return formats.repeats({"format": "F2", "title": title}, hist, "2027-01-20")
+    old = _hist(None, None, None)
+    assert len(errs("하교는 몇 시일까? | 일과 정리", old)) == 2
+    assert errs("초등 1학년 하루 일과, 등교부터 늘봄까지", old) == []
+    assert errs("하교는 몇 시일까? | 4교시인 날", _hist(None, None, title="그냥 제목")) == []
+
+
+def _fix(tmp_path, monkeypatch, before, after):
+    cfg = Config.load("childhood")
+    cfg.data_dir, cfg.history_file = tmp_path, tmp_path / "published_childhood.json"
+    f, calls = tmp_path / "post.json", []
+    f.write_text(json.dumps(before, ensure_ascii=False), encoding="utf-8")
+
+    def repair(c, out_dir, errors):
+        calls.append(errors)
+        if isinstance(after, Exception):
+            raise after
+        f.write_text(json.dumps(after, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(generate, "repair_post", repair)
+    got = pipeline._fix_structure(cfg, tmp_path, f, "2027-01-20")
+    assert json.loads(f.read_text(encoding="utf-8")) == got        # 다음 단계가 읽는 파일도 같은 글
+    return got, calls
+
+
+def test_skeleton_is_repaired_once_and_never_costs_the_days_post(tmp_path, monkeypatch):
+    good, bad = post("F2"), post("F2", BODY["F1"] + CARD)
+    got, calls = _fix(tmp_path, monkeypatch, good, None)
+    assert got["format"] == "F2" and not calls
+    got, calls = _fix(tmp_path, monkeypatch, bad, good)
+    assert len(calls) == 1 and "format_ok" not in got
+    got, _ = _fix(tmp_path, monkeypatch, bad, bad)                                     # 고쳐도 그대로
+    assert got["format_ok"] is False and content.validate(got, CHILD, after_factcheck=True) == []
+    for after in ({**bad, "sources": []}, {**bad, "title": ""}, RuntimeError("x")):    # 고치다 망가짐 → 고치기 전 글
+        got, _ = _fix(tmp_path, monkeypatch, bad, after)
+        assert got["sources"] and got["title"] and got["format_ok"] is False
+
+
+def test_real_defects_still_reject(tmp_path, monkeypatch):
+    bad = {**post("F2"), "sources": []}
+    with pytest.raises(pipeline.Rejected):
+        _fix(tmp_path, monkeypatch, bad, bad)
+
+
+def test_export_compares_formats_within_lane():
+    from growth_lab.export import _format_table
+    from growth_lab.stats import post_key
+
+    def e(n, day, lane, **kw):
+        return {"date": day, "lane": lane, "source": "autopost", "url": f"https://blog.naver.com/k/{n}", **kw}
+    entries = [e(1, "2026-12-20", "B"), e(2, "2026-12-20", "C"), e(3, "2027-01-05", "C", format="F3"),
+               e(4, "2027-01-06", "B", format="F2"), e(5, "2027-01-07", "B", format="F2", format_ok=False)]
+    views = {post_key(x["url"]): {"v1": v} for x, v in zip(entries, (4, 40, 40, 12, 99))}
+    table = "\n".join(_format_table(entries, views))
+    assert "| F3 표로 한눈에 | 1 | C | 40 (1편) | 1.0배 (1편) |" in table       # 많이 읽혔지만 C 갈래 평소만큼
+    assert "| F2 질문 하나 깊게 | 1 | B | 12 (1편) | 3.0배 (1편) |" in table    # 적게 읽혔지만 B 갈래의 3배, 뼈대가 어긋난 글은 제외
+    assert _format_table(entries[:2], {}) == []
