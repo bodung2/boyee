@@ -4,7 +4,7 @@
 
 | 프로필 | 글 규칙(원본 스킬) | 자동 발행용 스킬 | 상태 |
 |---|---|---|---|
-| `childhood` (기본) | early-childhood-insight-extraction | `.claude/skills/childhood-auto-post`, `childhood-auto-factcheck` | **사용 중** |
+| `childhood` (기본) | early-childhood-insight-extraction | `.claude/skills/childhood-auto-post`, `childhood-auto-factcheck` | **사용 중** · 경험 메모: [docs/EXPERIENCE_NOTES.md](docs/EXPERIENCE_NOTES.md) · 사진 창고: [docs/PHOTO_STORE.md](docs/PHOTO_STORE.md) |
 | `place` | (직접 다녀온 곳 + 직접 찍은 사진) | `.claude/skills/childhood-place-post`, `childhood-place-factcheck` | 유아 블로그 '아이와 가볼 곳', `places_inbox`에 폴더가 있는 날 18:10 ([설명](docs/PLACE_POSTS.md)) |
 | `edu` | education-insight-extraction | `.claude/skills/edu-auto-post`, `edu-auto-factcheck` | 교육 블로그(flw3148), 매일 06:00 |
 | 구글 블로거 | Codex 스킬 korea-explained-blogger | `python -m blogger_autopost` ([아래](#구글-블로거-korea-explained-blogger-하루-1편)) | 매일 1편, Blogger API |
@@ -109,12 +109,13 @@ notepad .env        # NAVER_BLOG_ID, NAVER_CATEGORY_CHILDHOOD 입력
 - 나노바나나 프롬프트를 사람이 옮기는 대신 **ChatGPT 이미지(Codex)로 일러스트를 직접 생성**해 본문에 넣습니다. `.env`의 `IMAGE_BACKEND=gemini`로 Gemini API로도 바꿀 수 있습니다.
 - E(홈러닝) 레인에서 활동지 파일 배포나 다운로드 약속은 하지 않습니다. 파일 배포는 edu-freebie-distribution 몫입니다.
 - 판매·구매 링크는 발행 단계에서 코드로 한 번 더 차단합니다.
+- 글 형식 F1~F4는 독자의 질문에 맞춰 고르고 제목 꼴도 형식마다 다르게 씁니다. 같은 형식 3편 연속이나 같은 제목 꼴 반복은 코드(`naver_autopost/formats.py`)가 한 번 고치게 합니다. 형식별 조회수는 `lab_export_childhood.md`의 '글 형식별' 표에서 봅니다.
 
 ## 교육 블로그 (두 번째 네이버 계정)
 
 - `.env`에 `NAVER_BLOG_ID_EDU=flw3148`을 넣습니다. 자동화용 크롬은 `.browser-profile-edu`로 **유아 계정과 따로** 씁니다. 로그인이 섞이지 않고, 두 작업이 동시에 돌아도 됩니다.
 - 최초 1회 로그인: `python -m naver_autopost login --profile edu` (교육 블로그 계정으로, '로그인 상태 유지' 체크)
-- 카테고리는 글 종류로 자동 결정됩니다. 매일 글은 A·C·D·E 갈래만 쓰고, 초·중·고 학부모 정보(D 레인)는 '교육정보', A·C·E는 '교육 정책 인사이트'입니다. 교직 실무(B)는 월·수·금 따로 발행하는 '저경력 교사 필수' 시리즈(`--profile edu_series`, 더 엄격한 팩트체크)로만 쓰고 '교직 꿀팁'에 올립니다. 유아 주제는 유아 블로그가 씁니다('교육정보' 카테고리는 블로그 관리 > 카테고리에서 먼저 만들어 두세요).
+- 카테고리는 글 종류로 자동 결정됩니다. 매일 글은 A·C·D·E 갈래만 쓰고, 초·중·고 학부모 정보(D 레인)는 '교육정보', A·C·E는 '교육 정책 인사이트'입니다. 교직 실무(B)는 매일 16:30에 따로 발행하는 '교직 꿀팁' 글(`--profile edu_series`, 더 엄격한 팩트체크, 막힌 날은 20:30 재시도)로 쓰고 '교직 꿀팁'에 올립니다. 그래서 교육 블로그는 하루 2편입니다. 2027-01-03부터 4주 동안은 이미지 비교 실험으로, 날마다 두 글 중 한 편은 두 번째 AI 그림 대신 출처(법령·지침) 원문 화면에 해당 문장을 노랗게 표시한 캡처를 넣습니다(`naver_autopost/source_shot.py`, 결과는 `lab_export_edu.md`의 '이미지 실험' 표, 끄기 `IMAGE_EXPERIMENT=off`). 두 글 모두 제목을 교사·학부모가 검색창에 치는 말로 시작합니다(2027-01-02부터, 월·수·금 '저경력 교사 필수' 시리즈는 접음). 유아 주제는 유아 블로그가 씁니다('교육정보' 카테고리는 블로그 관리 > 카테고리에서 먼저 만들어 두세요).
 - 예약: `scripts\setup_windows.ps1 -Profile edu` (블로그 06:00, 막힌 날 재시도 11:00, 인스타·쓰레드 20:00)
 
 ## 투자 블로그 '숫자로 까 보는 돈·생활' (세 번째 네이버 계정, `--profile invest`)

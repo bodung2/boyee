@@ -184,11 +184,16 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
     after_factcheck: 팩트체크가 틀린 문장을 지운 뒤라 분량 기준은 기본값(MIN_BODY_CHARS)까지만 본다(더 짧은 글 프로필은 그 기준)
     (분량 때문에 검수까지 끝난 글을 버리지 않게)."""
     errors: list[str] = []
-    card_on = profile.summary_card if profile else True
-    for key in ("title", "body_html", "tags", "sources", "claims", "thumbnail") + (("card",) if card_on else ()):
+    card_on = card_needed = profile.summary_card if profile else True     # 카드 값은 인포그래픽에도 쓴다
+    if profile and profile.formats:
+        from . import formats
+        card_on = card_on and formats.uses_card(post)
+        if not after_factcheck and post.get("body_html"):      # 검수 뒤에는 형식 때문에 글을 버리지 않는다
+            errors += formats.problems(post)
+    for key in ("title", "body_html", "tags", "sources", "claims", "thumbnail") + (("card",) if card_needed else ()):
         if not post.get(key):
             errors.append(f"필수 항목 없음: {key}")
-    if errors:
+    if any(e.startswith("필수 항목 없음") for e in errors):
         return errors
 
     title = post["title"]
@@ -214,7 +219,8 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
         illust_names |= {ATTACH_NAME}
         if markers.count(ATTACH_NAME) != 1:
             errors.append(f"PDF 첨부 자리([[IMAGE:{ATTACH_NAME}]])는 정확히 1번이어야 합니다(현재 {markers.count(ATTACH_NAME)}번)")
-    unknown = sorted(set(markers) - {"card", "infographic"} - illust_names)  # 인포그래픽은 발행 직전에 넣는다
+    # 인포그래픽·공식 자료 화면(이미지 실험)은 팩트체크 뒤 발행 직전에 넣는다
+    unknown = sorted(set(markers) - {"card", "infographic", "source_shot"} - illust_names)
     if unknown:
         errors.append(f"알 수 없는 이미지 표시: {unknown}")
     dupes = sorted({m for m in markers if markers.count(m) > 1})
@@ -231,6 +237,8 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
             errors.append(f"금지 표현이 있습니다: '{phrase}'")
     min_body = (min(profile.min_body_chars, MIN_BODY_CHARS) if after_factcheck else profile.min_body_chars) \
         if profile else MIN_BODY_CHARS
+    if profile and after_factcheck and profile.formats:      # 더 짧은 글을 허용하는 블로그는 검수에서 조금 줄어든 것까지 받아 준다
+        min_body = min(min_body, max(profile.min_body_chars - 200, 800))
     if len(text) < min_body:
         errors.append(f"본문이 너무 짧습니다({len(text)}자 < {min_body}자)")
 
@@ -269,7 +277,7 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
     if len(thumb.get("sub", "")) > 26:
         errors.append(f"썸네일 보조 문구가 깁니다({len(thumb['sub'])}자)")
     bullets = (post.get("card") or {}).get("bullets") or []
-    if card_on and not 3 <= len(bullets) <= 6:
+    if card_needed and not 3 <= len(bullets) <= 6:
         errors.append(f"카드 요점은 3~6개여야 합니다(현재 {len(bullets)}개)")
     if not post["tags"]:
         errors.append("태그가 없습니다")

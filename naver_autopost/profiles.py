@@ -35,6 +35,10 @@ class Profile:
     lanes: str = ""             # 구조 검증: 이 프로필이 쓰는 레인(비면 제한 없음)
     lanes_note: str = ""        # 다른 레인이면 글쓰기에 돌려줄 설명
     same_blog_as: str = ""      # 다른 프로필과 같은 블로그에 올린다(블로그 주소·로그인 브라우저를 그 프로필 것으로)
+    experience_notes: bool = False   # 블로그 주인의 경험 메모(persona/경험메모.txt)를 글쓰기에 넘길지
+    photo_store: bool = False   # 사진 창고(photo_store 폴더)의 직접 찍은 사진을 정보글에 쓸지
+    formats: bool = False       # 글 형식(F1~F4)을 골라 쓰는 블로그: 형식별 뼈대 검사, 긴 문단 나누기(naver_autopost/formats.py)
+    dedupe_days: int = 0        # 이 일수 안에 자동 발행한 글과 사실상 같은 주제면 발행 전에 막는다(0이면 안 봄)
     photos: bool = False        # 블로그 주인이 직접 찍은 사진(places_inbox 폴더)으로 쓰는 글. 새 폴더가 있는 날만 발행
     worksheet: bool = False     # 글 쓰기 전에 무료 활동지 한 세트(worksheets 패키지)를 먼저 만들어 그 나눔글을 쓴다
     summary_card: bool = True   # 본문에 요약 카드([[IMAGE:card]])를 넣는다(직관형 나눔글은 넣지 않음)
@@ -50,24 +54,26 @@ PROFILES: dict[str, Profile] = {
         # 유아(영유아·유치원·어린이집) 주제는 유아 블로그 몫이다(같은 독자를 두 블로그가 나눠 갖지 않게)
         off_topic=r"유아|유치원|어린이집|영유아|누리과정",
         off_topic_note="유아(영유아·유치원·어린이집·누리과정) 주제는 유아 블로그가 씁니다. 초·중·고 주제로 바꾸세요",
-        # 2026-11-22: 교직 실무(B)는 매일 글에서 빼고 '저경력 교사 필수' 시리즈(edu_series, 월·수·금)로만 쓴다
+        # 교직 실무(B)는 '교직 꿀팁' 매일 글(edu_series)이 따로 쓴다(2027-01-02부터 매일, 그 전에는 월·수·금 시리즈)
         lanes="ACDE",
-        lanes_note="교직 실무(B)는 '저경력 교사 필수' 시리즈에서만 씁니다. A·C·D·E 갈래 주제로 바꾸세요",
+        lanes_note="교직 실무(B)는 '교직 꿀팁' 매일 글이 따로 씁니다. A·C·D·E 갈래 주제로 바꾸세요",
         neighbor_tab="교육 이웃 후보",
         neighbor_keywords=("교육정책", "고교학점제", "초등 교사", "교직 생활", "학부모 교육정보",
                            "경기도교육청", "수업 나눔", "교사 연수", "초등 학부모", "2022 개정 교육과정"),
     ),
-    # 교육 블로그 '저경력 교사가 꼭 알아야 할 것' 시리즈(교직 실무, 옛 B 레인): 월·수·금 한 편 더. 규정 수치를 다루므로
-    # 1차 출처 기준을 올리고 더 엄격한 팩트체크 스킬을 쓴다. 같은 블로그(교육)·같은 로그인 브라우저를 쓴다.
+    # 교육 블로그 '교직 꿀팁'(교직 실무, B 레인): 매일 한 편 더(2027-01-02 블로그 주인 결정 — 월·수·금 '저경력 교사 필수'
+    # 시리즈는 검색 유입이 거의 없어 접고, 교사가 실제로 검색하는 실무 주제를 검색어형 제목으로 매일 쓴다).
+    # 프로필 이름·발행 이력(published_edu_series.json)은 그대로 둔다. 규정 수치를 다루므로 1차 출처 기준을 올리고
+    # 더 엄격한 팩트체크 스킬을 쓴다. 같은 블로그(교육)·같은 로그인 브라우저를 쓴다.
     "edu_series": Profile(
-        name="edu_series", label="교직 실무 시리즈",
+        name="edu_series", label="교직 꿀팁",
         write_skill="edu-series-post", factcheck_skill="edu-series-factcheck",
         thumbnail_style="edu_scene", illustrations=True,   # 2026-11-23: 투자 블로그처럼 본문 그림 위에 글씨
         lane_categories=(("*", "교직 꿀팁"),),
         off_topic=r"유아|유치원|어린이집|영유아|누리과정",
         off_topic_note="유아 주제는 유아 블로그가 씁니다. 초·중·고 교사 실무 주제로 바꾸세요",
-        # 2026-11-23: '[저경력 교사 필수 시리즈 ①] 홈피드형 제목'(번호 = 발행 순서, 원문자 ①~㊿)
-        title_pattern=r"^\[저경력 교사 필수 시리즈 [\u2460-\u2473\u3251-\u325f\u32b1-\u32bf]\] ", max_title=45,
+        # 제목은 교사가 실제로 치는 검색어로 시작한다(스킬이 정한다). 시리즈 번호 형식은 2027-01-02에 없앴다.
+        max_title=50,
         min_sources=10, min_primary=4, min_claims=8,
         social=False, same_blog_as="edu",
     ),
@@ -79,7 +85,12 @@ PROFILES: dict[str, Profile] = {
         extra_forbidden=(
             "정상/지연", "통과해야", "못하면 발달", "smartstore.naver.com", "coupang.com",
             "구매 링크", "구매하기", "K-DST 문항", "ASQ 문항",
+            "모든 선택에는 장단점", "정리해 봅니다",       # 글마다 되풀이되던 틀 문구(2027-01 중간정산)
         ),
+        photo_store=True,        # 직접 찍은 사진이 있으면 AI 그림 대신 쓴다(naver_autopost/photo_store.py)
+        experience_notes=True,   # 정보글에 사람 냄새: 주인이 적은 진짜 경험만 골라 쓴다(2027-01 중간정산)
+        formats=True, min_body_chars=1200,    # 질문에 답하고 끝내는 짧은 글을 분량 때문에 버리지 않는다
+        dedupe_days=60,     # 11~12월에 같은 주제를 3~4주 만에 다시 쓴 일이 네 번(다시 쓴 글이 덜 읽힘)
         neighbor_tab="유아 이웃 후보",
         neighbor_keywords=("누리과정", "유아 발달", "유치원 놀이", "초등 입학 준비", "한글 떼기",
                            "유아 수학 놀이", "엄마표 놀이", "유아 독서", "유아 활동지", "어린이집 생활"),

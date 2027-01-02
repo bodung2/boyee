@@ -26,7 +26,7 @@ from . import listing
 
 log = logging.getLogger(__name__)
 
-KEYS = ("d15_dip", "d15_dip_list")              # 이 몫을 얹는 전략
+KEYS = ("d15_dip", "d15_dip_list", "d15_dip_list_chain")              # 이 몫을 얹는 전략
 DIP_W, SLOTS = 0.5, 10           # 전략 가치 대비 최대 비중, 칸 수
 RSI_MAX, VOL_MIN, BTC_MAX, LIQ_MIN = 30.0, 0.0229, -0.04, 1e6
 TP, HOLD_H = 0.20, 72
