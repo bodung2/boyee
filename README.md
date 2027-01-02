@@ -4,7 +4,7 @@
 
 | 프로필 | 글 규칙(원본 스킬) | 자동 발행용 스킬 | 상태 |
 |---|---|---|---|
-| `childhood` (기본) | early-childhood-insight-extraction | `.claude/skills/childhood-auto-post`, `childhood-auto-factcheck` | **사용 중** |
+| `childhood` (기본) | early-childhood-insight-extraction | `.claude/skills/childhood-auto-post`, `childhood-auto-factcheck` | **사용 중** · 경험 메모: [docs/EXPERIENCE_NOTES.md](docs/EXPERIENCE_NOTES.md) |
 | `place` | (직접 다녀온 곳 + 직접 찍은 사진) | `.claude/skills/childhood-place-post`, `childhood-place-factcheck` | 유아 블로그 '아이와 가볼 곳', `places_inbox`에 폴더가 있는 날 18:10 ([설명](docs/PLACE_POSTS.md)) |
 | `edu` | education-insight-extraction | `.claude/skills/edu-auto-post`, `edu-auto-factcheck` | 교육 블로그(flw3148), 매일 06:00 |
 | 구글 블로거 | Codex 스킬 korea-explained-blogger | `python -m blogger_autopost` ([아래](#구글-블로거-korea-explained-blogger-하루-1편)) | 매일 1편, Blogger API |
@@ -109,6 +109,7 @@ notepad .env        # NAVER_BLOG_ID, NAVER_CATEGORY_CHILDHOOD 입력
 - 나노바나나 프롬프트를 사람이 옮기는 대신 **ChatGPT 이미지(Codex)로 일러스트를 직접 생성**해 본문에 넣습니다. `.env`의 `IMAGE_BACKEND=gemini`로 Gemini API로도 바꿀 수 있습니다.
 - E(홈러닝) 레인에서 활동지 파일 배포나 다운로드 약속은 하지 않습니다. 파일 배포는 edu-freebie-distribution 몫입니다.
 - 판매·구매 링크는 발행 단계에서 코드로 한 번 더 차단합니다.
+- 글 형식 F1~F4는 독자의 질문에 맞춰 고르고 제목 꼴도 형식마다 다르게 씁니다. 같은 형식 3편 연속이나 같은 제목 꼴 반복은 코드(`naver_autopost/formats.py`)가 한 번 고치게 합니다. 형식별 조회수는 `lab_export_childhood.md`의 '글 형식별' 표에서 봅니다.
 
 ## 교육 블로그 (두 번째 네이버 계정)
 

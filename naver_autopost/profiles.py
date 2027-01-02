@@ -35,6 +35,8 @@ class Profile:
     lanes: str = ""             # 구조 검증: 이 프로필이 쓰는 레인(비면 제한 없음)
     lanes_note: str = ""        # 다른 레인이면 글쓰기에 돌려줄 설명
     same_blog_as: str = ""      # 다른 프로필과 같은 블로그에 올린다(블로그 주소·로그인 브라우저를 그 프로필 것으로)
+    experience_notes: bool = False   # 블로그 주인의 경험 메모(persona/경험메모.txt)를 글쓰기에 넘길지
+    formats: bool = False       # 글 형식(F1~F4)을 골라 쓰는 블로그: 형식별 뼈대 검사, 긴 문단 나누기(naver_autopost/formats.py)
     dedupe_days: int = 0        # 이 일수 안에 자동 발행한 글과 사실상 같은 주제면 발행 전에 막는다(0이면 안 봄)
     photos: bool = False        # 블로그 주인이 직접 찍은 사진(places_inbox 폴더)으로 쓰는 글. 새 폴더가 있는 날만 발행
     worksheet: bool = False     # 글 쓰기 전에 무료 활동지 한 세트(worksheets 패키지)를 먼저 만들어 그 나눔글을 쓴다
@@ -82,7 +84,10 @@ PROFILES: dict[str, Profile] = {
         extra_forbidden=(
             "정상/지연", "통과해야", "못하면 발달", "smartstore.naver.com", "coupang.com",
             "구매 링크", "구매하기", "K-DST 문항", "ASQ 문항",
+            "모든 선택에는 장단점", "정리해 봅니다",       # 글마다 되풀이되던 틀 문구(2027-01 중간정산)
         ),
+        experience_notes=True,   # 정보글에 사람 냄새: 주인이 적은 진짜 경험만 골라 쓴다(2027-01 중간정산)
+        formats=True,
         dedupe_days=60,     # 11~12월에 같은 주제를 3~4주 만에 다시 쓴 일이 네 번(다시 쓴 글이 덜 읽힘)
         neighbor_tab="유아 이웃 후보",
         neighbor_keywords=("누리과정", "유아 발달", "유치원 놀이", "초등 입학 준비", "한글 떼기",

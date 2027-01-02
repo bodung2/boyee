@@ -12,6 +12,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from . import formats as post_formats
+from . import notes as exp_notes
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
                openai_client, persona, places, social, source_shot)
 from .config import Config
@@ -211,8 +213,15 @@ def _mark(out_dir: Path, **flags) -> None:
     _save_json(out_dir / "stage.json", {**_stage(out_dir), **flags})
 
 
-def _load_fixed(post_path: Path, card: bool = True) -> dict:
+def _load_fixed(post_path: Path, card: bool = True, formats: bool = False) -> dict:
     post = _load_post(post_path)
+    if formats:
+        if post.get("format") not in post_formats.FORMATS:
+            post["format"] = post_formats.infer(post)
+            log.info("글 형식이 적혀 있지 않아 뼈대로 정했습니다: %s", post["format"])
+        if post_formats.drop_card(post):
+            log.info("%s 형식이라 본문의 요약 카드를 뺐습니다", post["format"])
+        card = card and post_formats.uses_card(post)
     if card:
         post["body_html"], moved = content.fix_card_marker(post["body_html"])
         if moved:
@@ -221,20 +230,60 @@ def _load_fixed(post_path: Path, card: bool = True) -> dict:
     return post
 
 
-def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
+def _fix_structure(cfg: Config, out_dir: Path, post_path: Path, today: str) -> dict:
     """구조 검사. 떨어지면 글을 버리기 전에 같은 글을 한 번 고치게 한다(출처 부족 같은 형식 문제로 주제를 날리지 않게)."""
-    post = _load_fixed(post_path, cfg.profile.summary_card)
-    errors = content.validate(post, cfg.profile)
-    if not errors:
+    entries = history.load(cfg.history_file) if cfg.profile.formats else []
+
+    def check() -> tuple[dict, list[str], list[str], list[str]]:
+        """(글, 발행을 막는 문제, 형식 뼈대 문제, 최근 글과 틀 반복). 뒤의 둘은 고쳐 보되 그것 때문에 글을 버리지 않는다."""
+        p = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
+        shape = post_formats.problems(p) if cfg.profile.formats else []
+        again = post_formats.repeats(p, entries, today) if cfg.profile.formats else []
+        return p, [e for e in content.validate(p, cfg.profile) if e not in shape], shape, again
+
+    post, errors, shape, again = check()
+    if not (errors or shape or again):
         return post
-    log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors))
-    generate.repair_post(cfg, out_dir, errors)
-    post = _load_fixed(post_path, cfg.profile.summary_card)
-    errors = content.validate(post, cfg.profile)
+    log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors + shape + again))
+    good = None if errors else (json.loads(json.dumps(post)), shape, again)     # 틀만 어긋난 글은 그대로도 발행할 수 있다
+    try:
+        generate.repair_post(cfg, out_dir, errors + shape + again)
+        post, errors, shape, again = check()
+    except generate.ClaudeLimitError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if good is None:
+            raise
+        log.warning("글 틀을 고치다 실패했습니다: %s", e)
+        errors = [str(e)]
+    if errors and good is not None:
+        log.warning("글 틀을 고친 글을 쓸 수 없어 고치기 전 글로 되돌립니다:\n- %s", "\n- ".join(errors))
+        (post, shape, again), errors = good, []
+        _save_json(post_path, post)
     if errors:
         raise Rejected("구조 검증 실패:\n- " + "\n- ".join(errors))
+    if shape or again:
+        log.warning("글 틀이 다 맞지 않지만 발행합니다:\n- %s", "\n- ".join(shape + again))
+    if shape:                                     # 형식별 조회수 비교에서는 뺀다
+        post["format_ok"] = False
+        _save_json(post_path, post)
     log.info("고친 글이 구조 검증을 통과했습니다")
     return post
+
+
+def _notes_reminder(cfg: Config, post: dict, out_dir: Path, now: datetime | None = None) -> str:
+    """발행 알림 끝 한 줄: 이번 글에 쓴 경험 메모, 그리고 월요일에 메모가 한 주 넘게 비었으면 적어 달라는 부탁."""
+    if not cfg.profile.experience_notes:
+        return ""
+    note = ""
+    used = exp_notes.clean_used(post.get("notes_used"), out_dir)
+    if used:
+        note += f"\n✍️ 경험 메모 {len(used)}개를 썼습니다({', '.join(used)})"
+    now = now or datetime.now(KST)
+    if now.weekday() == 0 and exp_notes.stale():
+        note += (f"\n✍️ 이번 주 경험 메모가 비어 있어요. {exp_notes.path().relative_to(exp_notes.ROOT) if exp_notes.path().is_relative_to(exp_notes.ROOT) else exp_notes.path()}"
+                 "에 아이들·교실 이야기 두세 줄만 적어 주시면 다음 글부터 골라 씁니다.")
+    return note
 
 
 def _duplicate_check(cfg: Config, post_path: Path, today: str) -> str:
@@ -302,6 +351,11 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
                 raise Rejected(str(e)) from e
         _mark(out_dir, worksheet=True)
     if not stage.get("written"):
+        if cfg.profile.experience_notes:
+            try:
+                exp_notes.prepare_for_post(out_dir, sorted(cfg.data_dir.glob("published_*.json")))
+            except Exception as e:  # noqa: BLE001 - 메모 문제로 글쓰기가 멈추면 안 된다
+                log.warning("경험 메모 준비 실패(메모 없이 씁니다): %s", e)
         try:
             generate.write_post(cfg, out_dir, today, feedback)
         except generate.NoPostError as e:
@@ -313,7 +367,7 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         lab_problem = _lab_check(cfg, post_path)
         if lab_problem:
             raise Rejected(lab_problem)
-        post = _fix_structure(cfg, out_dir, post_path)
+        post = _fix_structure(cfg, out_dir, post_path, today)
         _mark(out_dir, written=True)
     else:
         log.info("이미 쓴 글을 이어서 처리합니다: %s", _load_post(post_path)["title"])
@@ -347,6 +401,11 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         log.info("ChatGPT 팩트체크 완료")
         _mark(out_dir, gpt_pass=True)
 
+    if cfg.profile.formats:
+        post["body_html"], split = post_formats.split_long_paragraphs(post["body_html"])
+        if split:
+            log.info("긴 문단 %d개를 문장 경계에서 나눴습니다", split)
+            _save_json(post_path, post)
     errors = content.validate(post, cfg.profile, after_factcheck=True)
     if errors:
         raise Rejected("팩트체크 수정 후 구조 검증 실패:\n- " + "\n- ".join(errors))
@@ -510,7 +569,7 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
             named = out_dir / f"{infographic.NAME}_{images.INFOGRAPHIC_WIDTH}.png"
         # 원본(고해상도)은 두고, 올릴 파일만 가로 600px로 줄인다(세로는 비율대로).
         imgs[infographic.NAME] = images.fit_width(info, named, images.INFOGRAPHIC_WIDTH)
-    if not cfg.profile.summary_card:
+    if not cfg.profile.summary_card or (cfg.profile.formats and not post_formats.uses_card(post)):
         imgs.pop("card", None)
     if cfg.profile.worksheet:                       # 무료 활동지 PDF는 이미지처럼 자리를 잡아 첨부파일로 올린다
         try:
@@ -795,6 +854,9 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
             if post.get("image_arm"):
                 cat_note += "\n🧪 이미지 실험: " + ("공식 자료 화면" if post["image_arm"] == "shot" else "AI 그림") \
                     + (f"\n{shot_note}" if shot_note else "")
+            if cfg.profile.formats:
+                cat_note += f"\n🧩 글 형식: {post.get('format')} {post_formats.LABELS.get(post.get('format'), '')}" \
+                    + ("(뼈대가 덜 맞아 비교에서 제외)" if post.get("format_ok") is False else "")
             if post.get("_attached") is False:
                 cat_note += ("\n⚠️ PDF 첨부가 안 돼 드라이브 주소로 대신 넣었습니다" if post.get("worksheet_pdf_url")
                              else "\n⚠️ PDF 첨부가 안 됐습니다. 글에 직접 첨부해 주세요(로그·attach-failed 화면 확인)")
@@ -807,13 +869,17 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 "lane": post.get("lane", ""), "cluster": post.get("cluster", ""), "domain": post.get("domain"),
                 "tags": post.get("tags", []), "source": "autopost",
                 "persona_used": persona.clean_used(post.get("persona_used"), persona.load()),
+                **({"notes_used": used} if (used := exp_notes.clean_used(post.get("notes_used"), out_dir)) else {}),
+                **({"format": post["format"]} if post.get("format") else {}),
+                **({"format_ok": False} if post.get("format_ok") is False else {}),
                 **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),
             })
             if place:
                 cat_note += _archive_place(cfg, place, today)
-            notify.send(cfg, f"[{label} 자동발행 완료] {post['title']}\n{url}\n{cat_note}{_social_drafts(cfg, out_dir, url)}")
+            notify.send(cfg, f"[{label} 자동발행 완료] {post['title']}\n{url}\n{cat_note}{_social_drafts(cfg, out_dir, url)}"
+                             f"{_notes_reminder(cfg, post, out_dir)}")
             return 0
     except Exception as e:
         log.exception("자동 발행 실패")

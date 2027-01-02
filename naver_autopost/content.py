@@ -184,11 +184,16 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
     after_factcheck: 팩트체크가 틀린 문장을 지운 뒤라 분량 기준은 기본값(MIN_BODY_CHARS)까지만 본다(더 짧은 글 프로필은 그 기준)
     (분량 때문에 검수까지 끝난 글을 버리지 않게)."""
     errors: list[str] = []
-    card_on = profile.summary_card if profile else True
-    for key in ("title", "body_html", "tags", "sources", "claims", "thumbnail") + (("card",) if card_on else ()):
+    card_on = card_needed = profile.summary_card if profile else True     # 카드 값은 인포그래픽에도 쓴다
+    if profile and profile.formats:
+        from . import formats
+        card_on = card_on and formats.uses_card(post)
+        if not after_factcheck and post.get("body_html"):      # 검수 뒤에는 형식 때문에 글을 버리지 않는다
+            errors += formats.problems(post)
+    for key in ("title", "body_html", "tags", "sources", "claims", "thumbnail") + (("card",) if card_needed else ()):
         if not post.get(key):
             errors.append(f"필수 항목 없음: {key}")
-    if errors:
+    if any(e.startswith("필수 항목 없음") for e in errors):
         return errors
 
     title = post["title"]
@@ -270,7 +275,7 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
     if len(thumb.get("sub", "")) > 26:
         errors.append(f"썸네일 보조 문구가 깁니다({len(thumb['sub'])}자)")
     bullets = (post.get("card") or {}).get("bullets") or []
-    if card_on and not 3 <= len(bullets) <= 6:
+    if card_needed and not 3 <= len(bullets) <= 6:
         errors.append(f"카드 요점은 3~6개여야 합니다(현재 {len(bullets)}개)")
     if not post["tags"]:
         errors.append("태그가 없습니다")

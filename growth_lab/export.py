@@ -7,7 +7,7 @@ Claude 대화에서 이 파일(드라이브의 lab_export_<블로그>.md)을 읽
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
 
@@ -27,6 +27,43 @@ def drive_name(blog: str) -> str:
 
 def _fmt(v) -> str:
     return "-" if v is None else str(v)
+
+
+FORMAT_BASE_DAYS = 60       # 형식을 나누기 직전 이 기간의 같은 갈래 글을 기준으로 삼는다
+FORMAT_MIN_POSTS = 8
+
+
+def _format_table(entries: list[dict], by_key: dict[str, dict]) -> list[str]:
+    """글 형식(F1~F4, naver_autopost/formats.py)별 조회수. 갈래마다 원래 조회수가 크게 달라서(C 31회, B 4회) 그대로
+    비교하면 형식이 아니라 주제를 비교하게 된다 → 같은 갈래의 형식 나누기 전 중간값으로 나눈 배수를 함께 낸다."""
+    from naver_autopost.formats import LABELS
+    used = [e for e in entries if e.get("format") in LABELS and e.get("format_ok") is not False]
+    if not used:
+        return []
+    start = min(str(e.get("date", ""))[:10] for e in used)
+    since = (date.fromisoformat(start) - timedelta(days=FORMAT_BASE_DAYS)).isoformat()
+
+    def v1_of(e: dict) -> int | None:
+        v = (by_key.get(post_key(e["url"])) or {}).get("v1")
+        return v if isinstance(v, int) else None
+    old: dict[str, list[int]] = {}
+    for e in entries:
+        v = v1_of(e)
+        if v is not None and e.get("source") == "autopost" and since <= str(e.get("date", ""))[:10] < start:
+            old.setdefault(str(e.get("lane") or "-"), []).append(v)
+    base = {lane: max(median(vs), 1) for lane, vs in old.items()}
+    out = ["", "## 글 형식별 (참고: 조회수는 제목·검색 영향이 큼)", "",
+           f"- 갈래 대비 = v1 ÷ 같은 갈래의 형식 나누기 전 글({since}부터 {start} 전까지) v1 중간값. 1보다 크면 예전보다 잘 읽힌 것",
+           f"- 형식마다 v1이 나온 글이 {FORMAT_MIN_POSTS}편 이상 모이기 전에는 우열을 판단하지 않는다", "",
+           "| 형식 | 글 | 갈래 | v1 중간값 | 갈래 대비 중간값 |", "|---|---|---|---|---|"]
+    for fmt, label in LABELS.items():
+        es = [e for e in used if e["format"] == fmt]
+        got = [(v, str(e.get("lane") or "-")) for e in es if (v := v1_of(e)) is not None]
+        ratios = [v / base[lane] for v, lane in got if lane in base]
+        lanes = "·".join(sorted({str(e.get("lane") or "-") for e in es}))
+        out.append(f"| {fmt} {label} | {len(es)} | {lanes or '-'} | {median(v for v, _ in got) if got else '-'} "
+                   f"({len(got)}편) | {f'{median(ratios):.1f}배 ({len(ratios)}편)' if ratios else '-'} |")
+    return out
 
 
 def build(blog: str, cfg: LabConfig, today: str) -> str:
@@ -56,6 +93,8 @@ def build(blog: str, cfg: LabConfig, today: str) -> str:
         low = sum(1 for v in v1 if v <= 2)
         lines.append(f"| {g} | {len(ps)} | {median(v1) if v1 else '-'} | {low}/{len(v1)} | "
                      f"{sum(p['views_now'] or 0 for p in ps)} |")
+
+    lines += _format_table(entries, by_key)
 
     # 이미지 비교 실험(naver_autopost/source_shot.py): 공식 자료 화면(shot) vs AI 그림(ai)
     # 같은 블로그의 다른 묶음(교직 꿀팁)은 그 묶음 이력에만 image_arm이 있다 → 주소로 모은다

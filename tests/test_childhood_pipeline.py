@@ -15,7 +15,7 @@ def child_post(**over):
         thumbnail={"chip": "연령별 발달 · 4세", "main_lines": ["4세 숫자,", "어디까지", "배워야 할까?"], "sub": "단계가 먼저"},
         illustrations=[{"name": "illust_a", "prompt": "a Korean living room ...", "desc_ko": "도입", "alt": "숫자 놀이"},
                        {"name": "illust_b", "prompt": "a kindergarten classroom ...", "desc_ko": "2장", "alt": "교실"}],
-        domain="N", cluster="4세 초기수학", lane="B",
+        domain="N", cluster="4세 초기수학", lane="B", format="F2",
     )
     post["body_html"] = "<p>[[IMAGE:illust_a]]</p>" + post["body_html"] + "<p>[[IMAGE:illust_b]]</p>"
     post.update(over)
