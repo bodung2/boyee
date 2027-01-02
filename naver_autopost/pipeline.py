@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from . import notes as exp_notes
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
                openai_client, persona, places, social, source_shot)
 from .config import Config
@@ -237,6 +238,21 @@ def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
     return post
 
 
+def _notes_reminder(cfg: Config, post: dict, out_dir: Path, now: datetime | None = None) -> str:
+    """발행 알림 끝 한 줄: 이번 글에 쓴 경험 메모, 그리고 월요일에 메모가 한 주 넘게 비었으면 적어 달라는 부탁."""
+    if not cfg.profile.experience_notes:
+        return ""
+    note = ""
+    used = exp_notes.clean_used(post.get("notes_used"), out_dir)
+    if used:
+        note += f"\n✍️ 경험 메모 {len(used)}개를 썼습니다({', '.join(used)})"
+    now = now or datetime.now(KST)
+    if now.weekday() == 0 and exp_notes.stale():
+        note += (f"\n✍️ 이번 주 경험 메모가 비어 있어요. {exp_notes.path().relative_to(exp_notes.ROOT) if exp_notes.path().is_relative_to(exp_notes.ROOT) else exp_notes.path()}"
+                 "에 아이들·교실 이야기 두세 줄만 적어 주시면 다음 글부터 골라 씁니다.")
+    return note
+
+
 def _duplicate_check(cfg: Config, post_path: Path, today: str) -> str:
     """최근 dedupe_days일 안에 자동 발행한 글과 사실상 같은 주제면 거절 사유. 아니면 빈 문자열."""
     if not cfg.profile.dedupe_days:
@@ -302,6 +318,11 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
                 raise Rejected(str(e)) from e
         _mark(out_dir, worksheet=True)
     if not stage.get("written"):
+        if cfg.profile.experience_notes:
+            try:
+                exp_notes.prepare_for_post(out_dir, sorted(cfg.data_dir.glob("published_*.json")))
+            except Exception as e:  # noqa: BLE001 - 메모 문제로 글쓰기가 멈추면 안 된다
+                log.warning("경험 메모 준비 실패(메모 없이 씁니다): %s", e)
         try:
             generate.write_post(cfg, out_dir, today, feedback)
         except generate.NoPostError as e:
@@ -807,13 +828,16 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 "lane": post.get("lane", ""), "cluster": post.get("cluster", ""), "domain": post.get("domain"),
                 "tags": post.get("tags", []), "source": "autopost",
                 "persona_used": persona.clean_used(post.get("persona_used"), persona.load()),
+                **({"notes_used": used} if (used := exp_notes.clean_used(post.get("notes_used"), out_dir)) else {}),
+                **({"format": post["format"]} if post.get("format") else {}),
                 **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),
             })
             if place:
                 cat_note += _archive_place(cfg, place, today)
-            notify.send(cfg, f"[{label} 자동발행 완료] {post['title']}\n{url}\n{cat_note}{_social_drafts(cfg, out_dir, url)}")
+            notify.send(cfg, f"[{label} 자동발행 완료] {post['title']}\n{url}\n{cat_note}{_social_drafts(cfg, out_dir, url)}"
+                             f"{_notes_reminder(cfg, post, out_dir)}")
             return 0
     except Exception as e:
         log.exception("자동 발행 실패")
