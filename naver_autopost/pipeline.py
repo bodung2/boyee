@@ -13,7 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
-               openai_client, persona, places, social)
+               openai_client, persona, places, social, source_shot)
 from .config import Config
 from .errors import ExternalAccountError
 
@@ -475,6 +475,9 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
         path = out_dir / f"{photo.get('name')}.jpg"
         if path.exists():
             imgs[photo["name"]] = path
+    shot = source_shot.image_path(post, out_dir)
+    if shot:
+        imgs[source_shot.NAME] = shot
     info = out_dir / f"{infographic.NAME}.png"
     if info.exists():
         thumb_name = str(names.get("thumbnail") or "")
@@ -741,6 +744,8 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 if added:
                     log.info("함께 보면 좋은 글을 발행 이력에서 채웠습니다")
                     _save_json(out_dir / "post.json", post)
+            shot_note = source_shot.apply(cfg.profile.name, post, out_dir, today)   # 이미지 비교 실험(교육 블로그)
+            _save_json(out_dir / "post.json", post)
             info_ok = add_infographic(cfg, post, out_dir)
             imgs = render_images(cfg, post, out_dir)
             post["blog_category"] = cfg.category_for(post.get("lane"))
@@ -765,6 +770,9 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 cat_note += " ⚠️ 이 카테고리를 찾지 못해 기본 카테고리로 들어갔습니다"
             if not info_ok:
                 cat_note += "\n⚠️ 인포그래픽을 만들지 못해 빼고 올렸습니다(로그 확인)"
+            if post.get("image_arm"):
+                cat_note += "\n🧪 이미지 실험: " + ("공식 자료 화면" if post["image_arm"] == "shot" else "AI 그림") \
+                    + (f"\n{shot_note}" if shot_note else "")
             if post.get("_attached") is False:
                 cat_note += ("\n⚠️ PDF 첨부가 안 돼 드라이브 주소로 대신 넣었습니다" if post.get("worksheet_pdf_url")
                              else "\n⚠️ PDF 첨부가 안 됐습니다. 글에 직접 첨부해 주세요(로그·attach-failed 화면 확인)")
@@ -777,6 +785,7 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 "lane": post.get("lane", ""), "cluster": post.get("cluster", ""), "domain": post.get("domain"),
                 "tags": post.get("tags", []), "source": "autopost",
                 "persona_used": persona.clean_used(post.get("persona_used"), persona.load()),
+                **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),
             })
