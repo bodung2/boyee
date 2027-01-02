@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from . import formats as post_formats
 from . import notes as exp_notes
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
                openai_client, persona, places, social, source_shot)
@@ -212,8 +213,15 @@ def _mark(out_dir: Path, **flags) -> None:
     _save_json(out_dir / "stage.json", {**_stage(out_dir), **flags})
 
 
-def _load_fixed(post_path: Path, card: bool = True) -> dict:
+def _load_fixed(post_path: Path, card: bool = True, formats: bool = False) -> dict:
     post = _load_post(post_path)
+    if formats:
+        if post.get("format") not in post_formats.FORMATS:
+            post["format"] = post_formats.infer(post)
+            log.info("글 형식이 적혀 있지 않아 뼈대로 정했습니다: %s", post["format"])
+        if post_formats.drop_card(post):
+            log.info("%s 형식이라 본문의 요약 카드를 뺐습니다", post["format"])
+        card = card and post_formats.uses_card(post)
     if card:
         post["body_html"], moved = content.fix_card_marker(post["body_html"])
         if moved:
@@ -224,13 +232,13 @@ def _load_fixed(post_path: Path, card: bool = True) -> dict:
 
 def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
     """구조 검사. 떨어지면 글을 버리기 전에 같은 글을 한 번 고치게 한다(출처 부족 같은 형식 문제로 주제를 날리지 않게)."""
-    post = _load_fixed(post_path, cfg.profile.summary_card)
+    post = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
     errors = content.validate(post, cfg.profile)
     if not errors:
         return post
     log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors))
     generate.repair_post(cfg, out_dir, errors)
-    post = _load_fixed(post_path, cfg.profile.summary_card)
+    post = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
     errors = content.validate(post, cfg.profile)
     if errors:
         raise Rejected("구조 검증 실패:\n- " + "\n- ".join(errors))
@@ -368,6 +376,11 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         log.info("ChatGPT 팩트체크 완료")
         _mark(out_dir, gpt_pass=True)
 
+    if cfg.profile.formats:
+        post["body_html"], split = post_formats.split_long_paragraphs(post["body_html"])
+        if split:
+            log.info("긴 문단 %d개를 문장 경계에서 나눴습니다", split)
+            _save_json(post_path, post)
     errors = content.validate(post, cfg.profile, after_factcheck=True)
     if errors:
         raise Rejected("팩트체크 수정 후 구조 검증 실패:\n- " + "\n- ".join(errors))
@@ -531,7 +544,7 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
             named = out_dir / f"{infographic.NAME}_{images.INFOGRAPHIC_WIDTH}.png"
         # 원본(고해상도)은 두고, 올릴 파일만 가로 600px로 줄인다(세로는 비율대로).
         imgs[infographic.NAME] = images.fit_width(info, named, images.INFOGRAPHIC_WIDTH)
-    if not cfg.profile.summary_card:
+    if not cfg.profile.summary_card or (cfg.profile.formats and not post_formats.uses_card(post)):
         imgs.pop("card", None)
     if cfg.profile.worksheet:                       # 무료 활동지 PDF는 이미지처럼 자리를 잡아 첨부파일로 올린다
         try:
