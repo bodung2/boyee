@@ -283,7 +283,7 @@ def test_account_error_stops_and_resume_skips_finished_steps(cfg, monkeypatch):
     post = pipeline.produce(cfg, "2026-09-27", out)
     assert writes == [1]                 # 글은 한 번만 썼다
     assert claude_calls == [1]           # Claude 검수도 한 번만
-    assert "[[IMAGE:illust_b]]" in post["body_html"]
+    assert "[[IMAGE:illust_a]]" in post["body_html"] and "illust_b" not in post["body_html"]     # AI 그림은 1장까지
     assert (out / "ready.json").exists()
 
 

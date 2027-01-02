@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from . import formats as post_formats
 from . import notes as exp_notes
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
-               openai_client, persona, places, social, source_shot)
+               openai_client, persona, photo_store, places, social, source_shot)
 from .config import Config
 from .errors import ExternalAccountError
 
@@ -213,6 +213,14 @@ def _mark(out_dir: Path, **flags) -> None:
     _save_json(out_dir / "stage.json", {**_stage(out_dir), **flags})
 
 
+def _take_photos(cfg: Config, post_path: Path) -> None:
+    """글쓴이가 고른 창고 사진을 가져오고, 쓸 수 없는 사진 자리는 본문에서 뺀다."""
+    post = _load_post(post_path)
+    post["body_html"] = content.remove_markers(post.get("body_html", ""), photo_store.apply(cfg, post, post_path.parent))
+    post["photo_post"] = bool(post["photos"])       # 검수에서 사진이 빠져도 카드 규칙이 바뀌지 않게 적어 둔다
+    _save_json(post_path, post)
+
+
 def _load_fixed(post_path: Path, card: bool = True, formats: bool = False) -> dict:
     post = _load_post(post_path)
     if formats:
@@ -236,6 +244,8 @@ def _fix_structure(cfg: Config, out_dir: Path, post_path: Path, today: str) -> d
 
     def check() -> tuple[dict, list[str], list[str], list[str]]:
         """(글, 발행을 막는 문제, 형식 뼈대 문제, 최근 글과 틀 반복). 뒤의 둘은 고쳐 보되 그것 때문에 글을 버리지 않는다."""
+        if cfg.profile.photo_store:
+            _take_photos(cfg, post_path)
         p = _load_fixed(post_path, cfg.profile.summary_card, cfg.profile.formats)
         shape = post_formats.problems(p) if cfg.profile.formats else []
         again = post_formats.repeats(p, entries, today) if cfg.profile.formats else []
@@ -356,6 +366,12 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
                 exp_notes.prepare_for_post(out_dir, sorted(cfg.data_dir.glob("published_*.json")))
             except Exception as e:  # noqa: BLE001 - 메모 문제로 글쓰기가 멈추면 안 된다
                 log.warning("경험 메모 준비 실패(메모 없이 씁니다): %s", e)
+        if cfg.profile.photo_store:
+            try:
+                photo_store.offer(cfg, out_dir)
+            except Exception as e:  # noqa: BLE001 - 사진 문제로 글쓰기가 멈추면 안 된다
+                log.warning("사진 창고를 쓰지 못했습니다(사진 없이 씁니다): %s", e)
+                (out_dir / "photo_store.json").unlink(missing_ok=True)
         try:
             generate.write_post(cfg, out_dir, today, feedback)
         except generate.NoPostError as e:
@@ -374,9 +390,9 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
     post = _load_post(post_path)
 
     if cfg.profile.illustrations and not stage.get("illustrated"):
-        post["illustrations"] = (post.get("illustrations") or [])[:cfg.illustration_count]
+        post["illustrations"] = (post.get("illustrations") or [])[:min(cfg.illustration_count, cfg.profile.max_illustrations)]
         extra = {m.group(1) for m in content.IMAGE_MARKER.finditer(post["body_html"])} - {"card", infographic.NAME} \
-            - {i.get("name") for i in post["illustrations"]}
+            - {i.get("name") for i in post["illustrations"]} - content.photo_names(post)
         post["body_html"] = content.remove_markers(post["body_html"], extra)
         _make_illustrations(cfg, post, out_dir)
         _save_json(post_path, post)
@@ -386,6 +402,11 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         fc = generate.factcheck(cfg, out_dir)
         post = _load_post(post_path)
         bad = {name for name, verdict in (fc.get("images") or {}).items() if not str(verdict).startswith("ok")}
+        if cfg.profile.photo_store:
+            for ph in [p for p in post.get("photos") or [] if p.get("name") in bad]:
+                why = str(fc["images"][ph["name"]])
+                if "사생활" in why:                # 주제와 안 맞아 빠진 사진은 다음 글에서 쓸 수 있다
+                    photo_store.reject(cfg, [str(ph.get("id"))], why)
         _drop_images(post, bad, out_dir, "검수 탈락")
         _save_json(post_path, post)
         if cfg.profile.photos:
@@ -536,6 +557,9 @@ def render_images(cfg: Config, post: dict, out_dir: Path) -> dict[str, Path]:
         # (홈피드에서 눈에 띄게). 일러스트가 없으면 예전 단색 썸네일.
         scene = next((out_dir / f"{i.get('name')}.png" for i in post.get("illustrations") or []
                       if (out_dir / f"{i.get('name')}.png").exists()), None)
+        cover = post.get("cover_photo")              # 사진 창고의 대표 사진이 있으면 AI 그림 대신 쓴다
+        if cover in content.photo_names(post) and (out_dir / f"{cover}.jpg").exists():
+            scene = out_dir / f"{cover}.jpg"
         thumb_out = fname("thumbnail", "thumbnail")
         imgs = {
             "thumbnail": (images.make_thumbnail_scene(post["thumbnail"], scene, thumb_out, tone) if scene
@@ -813,6 +837,8 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                     entry = history.autopost_entry(today, ready_post, found["url"])
                     if place:
                         entry.update(place_folder=place.name, place_key=place.key)
+                    if cfg.profile.photo_store:
+                        entry["store_photos"] = [p["id"] for p in ready_post.get("photos") or [] if p.get("id")]
                     history.upsert(cfg.history_file, entry)
                     log.info("오늘 글은 이미 블로그에 있습니다(기록만 바로잡음): %s", found["url"])
                     if place:
@@ -857,6 +883,8 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
             if cfg.profile.formats:
                 cat_note += f"\n🧩 글 형식: {post.get('format')} {post_formats.LABELS.get(post.get('format'), '')}" \
                     + ("(뼈대가 덜 맞아 비교에서 제외)" if post.get("format_ok") is False else "")
+            if cfg.profile.photo_store:
+                cat_note += photo_store.note(cfg, post)
             if post.get("_attached") is False:
                 cat_note += ("\n⚠️ PDF 첨부가 안 돼 드라이브 주소로 대신 넣었습니다" if post.get("worksheet_pdf_url")
                              else "\n⚠️ PDF 첨부가 안 됐습니다. 글에 직접 첨부해 주세요(로그·attach-failed 화면 확인)")
@@ -873,6 +901,7 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 **({"format": post["format"]} if post.get("format") else {}),
                 **({"format_ok": False} if post.get("format_ok") is False else {}),
                 **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
+                **({"store_photos": [p["id"] for p in post.get("photos") or [] if p.get("id")]} if cfg.profile.photo_store else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),
             })

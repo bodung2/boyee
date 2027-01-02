@@ -13,3 +13,8 @@ def _no_us200_network(tmp_path, monkeypatch):
     from perp_bot import us200
     monkeypatch.setattr(us200, "PATH", tmp_path / "us200.json")
     monkeypatch.setattr(us200, "_fetch", lambda: (_ for _ in ()).throw(OSError("테스트 중에는 받지 않음")))
+
+@pytest.fixture(autouse=True)
+def _photo_store_elsewhere(tmp_path_factory, monkeypatch):
+    """테스트가 저장소에 사진창고 폴더를 만들거나 진짜 사진을 읽지 않게 한다."""
+    monkeypatch.setenv("PHOTO_STORE", str(tmp_path_factory.mktemp("photo_store")))

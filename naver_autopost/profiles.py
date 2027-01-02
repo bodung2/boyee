@@ -36,6 +36,8 @@ class Profile:
     lanes_note: str = ""        # 다른 레인이면 글쓰기에 돌려줄 설명
     same_blog_as: str = ""      # 다른 프로필과 같은 블로그에 올린다(블로그 주소·로그인 브라우저를 그 프로필 것으로)
     experience_notes: bool = False   # 블로그 주인의 경험 메모(persona/경험메모.txt)를 글쓰기에 넘길지
+    photo_store: bool = False   # 사진 창고의 실제 사진을 골라 쓴다. 투자 블로그에는 켜지 않는다(글쓴이가 드러날 수 있음)
+    max_illustrations: int = 9  # 본문 AI 그림 최대 장수(ILLUSTRATION_COUNT와 둘 중 작은 값)
     formats: bool = False       # 글 형식(F1~F4)을 골라 쓰는 블로그: 형식별 뼈대 검사, 긴 문단 나누기(naver_autopost/formats.py)
     dedupe_days: int = 0        # 이 일수 안에 자동 발행한 글과 사실상 같은 주제면 발행 전에 막는다(0이면 안 봄)
     photos: bool = False        # 블로그 주인이 직접 찍은 사진(places_inbox 폴더)으로 쓰는 글. 새 폴더가 있는 날만 발행
@@ -87,6 +89,7 @@ PROFILES: dict[str, Profile] = {
             "모든 선택에는 장단점", "정리해 봅니다",       # 글마다 되풀이되던 틀 문구(2027-01 중간정산)
         ),
         experience_notes=True,   # 정보글에 사람 냄새: 주인이 적은 진짜 경험만 골라 쓴다(2027-01 중간정산)
+        photo_store=True, max_illustrations=1,    # 2027-01 블로그 주인 결정: AI 그림은 1장까지, 나머지는 실제 사진
         formats=True, min_body_chars=1200,    # 질문에 답하고 끝내는 짧은 글을 분량 때문에 버리지 않는다
         dedupe_days=60,     # 11~12월에 같은 주제를 3~4주 만에 다시 쓴 일이 네 번(다시 쓴 글이 덜 읽힘)
         neighbor_tab="유아 이웃 후보",

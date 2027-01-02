@@ -12,6 +12,7 @@
   python -m naver_autopost neighbors --profile childhood     이웃 후보 5곳을 콘텐츠 관리 시트에 추가
   python -m naver_autopost manual-draft 이름                 대화에서 쓴 글(data/manual_posts/이름)에 그림을 넣어 드라이브 미리보기로
   python -m naver_autopost manual-publish 이름               그 미리보기를 확인한 뒤 발행
+  python -m naver_autopost photos                            사진 창고에 새로 넣은 사진 확인·남은 수 보기
   python -m naver_autopost place-redo 글주소                 지운 '아이와 가볼 곳' 글을 다시 쓰게 준비(폴더를 되돌림)
 """
 from __future__ import annotations
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, text in (("manual-draft", "대화에서 쓴 글에 그림을 넣어 드라이브 미리보기로(발행 안 함)"),
                        ("manual-publish", "미리보기로 확인한 글을 발행")):
         sub.add_parser(name, help=text).add_argument("slug", help="data/manual_posts 아래 폴더 이름")
+    sub.add_parser("photos")
     redo = sub.add_parser("place-redo")
     redo.add_argument("target", help="지운 '아이와 가볼 곳' 글 주소 또는 발행 날짜(YYYY-MM-DD)")
     forget = with_profile(sub.add_parser("forget"))
@@ -200,6 +202,14 @@ def main(argv: list[str] | None = None) -> int:
         from . import history
         print(f"  {cfg.blog_id}: {history.sync(cfg.history_file, cfg.blog_id)}")
         print(f"  이력 파일에 있는 글: {len(history.load(cfg.history_file))}편 ({cfg.history_file})")
+        return 0
+    if args.cmd == "photos":
+        from . import photo_store
+        try:
+            photo_store.refresh(cfg)
+        except Exception as e:  # noqa: BLE001
+            print(f"  사진을 다 보지 못했습니다: {e}")
+        print("\n".join(photo_store.report(cfg)))
         return 0
     if args.cmd == "place-redo":
         from .pipeline import redo_place

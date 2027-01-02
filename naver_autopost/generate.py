@@ -158,6 +158,9 @@ def _persona_lines(cfg: Config, recent: bool = True, out_dir: Path | None = None
     if cfg.profile.experience_notes and out_dir is not None:
         f = out_dir / "experience_notes.json"
         notes_line += f"EXPERIENCE_NOTES_FILE={_rel(f) if f.exists() else '(없음)'}\n"
+    if cfg.profile.photo_store and out_dir is not None:
+        f = out_dir / "photo_store.json"
+        notes_line += f"PHOTO_STORE_FILE={_rel(f) if f.exists() else '(없음)'}\n"
     p = persona.path()
     if not cfg.profile.use_persona or not p.exists():
         return "PERSONA_FILE=(없음)\n" + notes_line
@@ -249,7 +252,7 @@ def write_post(cfg: Config, out_dir: Path, today: str, feedback: str = "") -> Pa
         f"/{cfg.profile.write_skill}\n\n"
         f"TODAY={today}\nOUTPUT_DIR={_rel(out_dir)}\nHISTORY_FILE={_rel(cfg.history_file)}\n"
         f"RELATED_HISTORY_FILES={','.join(str(_rel(p)) for p in related) or '(없음)'}\n"
-        f"ILLUSTRATIONS={cfg.illustration_count if cfg.profile.illustrations else 0}\n"
+        f"ILLUSTRATIONS={min(cfg.illustration_count, cfg.profile.max_illustrations) if cfg.profile.illustrations else 0}\n"
         f"{market}{_persona_lines(cfg, out_dir=out_dir)}\n"
         f"스킬 지침대로 오늘의 {cfg.profile.label} 정보성 글 1편을 완성해 OUTPUT_DIR/post.json에 저장하라. "
         "사람 검토 없이 자동 발행되므로 사실 정확성이 최우선이다. 질문하지 말고 끝까지 진행하라. "

@@ -30,7 +30,7 @@ _SENTENCE = re.compile(r"(?<=[가-힣)\]\"'”’][.!?])\s+")
 
 
 def uses_card(post: dict) -> bool:
-    return post.get("format") not in NO_CARD
+    return post.get("format") not in NO_CARD and not post.get("photo_post")     # 실제 사진이 든 글은 카드 대신 사진
 
 
 def recent(entries: list[dict], today: str, count: int = 7) -> list[tuple[str, str]]:
