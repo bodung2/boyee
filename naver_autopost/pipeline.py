@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from . import formats as post_formats
 from . import notes as exp_notes
+from . import photo_store
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
                openai_client, persona, places, social, source_shot)
 from .config import Config
@@ -271,6 +272,31 @@ def _fix_structure(cfg: Config, out_dir: Path, post_path: Path, today: str) -> d
     return post
 
 
+def _attach_photos(cfg: Config, post_path: Path, out_dir: Path) -> None:
+    """사진 창고에서 고른 사진을 글 폴더로 가져온다."""
+    if not cfg.profile.photo_store:
+        return
+    post = content.load_json_file(post_path)
+    photo_store.attach(post, out_dir)
+    _save_json(post_path, post)
+
+
+def _photo_note(cfg: Config, post: dict, now: datetime | None = None) -> str:
+    """발행 알림: 쓴 사진 수, 그리고 월요일에 사진이 모자라면 채워 달라는 부탁."""
+    if not cfg.profile.photo_store:
+        return ""
+    used = len(post.get("photos") or [])
+    note = f"\n📷 직접 찍은 사진 {used}장을 썼습니다" if used else ""
+    try:
+        if (now or datetime.now(KST)).weekday() == 0 and (photo_store.root() / photo_store.INDEX).exists():
+            left = len(photo_store.available(cfg))
+            if left < photo_store.LOW_STOCK:
+                note += f"\n📷 글에 쓸 사진이 {left}장 남았어요. {photo_store.root() / photo_store.INBOX}에 새 사진을 넣어 주세요."
+    except Exception as e:  # noqa: BLE001
+        log.warning("사진 창고 확인 실패: %s", e)
+    return note
+
+
 def _notes_reminder(cfg: Config, post: dict, out_dir: Path, now: datetime | None = None) -> str:
     """발행 알림 끝 한 줄: 이번 글에 쓴 경험 메모, 그리고 월요일에 메모가 한 주 넘게 비었으면 적어 달라는 부탁."""
     if not cfg.profile.experience_notes:
@@ -356,6 +382,17 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
                 exp_notes.prepare_for_post(out_dir, sorted(cfg.data_dir.glob("published_*.json")))
             except Exception as e:  # noqa: BLE001 - 메모 문제로 글쓰기가 멈추면 안 된다
                 log.warning("경험 메모 준비 실패(메모 없이 씁니다): %s", e)
+        if cfg.profile.photo_store:
+            try:
+                msg = photo_store.summary(photo_store.process(cfg))
+                if msg:
+                    notify.send(cfg, msg)
+            except Exception as e:  # noqa: BLE001 - 사진 문제로 글쓰기가 멈추면 안 된다(사진은 그대로 남아 다음에 다시 본다)
+                log.warning("사진 창고 정리 실패(이미 확인한 사진만 씁니다): %s", e)
+            try:
+                photo_store.prepare_for_post(cfg, out_dir)
+            except Exception as e:  # noqa: BLE001
+                log.warning("사진 창고를 읽지 못했습니다(사진 없이 씁니다): %s", e)
         try:
             generate.write_post(cfg, out_dir, today, feedback)
         except generate.NoPostError as e:
@@ -367,16 +404,20 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         lab_problem = _lab_check(cfg, post_path)
         if lab_problem:
             raise Rejected(lab_problem)
+        _attach_photos(cfg, post_path, out_dir)
         post = _fix_structure(cfg, out_dir, post_path, today)
+        _attach_photos(cfg, post_path, out_dir)              # 고치다 사진 자리를 바꿨을 수 있다
         _mark(out_dir, written=True)
     else:
         log.info("이미 쓴 글을 이어서 처리합니다: %s", _load_post(post_path)["title"])
     post = _load_post(post_path)
 
     if cfg.profile.illustrations and not stage.get("illustrated"):
-        post["illustrations"] = (post.get("illustrations") or [])[:cfg.illustration_count]
+        # 직접 찍은 사진이 들어간 만큼 AI 그림을 줄인다
+        room = max(0, cfg.illustration_count - len(post.get("photos") or []))
+        post["illustrations"] = (post.get("illustrations") or [])[:room]
         extra = {m.group(1) for m in content.IMAGE_MARKER.finditer(post["body_html"])} - {"card", infographic.NAME} \
-            - {i.get("name") for i in post["illustrations"]}
+            - {i.get("name") for i in post["illustrations"]} - content.photo_names(post)
         post["body_html"] = content.remove_markers(post["body_html"], extra)
         _make_illustrations(cfg, post, out_dir)
         _save_json(post_path, post)
@@ -386,6 +427,12 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         fc = generate.factcheck(cfg, out_dir)
         post = _load_post(post_path)
         bad = {name for name, verdict in (fc.get("images") or {}).items() if not str(verdict).startswith("ok")}
+        if cfg.profile.photo_store:
+            try:
+                photo_store.block({n: str(fc["images"][n]) for n in bad & content.photo_names(post)
+                                   if "사생활" in str(fc["images"][n])})
+            except Exception as e:  # noqa: BLE001
+                log.warning("사진 창고 기록 실패: %s", e)
         _drop_images(post, bad, out_dir, "검수 탈락")
         _save_json(post_path, post)
         if cfg.profile.photos:
@@ -872,6 +919,8 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 **({"notes_used": used} if (used := exp_notes.clean_used(post.get("notes_used"), out_dir)) else {}),
                 **({"format": post["format"]} if post.get("format") else {}),
                 **({"format_ok": False} if post.get("format_ok") is False else {}),
+                **({"photos_used": sorted(content.photo_names(post))}
+                   if cfg.profile.photo_store and post.get("photos") else {}),
                 **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),
@@ -879,7 +928,7 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
             if place:
                 cat_note += _archive_place(cfg, place, today)
             notify.send(cfg, f"[{label} 자동발행 완료] {post['title']}\n{url}\n{cat_note}{_social_drafts(cfg, out_dir, url)}"
-                             f"{_notes_reminder(cfg, post, out_dir)}")
+                             f"{_notes_reminder(cfg, post, out_dir)}{_photo_note(cfg, post)}")
             return 0
     except Exception as e:
         log.exception("자동 발행 실패")

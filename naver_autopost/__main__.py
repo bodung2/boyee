@@ -12,6 +12,7 @@
   python -m naver_autopost neighbors --profile childhood     이웃 후보 5곳을 콘텐츠 관리 시트에 추가
   python -m naver_autopost manual-draft 이름                 대화에서 쓴 글(data/manual_posts/이름)에 그림을 넣어 드라이브 미리보기로
   python -m naver_autopost manual-publish 이름               그 미리보기를 확인한 뒤 발행
+  python -m naver_autopost photos                            사진 창고(photo_store)의 새 사진을 지금 거르기
   python -m naver_autopost place-redo 글주소                 지운 '아이와 가볼 곳' 글을 다시 쓰게 준비(폴더를 되돌림)
 """
 from __future__ import annotations
@@ -90,12 +91,19 @@ def main(argv: list[str] | None = None) -> int:
     nb = with_profile(sub.add_parser("neighbors"))
     nb.add_argument("--force", action="store_true", help="오늘 이미 추천했어도 한 번 더")
     sub.add_parser("sheets-auth")
+    sub.add_parser("photos")
     args = parser.parse_args(argv)
     if args.cmd in ("manual-draft", "manual-publish"):
         from . import manual
         return manual.main(args.cmd.removeprefix("manual-"), args.slug)
     cfg = Config.load("place" if args.cmd == "place-redo" else getattr(args, "profile", profiles.DEFAULT_PROFILE))
 
+    if args.cmd == "photos":
+        from . import photo_store
+        res = photo_store.process(cfg)
+        print(photo_store.summary(res) or f"새로 볼 사진이 없습니다. {res['folder'] / photo_store.INBOX}에 사진을 넣어 주세요.")
+        print(f"글에 쓸 수 있는 사진: {res['ready']}장")
+        return 0
     if args.cmd == "login":
         from .publisher import login
         login(cfg)

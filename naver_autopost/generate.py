@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import content, persona
+from . import content, persona, photo_store
 from .config import ROOT, Config
 
 log = logging.getLogger(__name__)
@@ -158,6 +158,8 @@ def _persona_lines(cfg: Config, recent: bool = True, out_dir: Path | None = None
     if cfg.profile.experience_notes and out_dir is not None:
         f = out_dir / "experience_notes.json"
         notes_line += f"EXPERIENCE_NOTES_FILE={_rel(f) if f.exists() else '(없음)'}\n"
+    if cfg.profile.photo_store and out_dir is not None:
+        notes_line += photo_store.candidates_line(out_dir)
     p = persona.path()
     if not cfg.profile.use_persona or not p.exists():
         return "PERSONA_FILE=(없음)\n" + notes_line
