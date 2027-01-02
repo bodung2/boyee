@@ -25,7 +25,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from . import dip, listing
+from . import chainflow, dip, listing
 from .lab import strategies as S
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,9 @@ STRATS = {s.key: s for s in [
     Strat("d15_dip_list", "전략7 전략6 + 원화 상장 숏",
           "전략6을 그대로 돌리면서, 빗썸 원화 마켓에 새로 올라온 코인을 상장 다음 날부터 30일 숏하고 같은 금액만큼 BTC를 롱한다(한 코인 5~10%, "
           "합 50%까지, 150% 오르면 손절). 전략5·6이 들어 있으니 함께 고르지 말고 바꿔서 쓴다."),
+    Strat("d15_dip_list_chain", "전략8 전략7 + 온체인 신호",
+          "전략7을 그대로 돌리면서, 거래소로 새 달러(스테이블코인)가 많이 들어오면 BTC를 최대 30% 롱·적으면 숏하고, 실제로 더 쓰이기 시작한 코인 롱·덜 쓰이는 "
+          "코인 숏을 합계 50% 얹는다. 전략5·6·7이 들어 있으니 함께 고르지 말고 바꿔서 쓴다."),
 ]}
 MV = {"look": 180, "shrink": 0.5, "cap": 0.5, "every": 7}
 DEFAULT = ("regime",)
@@ -83,6 +86,8 @@ PART_TEXT = {
             "+20%면 팔고, 아니면 72시간 뒤 정리. 손절 없음"),
     "lst": ("빗썸 새 상장", "하이퍼리퀴드에 이미 있던 코인이 빗썸 원화 마켓에 새로 올라오면 다음 날 01시(UTC)부터 숏 + 같은 금액 BTC 롱. 상장날 거래량이 직전 20일 "
             "중앙의 1.6배 이하면 10%, 넘으면 5%. 30일 뒤 정리, 150% 오르면 손절"),
+    "usd": ("7일", "거래소로 들어온 USDT·USDC에서 나간 것을 뺀 값과 USDC 순발행을 지난 1년과 견줘, 많으면 BTC 롱·적으면 숏(최대 30%)"),
+    "use": ("7일·30일", "탈중앙 거래대금(체인 코인)이나 활성 주소(이더리움 토큰)가 지난 30일보다 늘어난 위 20% 코인은 롱, 줄어든 아래 20%는 숏. 7일에 나눠 갈아탐"),
     "fd_xs": ("3일", "매주 최근 3일 펀딩비가 가장 낮은 20%는 롱, 가장 높은 20%는 숏(쏠림 반대 + 펀딩 차이 받기)"),
 }
 _SIZING = ["묶음 안 매매법은 '같은 위험'으로 나눈다: 최근 90일 덜 흔들린 매매법에 돈을 더, 많이 흔들린 매매법엔 덜.",
@@ -158,7 +163,18 @@ EXPLAIN["d15_dip_list"] = {
                "숏은 코인이 폭등하면 넣은 돈보다 많이 잃을 수 있다. 150% 손절은 1분마다 봇이 보고 내므로 PC가 꺼져 있으면 작동하지 않는다."],
     "guard": _GUARD}
 
-PART_NAME = {"low": "저변동성 롱숏", "dip": "폭락 되돌림", "lst": "원화 상장 숏"}
+EXPLAIN["d15_dip_list_chain"] = {
+    "how": [*EXPLAIN["d15_dip_list"]["how"],
+            "여기에 '온체인' 두 신호를 더 얹는다: 새 달러 유입(BTC 롱·숏)과 쓰임 증가(코인 롱숏). 하루 한 번 전략5 목표와 더해 한꺼번에 주문한다.",
+            "왜: 두 신호는 기존 매매법과 거의 따로 움직였다. 하이퍼리퀴드 2024-02~2026-12에서 전략5에 얹으면 샤프 2.02 → 2.27, 연 +80% → +111%, "
+            "낙폭 −24% → −21%(1,000달러 모의). 신호 약 90개를 시험해 고른 것이라 실제는 이보다 못할 수 있고, 달러 유입은 2025년에 손실(−6%)이었다."],
+    "groups": [*EXPLAIN["d15_dip_list"]["groups"], {"when": "매일(위 묶음에 더해)", "keys": ["usd", "use"]}],
+    "sizing": [*EXPLAIN["d15_dip_list"]["sizing"],
+               "온체인 몫은 BTC 최대 ±30%, 코인 롱숏 합계 최대 50%. 코인 하나는 1~5%라 작은 계좌에서는 10달러가 모일 때까지 주문이 미뤄진다(300달러 모의에서도 효과는 남았다).",
+               "자료는 이틀 전 것까지 쓴다. PC가 오래 꺼져 자료가 모자라면 온체인 몫만 줄거나 0이 되고 전략7은 그대로 돈다."],
+    "guard": _GUARD}
+
+PART_NAME = {"low": "저변동성 롱숏", "dip": "폭락 되돌림", "lst": "원화 상장 숏", "usd": "새 달러 유입", "use": "쓰임 증가"}
 
 
 def explain(key: str) -> dict | None:
@@ -317,7 +333,7 @@ def plan(key: str, R: pd.DataFrame, W: dict[str, pd.DataFrame], btc_close: pd.Se
 
 
 PART_SHORT = {"tr_tsmom": "모멘텀", "tr_ma": "이평 교차", "pt_alligator": "앨리게이터", "xs_mom_long": "강한 코인",
-              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성", "dip": "폭락 되돌림", "lst": "상장 숏"}
+              "xs_mom": "상대 강도", "sw_pullback": "추세 눌림목", "sw_ndown": "연속 하락", "fd_xs": "펀딩", "low": "저변동성", "dip": "폭락 되돌림", "lst": "상장 숏", "usd": "달러 유입", "use": "쓰임 증가"}
 
 
 def why(contrib: dict, target: pd.Series, min_share: float = 0.1) -> dict:
@@ -370,6 +386,8 @@ def targets(selected, ctx) -> dict:
     out, total = {}, None
     for key in STRATS:
         p = _d15(ctx, key in selected, key) if key in ("d15", *dip.KEYS) else plan(key, R, W, btc)
+        if key in selected and key in chainflow.KEYS:
+            p = chainflow.add(p, chainflow.today(R.index[-1]), ALIAS)
         out[key] = {"name": STRATS[key].name, "stats": stats(p["ret"])}
         if key in selected:
             t = p["target"].iloc[-1]
@@ -446,7 +464,9 @@ def _add_ret(key: str, ret: pd.Series) -> pd.Series:
     """화면 성적: 전략5 하루 수익에 그 전략이 얹는 몫의 기록을 더한다."""
     if key in dip.KEYS:
         ret = dip.with_dip(ret)
-    return listing.with_listing(ret) if key in listing.KEYS else ret
+    if key in listing.KEYS:
+        ret = listing.with_listing(ret)
+    return chainflow.with_chain(ret) if key in chainflow.KEYS else ret
 
 
 def _d15(ctx, live: bool, key: str = "d15") -> dict:
@@ -501,6 +521,9 @@ def _plans(keys, ctx, guard: bool = True) -> dict:
             if d5 is None:
                 d5 = _d15(ctx, guard and any(k in keys for k in ("d15", *dip.KEYS)))
             p = {**d5, "ret": _add_ret(key, d5["ret"])}
+            if key in chainflow.KEYS and guard and key in keys:      # 전략8: 온체인 몫을 더한 목표(화면 성적만 볼 때는 자료를 받지 않는다)
+                got = chainflow.today(R.index[-1])
+                p = {**chainflow.add(p, got, ALIAS), "chain_bad": got["bad"]}
         elif key in STRATS:
             p = plan(key, R, W, btc)
         else:
@@ -515,7 +538,7 @@ def _plans(keys, ctx, guard: bool = True) -> dict:
         # 주문에 쓰는 비중은 반올림·작은 값 버리기 없이 그대로(화면 표시만 반올림) — 검증 코드도 같은 값을 쓴다
         out[key] = {**info(key), "stats": {k: v for k, v in stats(p["ret"]).items() if k != "last30" or key not in dip.KEYS}, "mix": p.get("mix", {}), "state": p.get("state"),
                     "why": {ALIAS.get(c, c): v for c, v in (p.get("why") or {}).items()},
-                    "gross": round(float(t.abs().sum()), 3),
+                    "gross": round(float(t.abs().sum()), 3), **({"chain_bad": p["chain_bad"]} if p.get("chain_bad") else {}),
                     "weights": {ALIAS.get(c, c): float(v) for c, v in t.items()}}
     up = bool(btc.iloc[-1] > btc.rolling(REGIME_DAYS).mean().iloc[-1])
     return {"asof": f"{R.index[-1]:%Y-%m-%d}", "btc_up": up, "strats": out}

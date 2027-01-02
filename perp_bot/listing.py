@@ -23,7 +23,7 @@ import pandas as pd
 
 log = logging.getLogger(__name__)
 
-KEYS = ("d15_dip_list",)
+KEYS = ("d15_dip_list", "d15_dip_list_chain")
 QUIET_W, LOUD_W, CAP_W = 0.10, 0.05, 0.50
 QUIET, LIQ_MIN, MIN_AGE = 1.6, 1e6, 3
 STOP, DAYS = 1.5, 30

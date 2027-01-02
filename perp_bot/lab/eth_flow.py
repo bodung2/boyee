@@ -1,4 +1,4 @@
-"""이더리움 원본 토큰 전송(AWS 공개 자료)에서 만든 온체인 신호 두 개(docs/STRATEGY_FINDINGS.md 5-24). 봇에는 아직 안 씀.
+"""이더리움 원본 토큰 전송(AWS 공개 자료)에서 만든 온체인 신호 두 개(docs/STRATEGY_FINDINGS.md 5-24). 봇은 fetch()를 쓴다(chainflow.py).
 
     pip install pyarrow
     python -m perp_bot.lab.eth_flow get 2021-01-01 2026-12-31    # 하루 약 74MB(필요한 열만), 이미 받은 날은 건너뜀
@@ -91,6 +91,8 @@ TOKEN = {
     "USDC": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 }
 ZERO = "0x" + "0" * 40
+# 기호만 같은 다른 토큰(MET=Metronome, TON=Tokamak, MON=MON Protocol, XAI=SideShift, TST=The Standard, ZEN=Zenland, BTC=펀드 토큰)
+WRONG = ("MET", "TON", "MON", "XAI", "TST", "ZEN", "BTC", "MOVE")
 
 
 def tokens():
@@ -101,7 +103,7 @@ def tokens():
         s = "1000" + s if "1000" + s in c else s
         if x.startswith("0x") and len(x) == 42 and s in c:
             a.setdefault(s, x)
-    return {v: k for k, v in a.items()}
+    return {v: k for k, v in a.items() if k not in WRONG}
 
 
 class Ranged(io.RawIOBase):
@@ -149,25 +151,36 @@ def summarize(x):
     return n.fillna(0)
 
 
-def day(d):
+def fetch(d, T):
+    """하루치 원본 전송 요약. T: 토큰 주소 → 코인 기호. 줄 묶음마다 걸러서 기억 공간을 적게 쓴다. 자료가 없으면 예외."""
     import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
+    ses, R = requests.Session(), []
+    r = ses.get(f"{BASE}?list-type=2&prefix=v1.0/eth/token_transfers/date={d}", timeout=30)
+    r.raise_for_status()
+    for k in re.findall("<Key>([^<]*)", r.text):
+        f = pq.ParquetFile(Ranged(BASE + k, ses), pre_buffer=True)
+        for i in range(f.num_row_groups):
+            t = f.read_row_group(i, columns=["token_address", "from_address", "to_address", "value"])
+            R.append(t.filter(pc.is_in(t["token_address"], pa.array(list(T)))).to_pandas())
+    if not R:
+        raise ValueError("아직 올라오지 않음")
+    x = pd.concat(R)
+    x["s"], x["value"] = x.token_address.map(T), pd.to_numeric(x.value, errors="coerce")
+    for c in ("from_address", "to_address"):            # 앞에 0을 채운 64자리로 온다
+        x[c] = "0x" + x[c].str[-40:]
+    return summarize(x)
+
+
+def day(d):
     out = RAW / f"{d}.pkl"
     if out.exists():
         return d, "있음"
     try:
-        ses, T, R = requests.Session(), tokens(), []
-        keys = re.findall("<Key>([^<]*)", ses.get(f"{BASE}?list-type=2&prefix=v1.0/eth/token_transfers/date={d}", timeout=30).text)
-        for k in keys:
-            t = pq.ParquetFile(Ranged(BASE + k, ses), pre_buffer=True).read(columns=["token_address", "from_address", "to_address", "value"])
-            R.append(t.filter(pc.is_in(t["token_address"], pa.array(list(T)))).to_pandas())
-        x = pd.concat(R)
-        x["s"], x["value"] = x.token_address.map(T), pd.to_numeric(x.value, errors="coerce")
-        for c in ("from_address", "to_address"):            # 앞에 0을 채운 64자리로 온다
-            x[c] = "0x" + x[c].str[-40:]
-        summarize(x).to_pickle(out)
-        return d, len(x)
+        n = fetch(d, tokens())
+        n.to_pickle(out)
+        return d, int(n.tx.sum())
     except Exception as e:                                   # 원본이 빈 날(2025-09-30)은 건너뜀
         return d, f"실패: {str(e)[:80]}"
 
@@ -204,7 +217,7 @@ def dollar(U, n=7, look=365):
 
 def usage(U, ok, a=7, b=30):
     """코인별 쓰임 증가 순위(0~1)."""
-    ad = (U("snd") + U("rcv")).drop(columns=["USDT", "USDC", "ETH", "MATIC", "POL"], errors="ignore")
+    ad = (U("snd") + U("rcv")).drop(columns=["USDT", "USDC", "ETH", "MATIC", "POL"], errors="ignore").drop(columns=list(WRONG), errors="ignore")
     parts = [O.grow(O.chain_panel()["dex"], a, b), O.grow(ad, a, b).where(ad.rolling(30).mean() > 50)]
     return pd.concat([x.reindex(ok.index).reindex(columns=ok.columns).where(ok).rank(axis=1, pct=True) for x in parts]).groupby(level=0).mean()
 
