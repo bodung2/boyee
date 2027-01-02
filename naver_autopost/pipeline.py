@@ -237,6 +237,25 @@ def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
     return post
 
 
+def _duplicate_check(cfg: Config, post_path: Path, today: str) -> str:
+    """최근 dedupe_days일 안에 자동 발행한 글과 사실상 같은 주제면 거절 사유. 아니면 빈 문자열."""
+    if not cfg.profile.dedupe_days:
+        return ""
+    from . import dedupe
+    try:
+        post = json.loads(post_path.read_text(encoding="utf-8"))
+        found = dedupe.recent_duplicate(post, history.load(cfg.history_file), today, cfg.profile.dedupe_days)
+    except Exception as e:  # noqa: BLE001 - 검사 문제로 글쓰기가 멈추면 안 된다
+        log.warning("주제 중복 확인 실패(통과로 봅니다): %s", e)
+        return ""
+    if not found:
+        return ""
+    score, e = found
+    return (f"최근 {cfg.profile.dedupe_days}일 안에 사실상 같은 주제의 글이 있습니다: {e.get('date')} 「{e.get('title')}」"
+            f"(유사도 {score:.2f}). 같은 주제를 다시 쓰면 두 글이 검색에서 서로 경쟁하고 다시 쓴 글이 덜 읽힌다. "
+            "HISTORY_FILE의 최근 60일 주제와 겹치지 않는 다른 주제를 골라 새로 써라.")
+
+
 def _lab_check(cfg: Config, post_path: Path) -> str:
     """성장 실험실 무덤(해 봤는데 안 된 주제)에 있는 주제면 거절 사유. 실험실 대상이 아니면 빈 문자열."""
     try:
@@ -288,6 +307,9 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         except generate.NoPostError as e:
             raise Rejected(f"{e}. 직전 주제는 원문을 확인하지 못했을 수 있으니 원문을 열 수 있는 다른 주제를 골라 "
                            "질문하지 말고 끝까지 써라.") from e
+        dup_problem = _duplicate_check(cfg, post_path, today)
+        if dup_problem:
+            raise Rejected(dup_problem)
         lab_problem = _lab_check(cfg, post_path)
         if lab_problem:
             raise Rejected(lab_problem)
