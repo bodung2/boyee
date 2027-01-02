@@ -14,6 +14,12 @@ LEGACY = "F1"                     # 형식을 기록하기 전(2027-01-02까지)
 NO_CARD = ("F1", "F3")            # 맨 앞 3줄 요약·핵심 표가 이미 요약이라 요약 카드를 또 넣지 않는다
 MAX_PARA_CHARS = 160              # 휴대폰에서 7~8줄. 이보다 긴 문단은 문장 경계에서 나눈다
 
+LABELS = {"F1": "절차 정리", "F2": "질문 하나 깊게", "F3": "표로 한눈에", "F4": "장면으로 읽기"}
+MAX_IN_ROW = 2                    # 같은 형식은 연달아 2편까지
+TITLE_LOOKBACK = 3
+
+_QUESTION_TITLE = re.compile(r"\?\s*[|/]")
+_SUMMARY_END = re.compile(r"정리\s*$")
 _LIST = re.compile(r"<(?:ol|ul)\b", re.I)
 _H2 = re.compile(r"<h2\b", re.I)
 _TABLE = re.compile(r"<table\b", re.I)
@@ -32,6 +38,25 @@ def recent(entries: list[dict], today: str, count: int = 7) -> list[tuple[str, s
     autos = [e for e in entries if e.get("source") == "autopost" and str(e.get("date", "")) < today]
     autos.sort(key=lambda e: str(e.get("date", "")), reverse=True)
     return [(str(e["date"]), e.get("format") or LEGACY) for e in autos[:count]]
+
+
+def repeats(post: dict, entries: list[dict], today: str) -> list[str]:
+    """최근 글과 틀이 또 같은지: 같은 형식 3편 연속, 제목 꼴 반복. 한 번 고치게 할 뿐 이것 때문에 글을 버리지는 않는다.
+    (2026-09-29~2027-01-01 자동 글 70편 중 69편의 제목이 '질문? | 부연' 꼴이었다)"""
+    autos = [e for e in entries if e.get("source") == "autopost" and str(e.get("date", "")) < today]
+    autos.sort(key=lambda e: str(e.get("date", "")), reverse=True)
+    out, fmt = [], post.get("format")
+    last = [e.get("format") for e in autos[:MAX_IN_ROW]]       # 형식 기록이 없는 옛 글은 세지 않는다
+    if last == [fmt] * MAX_IN_ROW:
+        out.append(f"{fmt}({LABELS.get(fmt, '')})을 {MAX_IN_ROW}편 연달아 썼습니다. 내용은 그대로 두고 두 번째로 잘 맞는 형식의 뼈대로 "
+                   "다시 짜고 format도 고치세요")
+    title = str(post.get("title") or "")
+    recent_titles = [str(e.get("title") or "") for e in autos[:TITLE_LOOKBACK]]
+    if len(recent_titles) == TITLE_LOOKBACK and all(_QUESTION_TITLE.search(t) for t in [title, *recent_titles]):
+        out.append(f"최근 {TITLE_LOOKBACK}편의 제목이 모두 '질문? | 부연' 꼴입니다. 글 형식에 맞는 다른 제목 꼴로 바꾸세요")
+    if _SUMMARY_END.search(title) and any(_SUMMARY_END.search(t) for t in recent_titles):
+        out.append(f"최근 {TITLE_LOOKBACK}편에 이어 제목이 또 '정리'로 끝납니다. 독자가 얻는 것을 구체적으로 쓰세요")
+    return ["글 틀 반복: " + e for e in out]
 
 
 def infer(post: dict) -> str:
