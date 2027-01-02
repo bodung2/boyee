@@ -43,3 +43,6 @@ data/remote_requests_done.json
 
 # 무료 활동지: 원화 보관함·드라이브 파일 기록(집 PC에만, 그림이 쌓여 계속 다시 씀)
 data/worksheets/
+
+# 사진 창고: 직접 찍은 사진(절대 올리지 않는다)
+photo_store/

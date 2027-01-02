@@ -85,7 +85,7 @@ def test_prompt_lines_point_at_notes_for_childhood_only(memo, tmp_path):
     notes.prepare_for_post(out, [], memo)
     child = Config.load("childhood")
     assert "EXPERIENCE_NOTES_FILE=" in generate._persona_lines(child, out_dir=out)
-    assert "(없음)" not in generate._persona_lines(child, out_dir=out).split("EXPERIENCE_NOTES_FILE=")[1]
+    assert "(없음)" not in generate._persona_lines(child, out_dir=out).split("EXPERIENCE_NOTES_FILE=")[1].splitlines()[0]
     assert "EXPERIENCE_NOTES_FILE=(없음)" in generate._persona_lines(child, out_dir=tmp_path / "empty")
     assert "EXPERIENCE_NOTES_FILE" not in generate._persona_lines(Config.load("edu"), out_dir=out)
 

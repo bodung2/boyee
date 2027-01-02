@@ -12,6 +12,7 @@
 
 ## 그 밖에
 - 비밀 정보(`secrets/`, `.env`, `persona/`, 페르소나 답변 파일)는 절대 커밋하지 않는다.
+- 직접 찍은 사진(`photo_store/`, `places_inbox/`)도 절대 커밋하지 않는다. 사진 창고에서는 주인이 `3_글에_쓰기`로 옮긴 사진만 글에 쓴다.
 - 새 예약 작업용 `.bat`을 만들면 기존 `scripts/run_*.bat`처럼 전체를 `( ... exit /b )` 한 블록으로 감싸고
   본 작업 전에 `scripts\self_update.py`를 부른다.
 - 새 예약 작업은 `scripts/setup_all_schedules.ps1`의 `$Schedule` 표에 넣는다(퀘스트 보드가 이 표로 목록을 만든다).
