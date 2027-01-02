@@ -152,6 +152,8 @@ def _persona_lines(cfg: Config, recent: bool = True, out_dir: Path | None = None
     if cfg.profile.formats and recent:
         from . import formats, history
         past = formats.recent(history.load(cfg.history_file), datetime.now(KST).strftime("%Y-%m-%d"))
+        voice = formats.write_recent_voice(cfg.output_dir, [d for d, _ in past], out_dir) if out_dir else None
+        notes_line += f"RECENT_VOICE_FILE={_rel(voice) if voice else '(없음)'}\n"
         notes_line += f"RECENT_FORMATS={', '.join(f'{d[5:]} {f}' for d, f in past) or '(없음)'}\n"
     if cfg.profile.experience_notes and out_dir is not None:
         f = out_dir / "experience_notes.json"
