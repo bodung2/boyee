@@ -229,6 +229,14 @@ def _views_brief(cfg: Config, out_dir: Path, today: str) -> str:
         return ""
 
 
+def _structure_lines(cfg: Config, today: str) -> str:
+    """오늘 쓸 수 있는 글 구조와 최근 글의 구조(구조를 돌려 쓰는 프로필만)."""
+    if not cfg.profile.structures:
+        return ""
+    from . import history, structures
+    return structures.prompt_lines(history.load(cfg.history_file), today)
+
+
 def write_post(cfg: Config, out_dir: Path, today: str, feedback: str = "") -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     market = _market_brief(cfg, out_dir, today) + _views_brief(cfg, out_dir, today)
@@ -238,7 +246,7 @@ def write_post(cfg: Config, out_dir: Path, today: str, feedback: str = "") -> Pa
         f"TODAY={today}\nOUTPUT_DIR={_rel(out_dir)}\nHISTORY_FILE={_rel(cfg.history_file)}\n"
         f"RELATED_HISTORY_FILES={','.join(str(_rel(p)) for p in related) or '(없음)'}\n"
         f"ILLUSTRATIONS={cfg.illustration_count if cfg.profile.illustrations else 0}\n"
-        f"{market}{_persona_lines(cfg)}\n"
+        f"{market}{_structure_lines(cfg, today)}{_persona_lines(cfg)}\n"
         f"스킬 지침대로 오늘의 {cfg.profile.label} 정보성 글 1편을 완성해 OUTPUT_DIR/post.json에 저장하라. "
         "사람 검토 없이 자동 발행되므로 사실 정확성이 최우선이다. 질문하지 말고 끝까지 진행하라. "
         "고른 주제의 원문(보도자료·PDF 등)을 열 수 없으면 사람에게 묻지 말고, 원문을 확인할 수 있는 다른 주제로 바꿔 끝까지 써라."
@@ -313,7 +321,9 @@ def repair_post(cfg: Config, out_dir: Path, errors: list[str]) -> None:
         "OUTPUT_DIR/post.json은 이미 다 쓴 글인데 발행 전 구조 검사에서 아래 문제로 떨어졌다. "
         "새 글을 쓰지 말고 주제·제목·본문 내용은 그대로 둔 채 아래 문제만 고쳐 같은 post.json에 저장하라. "
         "출처가 부족하면 글을 쓰며 실제로 확인한 자료와, 지금 웹에서 새로 열어 본문을 확인한 공식 자료로 sources를 채워라. "
-        "열어 보지 않은 출처나 주소를 지어내지 마라. 질문하지 말고 끝까지 진행하라.\n- " + "\n- ".join(errors)
+        "열어 보지 않은 출처나 주소를 지어내지 마라. "
+        "'글 구조:'로 시작하는 문제는 예외로, 사실·출처는 그대로 두고 챕터 순서·소제목·도입·제목을 바꿔도 된다. "
+        "질문하지 말고 끝까지 진행하라.\n- " + "\n- ".join(errors)
     )
     _run_claude(cfg, prompt + FILE_RULES, out_dir / "claude_repair.log")
 

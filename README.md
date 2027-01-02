@@ -109,6 +109,7 @@ notepad .env        # NAVER_BLOG_ID, NAVER_CATEGORY_CHILDHOOD 입력
 - 나노바나나 프롬프트를 사람이 옮기는 대신 **ChatGPT 이미지(Codex)로 일러스트를 직접 생성**해 본문에 넣습니다. `.env`의 `IMAGE_BACKEND=gemini`로 Gemini API로도 바꿀 수 있습니다.
 - E(홈러닝) 레인에서 활동지 파일 배포나 다운로드 약속은 하지 않습니다. 파일 배포는 edu-freebie-distribution 몫입니다.
 - 판매·구매 링크는 발행 단계에서 코드로 한 번 더 차단합니다.
+- 글 구조 4가지(2027-01-02부터): 독자가 왜 검색했는지에 따라 `answer` 바로답형, `worry` 걱정 상담형, `flow` 순서 따라가기형, `myth` 통념 확인형 중 하나로 씁니다. 같은 구조는 3편 연속, 최근 6편 중 4편째가 되지 않게 코드가 막고(`naver_autopost/structures.py`), 모양이 어긋나면 한 번 고친 뒤 발행합니다. 구조별 조회수는 `lab_export_childhood.md`의 '글 구조별' 표에서 봅니다.
 
 ## 교육 블로그 (두 번째 네이버 계정)
 

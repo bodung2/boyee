@@ -843,8 +843,9 @@ def test_no_post_written_retries_with_another_topic(cfg, monkeypatch):
 
 
 def test_missing_card_marker_is_placed_not_rejected(cfg, monkeypatch):
-    post = child_post()
-    post["body_html"] = post["body_html"].replace("<p>[[IMAGE:card]]</p>", "")
+    text = "<p>" + "설명 문장입니다. " * 60 + "</p>"
+    post = child_post(structure="worry", body_html="<p>숫자를 자꾸 건너뛰어요.</p>" + "".join(
+        f"<h2>{h}</h2>{text}" for h in ("왜 그럴까요?", "집에서 볼 장면", "이번 주에 해 볼 것")))
     out = cfg.output_dir / "d"
     monkeypatch.setattr(generate, "write_post", _fake_write(post))
     monkeypatch.setattr(generate, "repair_post", lambda *a: pytest.fail("no repair needed"))

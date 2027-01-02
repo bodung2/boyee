@@ -13,7 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import (codex_image, content, gemini_client, generate, history, images, infographic, notify,
-               openai_client, persona, places, social, source_shot)
+               openai_client, persona, places, social, source_shot, structures)
 from .config import Config
 from .errors import ExternalAccountError
 
@@ -221,16 +221,40 @@ def _load_fixed(post_path: Path, card: bool = True) -> dict:
     return post
 
 
-def _fix_structure(cfg: Config, out_dir: Path, post_path: Path) -> dict:
+def _fix_structure(cfg: Config, out_dir: Path, post_path: Path, today: str) -> dict:
     """구조 검사. 떨어지면 글을 버리기 전에 같은 글을 한 번 고치게 한다(출처 부족 같은 형식 문제로 주제를 날리지 않게)."""
     post = _load_fixed(post_path, cfg.profile.summary_card)
     errors = content.validate(post, cfg.profile)
-    if not errors:
+    entries = history.load(cfg.history_file) if cfg.profile.structures else []
+    ok = structures.allowed(entries, today)
+
+    def form_problems(p: dict) -> list[str]:      # 글 구조·제목 틀: 고쳐 보되, 이것 때문에 글을 버리지는 않는다
+        return structures.check_shape(p, ok) + structures.check_title(p, entries, today) if cfg.profile.structures else []
+    form = form_problems(post)
+    if not errors and not form:
         return post
-    log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors))
-    generate.repair_post(cfg, out_dir, errors)
-    post = _load_fixed(post_path, cfg.profile.summary_card)
-    errors = content.validate(post, cfg.profile)
+    log.warning("구조 검증 실패 → 같은 글을 고칩니다:\n- %s", "\n- ".join(errors + form))
+    before = None if errors else post
+    try:
+        generate.repair_post(cfg, out_dir, errors + form)
+        post = _load_fixed(post_path, cfg.profile.summary_card)
+        errors = content.validate(post, cfg.profile)
+    except generate.ClaudeLimitError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if before is None:
+            raise
+        log.warning("글 구조를 고치다 실패했습니다: %s", e)
+        post = before
+    if errors and before is not None:             # 전개만 고치려다 멀쩡한 글을 망가뜨렸으면 되돌린다
+        log.warning("글 구조를 고친 글이 검증에 떨어져 고치기 전 글을 씁니다:\n- %s", "\n- ".join(errors))
+        post, errors = before, []
+    if cfg.profile.structures and not errors:
+        if form := form_problems(post):
+            log.warning("글 구조가 다 맞지 않지만 발행합니다:\n- %s", "\n- ".join(form))
+        if structures.check_shape(post, ok):
+            post["structure"] = structures.MIXED
+        _save_json(post_path, post)
     if errors:
         raise Rejected("구조 검증 실패:\n- " + "\n- ".join(errors))
     log.info("고친 글이 구조 검증을 통과했습니다")
@@ -313,7 +337,7 @@ def _attempt(cfg: Config, today: str, out_dir: Path, feedback: str, resume: bool
         lab_problem = _lab_check(cfg, post_path)
         if lab_problem:
             raise Rejected(lab_problem)
-        post = _fix_structure(cfg, out_dir, post_path)
+        post = _fix_structure(cfg, out_dir, post_path, today)
         _mark(out_dir, written=True)
     else:
         log.info("이미 쓴 글을 이어서 처리합니다: %s", _load_post(post_path)["title"])
@@ -795,6 +819,8 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
             if post.get("image_arm"):
                 cat_note += "\n🧪 이미지 실험: " + ("공식 자료 화면" if post["image_arm"] == "shot" else "AI 그림") \
                     + (f"\n{shot_note}" if shot_note else "")
+            if cfg.profile.structures:
+                cat_note += f"\n🧩 글 구조: {structures.LABELS.get(post.get('structure'), '섞임(비교에서 제외)')}"
             if post.get("_attached") is False:
                 cat_note += ("\n⚠️ PDF 첨부가 안 돼 드라이브 주소로 대신 넣었습니다" if post.get("worksheet_pdf_url")
                              else "\n⚠️ PDF 첨부가 안 됐습니다. 글에 직접 첨부해 주세요(로그·attach-failed 화면 확인)")
@@ -807,6 +833,7 @@ def run(cfg: Config, dry_run: bool = False, force: bool = False, day: str | None
                 "lane": post.get("lane", ""), "cluster": post.get("cluster", ""), "domain": post.get("domain"),
                 "tags": post.get("tags", []), "source": "autopost",
                 "persona_used": persona.clean_used(post.get("persona_used"), persona.load()),
+                **({"structure": post["structure"]} if cfg.profile.structures and post.get("structure") else {}),
                 **({"image_arm": post["image_arm"]} if post.get("image_arm") else {}),
                 **({"place_folder": place.name, "place_key": place.key} if place else {}),
                 **_lab_fields(post),
