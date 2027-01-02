@@ -57,6 +57,20 @@ def build(blog: str, cfg: LabConfig, today: str) -> str:
         lines.append(f"| {g} | {len(ps)} | {median(v1) if v1 else '-'} | {low}/{len(v1)} | "
                      f"{sum(p['views_now'] or 0 for p in ps)} |")
 
+    # 글 형식(F1~F4, naver_autopost/formats.py)별. 조회수는 제목·검색 영향이 커서 형식 판단에는 참고만 한다
+    by_format: dict[str, list[dict]] = {}
+    for e in entries:
+        p = by_key.get(post_key(e["url"])) if e.get("format") else None
+        if p:
+            by_format.setdefault(str(e["format"]), []).append(p)
+    if by_format:
+        lines += ["", "## 글 형식별 (참고: 조회수는 제목·검색 영향이 큼)", "",
+                  "| 형식 | 글 | v1 중간값 | views_now 합 |", "|---|---|---|---|"]
+        for f in sorted(by_format):
+            v1 = [p["v1"] for p in by_format[f] if isinstance(p.get("v1"), int)]
+            lines.append(f"| {f} | {len(by_format[f])} | {median(v1) if v1 else '-'} ({len(v1)}편) | "
+                         f"{sum(p['views_now'] or 0 for p in by_format[f])} |")
+
     # 이미지 비교 실험(naver_autopost/source_shot.py): 공식 자료 화면(shot) vs AI 그림(ai)
     # 같은 블로그의 다른 묶음(교직 꿀팁)은 그 묶음 이력에만 image_arm이 있다 → 주소로 모은다
     arm_rows = {p["key"]: (str(e["image_arm"]), p) for e in entries if e.get("image_arm")

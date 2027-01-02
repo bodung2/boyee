@@ -149,9 +149,13 @@ def _persona_lines(cfg: Config, recent: bool = True, out_dir: Path | None = None
     """페르소나 파일 위치(없으면 '(없음)')와 최근 자동 글에서 쓴 에피소드 번호.
     경험 메모를 쓰는 블로그면 OUTPUT_DIR/experience_notes.json(아직 안 쓴 메모) 위치도 알린다."""
     notes_line = ""
+    if cfg.profile.formats and recent:
+        from . import formats, history
+        past = formats.recent(history.load(cfg.history_file), datetime.now(KST).strftime("%Y-%m-%d"))
+        notes_line += f"RECENT_FORMATS={', '.join(f'{d[5:]} {f}' for d, f in past) or '(없음)'}\n"
     if cfg.profile.experience_notes and out_dir is not None:
         f = out_dir / "experience_notes.json"
-        notes_line = f"EXPERIENCE_NOTES_FILE={_rel(f) if f.exists() else '(없음)'}\n"
+        notes_line += f"EXPERIENCE_NOTES_FILE={_rel(f) if f.exists() else '(없음)'}\n"
     p = persona.path()
     if not cfg.profile.use_persona or not p.exists():
         return "PERSONA_FILE=(없음)\n" + notes_line
@@ -224,7 +228,8 @@ def _views_brief(cfg: Config, out_dir: Path, today: str) -> str:
                   if (pub + _td(days=VIEW_AGE)) < d0 and all(d in fetched for d in days) else None)
             rows.append({"date": pub.isoformat(), "title": e.get("title", ""), "lane": e.get("lane", ""),
                          "cluster": e.get("cluster", ""), f"views_{VIEW_AGE}d": v7,
-                         "views_total": sum(int(v) for v in by_day.values())})
+                         "views_total": sum(int(v) for v in by_day.values()),
+                         **({"format": e["format"]} if e.get("format") else {})})
         path = out_dir / "views.json"
         path.write_text(json.dumps(sorted(rows, key=lambda r: r["date"], reverse=True)[:80], ensure_ascii=False,
                                    indent=1), encoding="utf-8")
