@@ -87,3 +87,26 @@ def test_recent_formats_are_given_to_the_writer(tmp_path, monkeypatch):
     assert formats.recent(json.loads(cfg.history_file.read_text()), "2027-01-03") == [("2027-01-02", "F3"), ("2026-12-31", "F1")]
     assert "RECENT_FORMATS=" in generate._persona_lines(cfg, out_dir=tmp_path)
     assert "RECENT_FORMATS" not in generate._persona_lines(Config.load("edu"), out_dir=tmp_path)
+
+
+def test_short_complete_post_is_not_rejected():
+    short = BODY["F2"].replace(FILL, "<p>" + "기준을 설명하는 문장입니다. " * 45 + "</p>")
+    p = post("F2", short)
+    n = len(content.html_to_text(content.IMAGE_MARKER.sub("", p["body_html"])))
+    assert 1200 <= n < 1500                                          # 시험에서 나온 CCTV 글(1,436자)과 같은 길이
+    assert content.validate(p, CHILD) == []
+    assert content.validate(p, CHILD, after_factcheck=True) == []
+    assert any("짧습니다" in e for e in content.validate(make_post(body_html=short), profiles.get("edu"), after_factcheck=True))
+
+
+def test_recent_voice_shows_what_to_avoid(tmp_path):
+    (tmp_path / "2027-01-02").mkdir()
+    body = BODY["F2"].replace("<p>답</p>", "<p>답</p><p>기준은 3명이에요. 저는 보조교사부터 보겠습니다.</p>", 1)
+    (tmp_path / "2027-01-02" / "post.json").write_text(json.dumps(post("F2", body), ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "new"
+    out.mkdir()
+    f = formats.write_recent_voice(tmp_path, ["2027-01-02", "2027-01-01"], out)
+    row, = json.loads(f.read_text(encoding="utf-8"))
+    assert row["opening"] == ["순간", "답"] and row["first_person"] == ["저는 보조교사부터 보겠습니다."]
+    assert row["headings"][0] == "왜 그럴까요?" and row["oneline"] == "기억할 것 하나."
+    assert formats.write_recent_voice(tmp_path, ["2026-01-01"], out) is None

@@ -5,7 +5,9 @@ F1 절차 정리(맨 앞 3줄 요약) / F2 질문 하나 깊게 / F3 표로 한�
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 FORMATS = ("F1", "F2", "F3", "F4")
 LEGACY = "F1"                     # 형식을 기록하기 전(2027-01-02까지) 글은 모두 3줄 요약 + 번호 챕터였다
@@ -107,3 +109,37 @@ def split_long_paragraphs(body_html: str, limit: int = MAX_PARA_CHARS) -> tuple[
         count += 1
         return "".join(f"<p>{c}</p>" for c in chunks)
     return _P.sub(fix, body_html), count
+
+
+_FIRST_PERSON = re.compile(r"(?:^|\s)(?:저는|저도|제가|저라면|저희|제 생각)")
+
+
+def voice_of(post: dict) -> dict:
+    """앞 글과 여는 말·판단 말투·맺는 말이 겹치지 않게 보여 줄 것만 뽑는다."""
+    from .content import html_to_text
+    body = post.get("body_html", "")
+    head = body[:m.start()] if (m := _H2.search(body)) else body
+    oneline = re.search(r'data-block="oneline"[^>]*>(.*?)</div>', body, re.S)
+    return {
+        "title": post.get("title", ""), "format": post.get("format") or LEGACY,
+        "opening": [t for p in _P.findall(head) if (t := html_to_text(p)) and "[[IMAGE" not in t][:2],
+        "headings": [html_to_text(h) for h in re.findall(r"<h2\b[^>]*>(.*?)</h2>", body, re.S)],
+        "first_person": [s for p in _P.findall(body) for s in _SENTENCE.split(html_to_text(p)) if _FIRST_PERSON.search(s)][:6],
+        "oneline": html_to_text(oneline.group(1)) if oneline else "",
+    }
+
+
+def write_recent_voice(output_dir: Path, dates: list[str], out_dir: Path, count: int = 4) -> Path | None:
+    """최근 글(날짜 폴더에 남은 post.json) count편의 말투를 recent_voice.json으로 둔다. 없으면 None."""
+    rows = []
+    for d in dates[:count]:
+        try:
+            rows.append({"date": d, **voice_of(json.loads((output_dir / d / "post.json").read_text(encoding="utf-8")))})
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    if not rows:
+        return None
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "recent_voice.json"
+    path.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    return path

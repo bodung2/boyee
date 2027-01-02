@@ -87,7 +87,7 @@ PROFILES: dict[str, Profile] = {
             "모든 선택에는 장단점", "정리해 봅니다",       # 글마다 되풀이되던 틀 문구(2027-01 중간정산)
         ),
         experience_notes=True,   # 정보글에 사람 냄새: 주인이 적은 진짜 경험만 골라 쓴다(2027-01 중간정산)
-        formats=True,
+        formats=True, min_body_chars=1200,    # 질문에 답하고 끝내는 짧은 글을 분량 때문에 버리지 않는다
         dedupe_days=60,     # 11~12월에 같은 주제를 3~4주 만에 다시 쓴 일이 네 번(다시 쓴 글이 덜 읽힘)
         neighbor_tab="유아 이웃 후보",
         neighbor_keywords=("누리과정", "유아 발달", "유치원 놀이", "초등 입학 준비", "한글 떼기",

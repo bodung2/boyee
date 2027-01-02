@@ -237,6 +237,8 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
             errors.append(f"금지 표현이 있습니다: '{phrase}'")
     min_body = (min(profile.min_body_chars, MIN_BODY_CHARS) if after_factcheck else profile.min_body_chars) \
         if profile else MIN_BODY_CHARS
+    if profile and after_factcheck and profile.formats:      # 더 짧은 글을 허용하는 블로그는 검수에서 조금 줄어든 것까지 받아 준다
+        min_body = min(min_body, max(profile.min_body_chars - 200, 800))
     if len(text) < min_body:
         errors.append(f"본문이 너무 짧습니다({len(text)}자 < {min_body}자)")
 
