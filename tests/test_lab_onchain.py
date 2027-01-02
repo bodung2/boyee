@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 
+from perp_bot.lab import eth_flow as E
 from perp_bot.lab import onchain as O
 
 
@@ -38,3 +39,21 @@ def test_rank_is_rolling_and_growth_ignores_zero_volume():
     v = pd.DataFrame({"A": np.r_[np.zeros(60), np.ones(60) * 100]})
     g = O.grow(v, 7, 30)["A"]
     assert g[:60].isna().all() and abs(g.iloc[-1]) < 1e-9
+
+
+def test_exchange_flow_ignores_transfers_between_exchanges():
+    w = list(E.WALLET)
+    other = next(a for a in w if E.WALLET[a] != E.WALLET[w[0]])
+    x = pd.DataFrame([("USDC", "0xme", w[0], 10.0), ("USDC", w[0], "0xyou", 4.0), ("USDC", w[0], other, 99.0), ("USDC", E.ZERO, "0xme", 7.0)],
+                     columns=["s", "from_address", "to_address", "value"])
+    n = E.summarize(x).loc["USDC"]
+    assert (n.in_sum, n.out_sum, n.mint, n.burn, n.tx) == (10, 4, 7, 0, 4)
+
+
+def test_dollar_signal_uses_only_past():
+    g = np.random.default_rng(0)
+    ix = pd.date_range("2024-01-01", periods=600, tz="UTC")
+    D = {k: pd.DataFrame(g.random((600, 2)) * 1e6, ix, ["USDT", "USDC"]) for k in ("in_sum", "out_sum", "mint", "burn")}
+    D2 = {k: pd.concat([v[:500], v[500:] * (50 if k == "mint" else .1)]) for k, v in D.items()}
+    a, b = E.dollar(D.get), E.dollar(D2.get)
+    assert a[:500].equals(b[:500]) and not a[500:].equals(b[500:]) and a[400:].between(0, 1).all()
