@@ -15,7 +15,7 @@ from naver_autopost import history
 
 from . import scoring, store
 from .stats import post_key
-from .config import BLOGS, LabConfig
+from .config import BLOGS, SUB_BLOGS, LabConfig
 
 RAW_KEYS = ("referer", "inflow", "search", "keyword", "visit", "path")   # 유입 경로·검색어로 보이는 응답
 RAW_MAX_CHARS = 60000
@@ -56,6 +56,32 @@ def build(blog: str, cfg: LabConfig, today: str) -> str:
         low = sum(1 for v in v1 if v <= 2)
         lines.append(f"| {g} | {len(ps)} | {median(v1) if v1 else '-'} | {low}/{len(v1)} | "
                      f"{sum(p['views_now'] or 0 for p in ps)} |")
+
+    # 이미지 비교 실험(naver_autopost/source_shot.py): 공식 자료 화면(shot) vs AI 그림(ai)
+    # 같은 블로그의 다른 묶음(교직 꿀팁)은 그 묶음 이력에만 image_arm이 있다 → 주소로 모은다
+    arm_rows = {p["key"]: (str(e["image_arm"]), p) for e in entries if e.get("image_arm")
+                for p in [by_key.get(post_key(e["url"]))] if p}
+    for sub, fname in SUB_BLOGS.get(blog, {}).items():
+        sub_entries = [e for e in history.load(cfg.history_dir / fname) if e.get("url") and e.get("image_arm")]
+        if not sub_entries:
+            continue
+        sub_daily = store.load_daily(cfg, sub)
+        use = sub_daily if sub_daily.get("fetched") else daily
+        for e in sub_entries:
+            for p in scoring.post_table(blog, [e], rows, today, {}, use):     # 날짜가 없는 글은 빠진다
+                arm_rows[p["key"]] = (str(e["image_arm"]), p)
+    arms: dict[str, list[dict]] = {}
+    for arm, p in arm_rows.values():
+        arms.setdefault(arm, []).append(p)
+    if arms:
+        lines += ["", "## 이미지 실험 (공식 자료 화면 vs AI 그림)", "",
+                  "| 갈래 | 글 | v1 중간값 | v2 중간값 | views_now 합 |", "|---|---|---|---|---|"]
+        for arm in sorted(arms):
+            ps = arms[arm]
+            v1 = [p["v1"] for p in ps if isinstance(p.get("v1"), int)]
+            v2 = [p["v2"] for p in ps if isinstance(p.get("v2"), int)]
+            lines.append(f"| {arm} | {len(ps)} | {median(v1) if v1 else '-'} ({len(v1)}편) | "
+                         f"{median(v2) if v2 else '-'} ({len(v2)}편) | {sum(p['views_now'] or 0 for p in ps)} |")
 
     lines += ["", "## 글별", "",
               "| 발행일 | 갈래 | 카테고리 | 주제 | 제목 | v1 | v2 | views_now | 최고 검색 순위 |",

@@ -214,7 +214,8 @@ def validate(post: dict, profile: Profile | None = None, after_factcheck: bool =
         illust_names |= {ATTACH_NAME}
         if markers.count(ATTACH_NAME) != 1:
             errors.append(f"PDF 첨부 자리([[IMAGE:{ATTACH_NAME}]])는 정확히 1번이어야 합니다(현재 {markers.count(ATTACH_NAME)}번)")
-    unknown = sorted(set(markers) - {"card", "infographic"} - illust_names)  # 인포그래픽은 발행 직전에 넣는다
+    # 인포그래픽·공식 자료 화면(이미지 실험)은 팩트체크 뒤 발행 직전에 넣는다
+    unknown = sorted(set(markers) - {"card", "infographic", "source_shot"} - illust_names)
     if unknown:
         errors.append(f"알 수 없는 이미지 표시: {unknown}")
     dupes = sorted({m for m in markers if markers.count(m) > 1})
