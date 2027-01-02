@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import dip, hl, listing, live, multi, paper
+from . import chainflow, dip, hl, listing, live, multi, paper
 from .config import BotConfig
 
 log = logging.getLogger(__name__)
@@ -575,6 +575,8 @@ def live_tick(st: dict, broker, notify=None, ctx=None, sim_mids=None) -> None:
     """전략 운용: 전략 가치·손절선(매번), 잔고 하한(매번), 하루 한 번 다시 맞추기. 모의 운용도 같이.
     실패해도 관리자는 계속 돈다."""
     plans = None
+    if any(k in chainflow.KEYS for k in [*live.sim_keys(), *(live.load_state().get("cfg") or {} if broker is not None else {})]):
+        chainflow.start(live.now())                  # 전략8: 온체인 전송 기록은 뒤에서 미리 받아 둔다
     if broker is not None:
         try:
             with state_lock():

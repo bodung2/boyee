@@ -1289,12 +1289,16 @@ def rebalance(st: dict, b, ctl: dict, ctx=None, force: bool = False, plans: dict
             bk = st["book"][k] = {"val": a, "start": a, "peak": a, "hold": {}, "off": None,
                                   "since": now().isoformat(timespec="seconds")}
             prev = next((o for x, o in st["book"].items() if x not in st["cfg"] and x in dip.KEYS and not o.get("off")), None)
-            if prev and k in dip.KEYS:                # 전략6 ↔ 7 바꾸기: 들고 있던 되돌림 몫(진입가·만기)을 이어받는다
+            if prev and k in dip.KEYS:                # 전략6 ↔ 7 ↔ 8 바꾸기: 들고 있던 되돌림·상장 숏 몫(진입가·만기)을 이어받는다
                 bk["dip"], bk["dip_hour"] = copy.deepcopy(prev.get("dip") or {}), prev.get("dip_hour")
+                if k in listing.KEYS and "lst" in prev:
+                    bk.update({x: copy.deepcopy(prev[x]) for x in ("lst", "lst_seen", "lst_hour", "lst_btc") if x in prev})
         bk.pop("cut", None)
         if bk.get("off"):
             want[k] = {}
             continue
+        for x in (plans["strats"].get(k) or {}).get("chain_bad") or []:
+            note(st, f"[온체인] 오늘은 일부 자료 없이 맞춤 — {x}")
         cap = cfg.get("coin_cap")
         tgt = {}
         for c, x in ((plans["strats"].get(k) or {}).get("weights") or {}).items():
