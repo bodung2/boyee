@@ -68,21 +68,20 @@ def test_edu_blog_rejects_early_childhood_topics():
     assert not [e for e in content.validate(baby, child) if "블로그 주제" in e]
 
 
-def test_edu_daily_skips_lane_b_and_series_requires_strict_sources():
-    """교육 매일 글은 A·C·D·E만, 교직 실무(B)는 '저경력 교사 필수' 시리즈로만 — 시리즈는 1차 출처 기준이 더 높다."""
+def test_edu_daily_skips_lane_b_and_tips_require_strict_sources():
+    """교육 매일 글은 A·C·D·E만, 교직 실무(B)는 '교직 꿀팁' 매일 글이 쓴다 — 교직 꿀팁은 1차 출처 기준이 더 높다."""
     from naver_autopost import profiles
-    edu, series = profiles.get("edu"), profiles.get("edu_series")
+    edu, tips = profiles.get("edu"), profiles.get("edu_series")
     post = content.normalize(make_post())
     b_daily = {**post, "lane": "B"}
-    assert any("시리즈" in e for e in content.validate(b_daily, edu))
+    assert any("교직 꿀팁" in e for e in content.validate(b_daily, edu))
     assert not [e for e in content.validate({**post, "lane": "D"}, edu) if "갈래" in e]
-    s = {**post, "lane": "B", "title": "[저경력 교사 필수 시리즈 ⑨] 비정기 전보 내신, 언제 쓰나?",
-         "thumbnail": {"chip": "저경력 교사 필수 ⑨", "main_lines": ["전보 내신,", "언제 쓸까?"], "sub": "기한이 있어요"}}
-    errors = content.validate(s, series)
-    assert not [e for e in errors if "제목 형식" in e or "갈래" in e]
+    s = {**post, "lane": "B", "title": "교원 정기전보 내신 2027 | 만기·유예 기준과 신청 기한",
+         "thumbnail": {"chip": "교직 꿀팁", "main_lines": ["교원", "정기전보", "내신 기한"], "sub": "만기·유예 한눈에"}}
+    errors = content.validate(s, tips)
+    assert not [e for e in errors if "제목" in e or "갈래" in e or "썸네일" in e], errors
     primary = sum(1 for x in s["sources"] if x.get("primary"))
     assert (primary < 4) == any("1차 출처가 4개" in e for e in errors)
-    assert any("제목 형식" in e for e in content.validate({**s, "title": "비정기 전보 총정리"}, series))
 
 
 def test_edu_series_shares_the_edu_blog_and_posts_to_tips_category(monkeypatch):
@@ -95,15 +94,15 @@ def test_edu_series_shares_the_edu_blog_and_posts_to_tips_category(monkeypatch):
     assert s.history_file.name == "published_edu_series.json" and s.category_for("B") == "교직 꿀팁"
 
 
-def test_edu_series_title_and_scene_thumbnail():
+def test_edu_tips_search_title_without_series_prefix():
+    """2027-01-02: 시리즈 머리말 없이 검색어로 시작하는 제목, 50자까지. 썸네일은 그대로 본문 그림 위 글씨."""
     from naver_autopost import profiles
     from tests.sample_post import make_post
     prof = profiles.get("edu_series")
-    assert prof.thumbnail_style == "edu_scene"
-    post = make_post(title="[저경력 교사 필수 시리즈 ②] 신규 교사 첫 월급, 실수령 얼마일까?", lane="B",
-                     thumbnail={"chip": "저경력 교사 필수 ②", "main_lines": ["신규 교사", "첫 월급,", "얼마일까?"],
-                                "sub": "공제만 7가지예요"})
+    assert prof.thumbnail_style == "edu_scene" and prof.label == "교직 꿀팁" and not prof.title_pattern
+    post = make_post(title="교사 육아시간 2027 | 자녀 나이·하루 2시간 신청 방법", lane="B",
+                     thumbnail={"chip": "교직 꿀팁", "main_lines": ["교사", "육아시간", "신청 방법"], "sub": "자녀 나이 기준"})
     errs = content.validate(post, prof)
-    assert not any("제목 형식" in e or "썸네일" in e for e in errs), errs
-    old = make_post(title="[저경력 교사 필수 시리즈 2] 첫 월급 명세서 읽는 법", lane="B")     # 아라비아 숫자는 안 됨
-    assert any("제목 형식" in e for e in content.validate(old, prof))
+    assert not any("제목" in e or "썸네일" in e for e in errs), errs
+    long = make_post(title="교사 육아시간 " + "가" * 50, lane="B")
+    assert any("제목" in e for e in content.validate(long, prof))
