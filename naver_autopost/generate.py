@@ -145,16 +145,21 @@ def _rel(path: Path) -> Path:
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
 
-def _persona_lines(cfg: Config, recent: bool = True) -> str:
-    """페르소나 파일 위치(없으면 '(없음)')와 최근 자동 글에서 쓴 에피소드 번호."""
+def _persona_lines(cfg: Config, recent: bool = True, out_dir: Path | None = None) -> str:
+    """페르소나 파일 위치(없으면 '(없음)')와 최근 자동 글에서 쓴 에피소드 번호.
+    경험 메모를 쓰는 블로그면 OUTPUT_DIR/experience_notes.json(아직 안 쓴 메모) 위치도 알린다."""
+    notes_line = ""
+    if cfg.profile.experience_notes and out_dir is not None:
+        f = out_dir / "experience_notes.json"
+        notes_line = f"EXPERIENCE_NOTES_FILE={_rel(f) if f.exists() else '(없음)'}\n"
     p = persona.path()
     if not cfg.profile.use_persona or not p.exists():
-        return "PERSONA_FILE=(없음)\n"
+        return "PERSONA_FILE=(없음)\n" + notes_line
     lines = f"PERSONA_FILE={_rel(p)}\n"
     if recent:
         used = persona.recent_used(sorted(cfg.data_dir.glob("published_*.json")))
         lines += f"RECENT_PERSONA_EPISODES={','.join(used) or '(없음)'}\n"
-    return lines
+    return lines + notes_line
 
 
 def _lab_brief(cfg: Config, today: str) -> str:
@@ -238,7 +243,7 @@ def write_post(cfg: Config, out_dir: Path, today: str, feedback: str = "") -> Pa
         f"TODAY={today}\nOUTPUT_DIR={_rel(out_dir)}\nHISTORY_FILE={_rel(cfg.history_file)}\n"
         f"RELATED_HISTORY_FILES={','.join(str(_rel(p)) for p in related) or '(없음)'}\n"
         f"ILLUSTRATIONS={cfg.illustration_count if cfg.profile.illustrations else 0}\n"
-        f"{market}{_persona_lines(cfg)}\n"
+        f"{market}{_persona_lines(cfg, out_dir=out_dir)}\n"
         f"스킬 지침대로 오늘의 {cfg.profile.label} 정보성 글 1편을 완성해 OUTPUT_DIR/post.json에 저장하라. "
         "사람 검토 없이 자동 발행되므로 사실 정확성이 최우선이다. 질문하지 말고 끝까지 진행하라. "
         "고른 주제의 원문(보도자료·PDF 등)을 열 수 없으면 사람에게 묻지 말고, 원문을 확인할 수 있는 다른 주제로 바꿔 끝까지 써라."
@@ -309,7 +314,7 @@ def repair_post(cfg: Config, out_dir: Path, errors: list[str]) -> None:
     """구조 검사에서 떨어진 글을 버리지 않고, 같은 주제·내용으로 그 문제만 고치게 한다."""
     prompt = (
         f"/{cfg.profile.write_skill}\n\n"
-        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=repair\n{_persona_lines(cfg, recent=False)}\n"
+        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=repair\n{_persona_lines(cfg, recent=False, out_dir=out_dir)}\n"
         "OUTPUT_DIR/post.json은 이미 다 쓴 글인데 발행 전 구조 검사에서 아래 문제로 떨어졌다. "
         "새 글을 쓰지 말고 주제·제목·본문 내용은 그대로 둔 채 아래 문제만 고쳐 같은 post.json에 저장하라. "
         "출처가 부족하면 글을 쓰며 실제로 확인한 자료와, 지금 웹에서 새로 열어 본문을 확인한 공식 자료로 sources를 채워라. "
@@ -321,7 +326,7 @@ def repair_post(cfg: Config, out_dir: Path, errors: list[str]) -> None:
 def factcheck(cfg: Config, out_dir: Path) -> dict:
     prompt = (
         f"/{cfg.profile.factcheck_skill}\n\n"
-        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=check\n{_persona_lines(cfg, recent=False)}\n"
+        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=check\n{_persona_lines(cfg, recent=False, out_dir=out_dir)}\n"
         "스킬 지침대로 post.json(과 일러스트가 있으면 그 이미지)을 검수하고 factcheck.json을 저장하라. "
         "질문하지 말고 끝까지 진행하라."
     )
@@ -344,7 +349,7 @@ def apply_gpt_review(cfg: Config, out_dir: Path, round_no: int) -> dict:
     """ChatGPT 지적을 Claude가 원문으로 재확인해 맞는 것만 반영한다(한쪽 모델의 오판 방지)."""
     prompt = (
         f"/{cfg.profile.factcheck_skill}\n\n"
-        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=apply_gpt_review\n{_persona_lines(cfg, recent=False)}\n"
+        f"OUTPUT_DIR={_rel(out_dir)}\nMODE=apply_gpt_review\n{_persona_lines(cfg, recent=False, out_dir=out_dir)}\n"
         "스킬 지침의 MODE=apply_gpt_review 절차대로 gpt_review.json의 지적을 원문과 대조해 반영하고 "
         "gpt_applied.json을 저장하라. 질문하지 말고 끝까지 진행하라."
     )
